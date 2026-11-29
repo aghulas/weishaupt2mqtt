@@ -44,7 +44,23 @@ WORKDIR /app
 COPY pyproject.toml README.md /app/
 COPY src /app/src
 COPY data /app/data
-RUN mkdir -p /etc/weishaupt && cp /app/data/metadata.json /etc/weishaupt/metadata.json
+# The metadata file must be the one of the definitions release. The bundled one (data/metadata.json) is that of the
+# default DEFS_VERSION; for another release, give the SHA-256 of its metadata asset (weishaupt-metadata-<version>.json)
+# and the build downloads and checks it. A mismatch of versions stops the build rather than the bridge.
+ARG DEFS_METADATA_SHA256=""
+RUN set -e; \
+    mkdir -p /etc/weishaupt; \
+    cp /app/data/metadata.json /etc/weishaupt/metadata.json; \
+    if [ -n "${DEFS_METADATA_SHA256}" ]; then \
+      curl -fsSL -o /tmp/metadata.json \
+        "https://github.com/aghulas/ebusd-configuration/releases/download/weishaupt-${DEFS_VERSION}/weishaupt-metadata-${DEFS_VERSION}.json"; \
+      echo "${DEFS_METADATA_SHA256}  /tmp/metadata.json" | sha256sum -c -; \
+      mv /tmp/metadata.json /etc/weishaupt/metadata.json; \
+    fi; \
+    have="$(jq -r '.definitions.version' /etc/weishaupt/metadata.json)"; \
+    if [ "${have}" != "${DEFS_VERSION}" ]; then \
+      echo "ERROR: metadata is for definitions ${have}, DEFS_VERSION is ${DEFS_VERSION}: set DEFS_METADATA_SHA256" >&2; exit 1; \
+    fi
 RUN pip install --no-cache-dir .
 
 COPY docker/run.sh /run.sh
