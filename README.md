@@ -179,7 +179,7 @@ What must appear, all retained (they are there at once for a new subscriber):
 `"circuits"` holds the device codes found on yours):
 
 ```json
-{"bridge_version": "0.1.4", "definitions_version": "1.3.1", "ebusd_version": "26.1.p20261120",
+{"bridge_version": "0.1.5", "definitions_version": "1.3.1", "ebusd_version": "26.1.p20261120",
  "run_time_checksum": "present", "bus_signal": true,
  "health": {"ok": true, "reason": null, "detail": null, "since": "2026-11-27T11:41:02+01:00"},
  "circuits": ["bc1", "bc2", "ka", "em1", "em2", "em3", "fs1", "fs2", "fs3", "broadcast"],
