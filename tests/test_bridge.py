@@ -195,7 +195,7 @@ class FakeEbusdClient:
                     )
                 else:
                     div = int(d.fields[0].divisor_or_values or "1")
-                    val = raw_val / div if div > 1 else raw_val
+                    val = raw_val * -div if div < 0 else raw_val / div if div > 1 else raw_val
                     self.values[(circuit, d.name)] = (str(val),)
                 break
         return "00"

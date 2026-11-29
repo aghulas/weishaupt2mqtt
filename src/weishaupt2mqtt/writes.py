@@ -91,15 +91,33 @@ class WriteSpec:
         """Key of the rate limit: the device register, whatever circuit name it is reached through."""
         return f"{self.zz}:{self.register}"
 
+    @property
+    def multiplier(self) -> int:
+        """N of a negative divisor -N (ebusd multiplies by N: value = raw x N); 1 for a divisor of 1 or more."""
+        return -self.divisor if self.divisor < 0 else 1
+
+    def _to_raw(self, value: float) -> int:
+        """The register value of `value` (a multiple of N for a multiplier: ebusd would round any other value
+        silently, so it is refused here, before anything is sent)."""
+        if self.divisor < 0:
+            raw = round_half_away(value / self.multiplier)
+            if abs(raw * self.multiplier - value) > 1e-6:
+                raise ValueError(f"{value} is not a multiple of {self.multiplier}")
+            return raw
+        return round_half_away(value * self.divisor)
+
     def raw(self, value: float) -> int:
-        """Register value for `value` (the value times the divisor, rounded as ebusd does)."""
-        raw = round_half_away(value * self.divisor)
+        """Register value for `value` (the value times the divisor, rounded as ebusd does; the value divided by N
+        for a negative divisor -N)."""
+        raw = self._to_raw(value)
         low, high = TYPES[self.type]
         if not low <= raw <= high:
             raise ValueError(f"{value} does not fit the type {self.type}")
         return raw
 
     def value_of(self, raw: int) -> float:
+        if self.divisor < 0:
+            return float(raw * self.multiplier)
         return raw / self.divisor if self.divisor > 1 else float(raw)
 
     def raw_of_text(self, text: str) -> int | None:
@@ -108,9 +126,11 @@ class WriteSpec:
         if self.values is not None:
             return next((raw for raw, name in self.values.items() if name == text), None)
         try:
-            return round_half_away(float(text) * self.divisor)
+            number = float(text)
         except ValueError:
             return None
+        # a read is taken as ebusd gives it: no step is demanded of what the device already holds
+        return round_half_away(number / self.multiplier) if self.divisor < 0 else round_half_away(number * self.divisor)
 
     def raw_of_values(self, values: tuple[str, ...]) -> int | None:
         """Register value from all the fields ebusd answers (one, for a setting)."""
@@ -207,7 +227,7 @@ def _spec(message: Message, definitions: list[Definition]) -> tuple[WriteSpec | 
             return None, "no range", ""
         minimum, maximum, step, bounds_from = conditions.minimum, conditions.maximum, conditions.step, "metadata"
     if step is None:
-        step = 1.0 if divisor == 1 else 1.0 / divisor
+        step = float(-divisor) if divisor < 0 else (1.0 if divisor == 1 else 1.0 / divisor)
     spec = WriteSpec(message.key, message.circuit, message.name, message.address.lower(), definition.id[2:].lower(),
                      fld.type, divisor, float(minimum), float(maximum), float(step), fld.unit, conditions.source,
                      conditions.risk, conditions.proof, tuple(conditions.open), bounds_from,
