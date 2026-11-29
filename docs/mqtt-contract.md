@@ -319,6 +319,9 @@ Payload: one or more *Heating engineer level* `<MessageName>: <value>` pairs (e.
 1. **Local checks** (no bus traffic): `writes.enabled` is true; setting exists and is writable
    (not read-only, not `shared_with`, not unmapped); build capability allows it; value is on step
    and within static range / value list; `"confirm": true` present if regulation class.
+   The step is the one of the metadata (`step`, else 1 / divisor). A negative divisor `-N` is a
+   multiplier: value = register x N, step N, whole numbers; a value off the step is refused as
+   `invalid_step` (no new reason), whatever ebusd would do with it.
 2. **Pre-read (`read -f`)**: read the target setting and any linked-bound siblings (`write.below` /
    `write.above`). Reject if out of narrowed bounds. If `current == requested`, publish
    `status: "unchanged"` without writing.
@@ -423,6 +426,11 @@ intended interface; until one side is changed, clients should expect the followi
   `linked_unknown`, `source_not_own`, `capability_unknown`, `not_writable`, `clock_unknown`,
   `clock_late`, and the `bad_day_…` family for a malformed day of a program. A message name the
   bridge does not know is refused as `read_only`.
+- **Units of `SwitchOnRuntime` (definitions 2.0.0).** `fs1`/`fs2`/`fs3` `SwitchOnRuntime` is in
+  minutes (`UIN`, divisor `-15`, 0 to 240, step 15) in `state`, `result` (`before`, `after`, `min`,
+  `max`) and `/set`: `45` sets register value 3. With definitions up to 1.6.0 the same field was
+  the raw number (0 to 10), so a client must read `step`/`max` from the metadata or the
+  `confirmation_required` result rather than assume a range.
 - **Polling.** Live values: every 15 s for what ebusd hears, every 60 s for what it asks for.
   Settings and counters: every hour. Programs and the fault memory: from the devices once a day.
   A setting changed on a controller itself therefore shows up to an hour later; `refresh` reads

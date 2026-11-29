@@ -291,6 +291,15 @@ the test installation the regulation follows the room unit's copy; changing the 
 copy did not move the flow setpoint. Write the `fs` one unless you know your installation differs
 (notice of the definitions, *Known limits*).
 
+**Values scaled by a multiplier (definitions 2.0.0).** A negative divisor `-N` in the definitions means
+ebusd multiplies: the value is the register value x N, and the bridge writes value / N. The only such setting
+is `SwitchOnRuntime` (`fs1`, `fs2`, `fs3`, installer level): since 2.0.0 it is in **minutes**, 0 to 240 in steps
+of 15 (`15` writes register value 1); until 1.6.0 it was the raw number, 0 to 10, in `min`. A value that is not a
+multiple of the step (3 or 50, say) is refused with `invalid_step` before anything is sent: ebusd itself would
+round it silently. The values published on `weishaupt/<circuit>/state` and in a result are whole numbers of
+minutes. The bridge accepts definitions 0.6.0 up to, not including, 3.0.0 (1.x and 2.0.0 both work); with 2.0.0
+build the image with `--build-arg DEFS_VERSION=2.0.0 --build-arg DEFS_SHA256=<sha256 of the archive> --build-arg DEFS_METADATA_SHA256=<sha256 of weishaupt-metadata-2.0.0.json>` (the image bundles the metadata of the default version; the build stops when it does not match `DEFS_VERSION`).
+
 For each setting the bridge: checks level, topic, step and range without touching the bus; reads
 the present value from the device (and the linked setting: setback stays at or below normal, flow
 minimum at or below maximum); writes; reads back from the device. The result, on

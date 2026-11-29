@@ -32,7 +32,9 @@ METADATA_FILE = Path(__file__).parent / "metadata.json"
 # 0.7, 0.8 and 1.0 keep the same 669 metadata messages, field names and types (adding composite-read carriers and
 # optional metadata keys: write.below/above, stored_only, pointer, and fs2 shared_with programs). From 1.0.0 on,
 # breaking changes bump the first number.
-ACCEPTED_DEFINITIONS = ">=0.6.0, <2.0"
+# 2.0 scales one value: SwitchOnRuntime is in minutes with a negative divisor (-15: ebusd multiplies, value = raw x 15,
+# see WriteSpec.multiplier); the schema stays 1 and nothing else changes.
+ACCEPTED_DEFINITIONS = ">=0.6.0, <3.0"
 
 ON_OFF = {"0": "off", "1": "on"}
 NAME_SEPARATOR = " – "
