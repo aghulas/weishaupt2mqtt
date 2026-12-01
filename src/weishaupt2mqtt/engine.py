@@ -351,16 +351,34 @@ class WeishauptEngine:
                 msg["mqtt_level"] = "readonly"
         return meta
 
+    def _can_send(self, circuit: str) -> bool:
+        """Whether a register write of this circuit can go out on this installation at all (`_telegram_for`): not
+        to the boiler automats, and only through an ebusd that computes the run-time checksum, or a stock one the
+        configuration allows."""
+        if circuit in BOILER_CIRCUITS:
+            return False
+        if self.checksum_capability == "present":
+            return True
+        return self.checksum_capability == "absent" and self.config.allow_stock_ebusd
+
     def descriptor(self) -> dict[str, Any]:
-        """Payload for `weishaupt/bridge/descriptor`: the regulation descriptor of the circuits present, with the
-        write levels this bridge accepts now (see `descriptor.build`)."""
+        """Payload for `weishaupt/bridge/descriptor`: the regulation descriptor of the circuits present, with what
+        this bridge accepts to write on this installation, the write switches and the hourly budget apart (see
+        `descriptor.build`). A setting `write_setting` refuses for good is left out of the write specs given: one
+        ebusd cannot send (`_can_send`), one that needs ebusd's own address 31 when it has another."""
+        specs = {
+            key: spec for key, spec in self.specs.items()
+            if self._can_send(spec.circuit)
+            and not (spec.ebusd_source is None and self.own_address and self.own_address != "31")
+        }
+        programs = {key: program for key, program in self.programs.items() if self._can_send(program.circuit)}
         return descriptor.build(
             self.model,
             self.raw_metadata,
             self.config,
             circuits=self.present_circuits,
-            specs=self.specs,
-            programs=self.programs,
+            specs=specs,
+            programs=programs,
             max_per_hour=self.guard.max_per_hour,
         )
 
