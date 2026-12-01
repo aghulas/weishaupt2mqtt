@@ -438,6 +438,10 @@ Watch the time shown on a room unit after the first use.
   the limits of the definitions apply as their release notice gives them.
 - `docs/automation-school-holidays.yaml` is an untested sketch: it sends the holiday dates to
   `/set`, where the bridge refuses them (`installer_topic_required`); they are installer-level.
+- **Other Weishaupt hardware & topic compatibility:** only eBUS WTC / WCM controllers are in
+  scope. Newer WTC-B systems (`WEM-SG` / `CanApiJson`), Biblock / WWP heat pumps (Modbus TCP),
+  and older Siemens-regulated WTG boilers (BSB) do not use this eBUS protocol. The bridge uses its
+  own `weishaupt/…` topic contract and does not mirror `WcmToMqtt` topics.
 
 ## Words used here
 
