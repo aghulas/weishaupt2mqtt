@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +41,15 @@ def _fetch_supervisor_mqtt() -> dict[str, Any]:
     except Exception:
         pass
     return {}
+
+
+def _pairs(value: Any) -> dict[str, str]:
+    """`fs1=em1,fs2=em2` (or a JSON object) -> {"fs1": "em1", "fs2": "em2"}; anything else of a pair is dropped."""
+    if isinstance(value, dict):
+        items = [(str(key), str(other)) for key, other in value.items()]
+    else:
+        items = [tuple(part.strip() for part in pair.split("=", 1)) for pair in str(value or "").split(",") if "=" in pair]
+    return {key: other for key, other in items if key and other}
 
 
 def _bool(value: Any, default: bool = False) -> bool:
@@ -92,6 +101,11 @@ class Config:
 
     # Persistence of runtime switches (writes_enabled / installer_writes_enabled)
     state_file: Path | None = None
+
+    # Regulation descriptor: which heating module drives the circuit of a room unit, by ebusd circuit
+    # ({"fs2": "em2"}). A fact of the installation, so it is not assumed: empty, each device is described on its own.
+    # It changes the descriptor only (what a heating circuit follows), neither reads nor writes.
+    room_unit_modules: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_sources(cls, options_path: Path | None = None) -> "Config":
@@ -146,4 +160,5 @@ class Config:
             clock_sync_enabled=_bool(get("clock_sync_enabled", "CLOCK_SYNC_ENABLED", False)),
             clock_sync_interval=float(get("clock_sync_interval", "CLOCK_SYNC_INTERVAL", 1800.0)),
             state_file=Path(state_val) if state_val else None,
+            room_unit_modules=_pairs(get("room_unit_modules", "ROOM_UNIT_MODULES", "")),
         )

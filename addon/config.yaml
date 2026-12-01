@@ -26,6 +26,7 @@ options:
   allow_stock_ebusd: false
   max_writes_per_hour: 30
   clock_sync_enabled: false
+  room_unit_modules: ""
   log_level: "INFO"
 schema:
   ebusd_external: bool
@@ -43,4 +44,5 @@ schema:
   allow_stock_ebusd: bool
   max_writes_per_hour: int(1,200)
   clock_sync_enabled: bool
+  room_unit_modules: str?
   log_level: list(DEBUG|INFO|WARNING|ERROR)

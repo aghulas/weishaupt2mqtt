@@ -1,8 +1,10 @@
-"""The regulation descriptor of `fs1` against the bridge itself (no bus, no broker).
+"""The regulation descriptor against the bridge itself (no bus, no broker), for a whole installation.
 
 The descriptor says where a value is read and where it is written. These tests take it at its word: every read
 binding is looked up in the state the bridge publishes from a simulated bus, and every write binding is published
-to the bridge, which must accept it on that topic and refuse it on the topic of the other level.
+to the bridge, which must accept it on that topic and refuse it on the topic of the other level. They do so with
+every device on the bus (two boilers, the system manager and its own circuit, two heating modules, three room
+units), with some of them, and with none.
 
 The format is `docs/regulation-descriptor.md`, its JSON Schema `docs/regulation-descriptor.schema.json`: the
 document the bridge builds must validate it, and so must the examples of the specification. What a schema cannot
@@ -11,12 +13,15 @@ say of the conformance levels (references, bounds, groups) is checked by `level_
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
+import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import jsonschema
 
@@ -28,6 +33,7 @@ from test_bridge import FakeEbusdClient, FakePublisher, _hc1_slot_defs, _slot_de
 from weishaupt2mqtt import __version__, descriptor  # noqa: E402
 from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
 from weishaupt2mqtt.config import Config  # noqa: E402
+from weishaupt2mqtt.ebusd import BusAddress, EbusdInfo  # noqa: E402
 from weishaupt2mqtt.engine import WeishauptEngine  # noqa: E402
 from weishaupt2mqtt.guard import MAX_PER_HOUR, MIN_INTERVAL  # noqa: E402
 from weishaupt2mqtt.model import Message, Model, single_setting  # noqa: E402
@@ -35,12 +41,22 @@ from weishaupt2mqtt.model import Message, Model, single_setting  # noqa: E402
 DOCS = HERE.parent / "docs"
 SCHEMA_FILE = DOCS / "regulation-descriptor.schema.json"
 SPECIFICATION = DOCS / "regulation-descriptor.md"
+METADATA_2 = HERE / "data" / "metadata-2.0.0.json"
+# The circuits of the definitions and the address their device answers at.
+ADDRESSES = {"bc1": "08", "bc2": "18", "ka": "15", "em1": "50", "em2": "51", "em3": "52",
+             "fs1": "35", "fs2": "75", "fs3": "f5"}
+ALL = tuple(ADDRESSES)
 CIRCUIT = "fs1"
 REGULATION = "heating_circuit_1"
 BASE = "plant/heat"  # not the default: no topic of the descriptor may be written with `weishaupt` in it
 INTERVAL = re.compile(r"^\d{2}:\d{2}-\d{2}:\d{2}$")
 UNUSED_SLOT = ("00:00", "Disabled", "00:00", "Disabled")
+TEXTS = {"TTQ": "08:30", "HEX:2": "01 02"}  # what ebusd answers for a value that is not a number
 MISSING = object()
+# The values the definitions give no unit: a level-1 lack of the descriptor, on the boilers only.
+NO_UNIT = [f"{circuit}/{message}: no unit on the measured value {field}" for circuit in ("bc1", "bc2")
+           for message, field in (("Operation", "ionisation"), ("FanOperation", "fanspeedset"),
+                                  ("FanOperation", "fanspeedactual"))]
 
 
 def _validator() -> jsonschema.Draft202012Validator:
@@ -80,6 +96,22 @@ def place(pointer: str, value: Any, **beside: Any) -> dict[str, Any]:
         inner = inner.setdefault(token, {})
     inner[tokens[-1]] = value
     return payload
+
+
+def flatten(payload: dict[str, Any], prefix: str = "") -> dict[str, Any]:
+    """A state as a collector that flattens messages keeps it: one dotted key per value, `Boiler1Status.load`."""
+    out: dict[str, Any] = {}
+    for key, value in payload.items():
+        if isinstance(value, dict):
+            out.update(flatten(value, f"{prefix}{key}."))
+        else:
+            out[f"{prefix}{key}"] = value
+    return out
+
+
+def dotted(pointer: str) -> str:
+    """The dotted key of a pointer: the leading `/` dropped, the others turned into dots."""
+    return ".".join(token.replace("~1", "/").replace("~0", "~") for token in pointer[1:].split("/"))
 
 
 def level_problems(document: dict[str, Any]) -> dict[int, list[str]]:
@@ -133,7 +165,9 @@ def level_problems(document: dict[str, Any]) -> dict[int, list[str]]:
                 out[1].append(f"{key}: no unit on the measured value {field['name']}")
             if setting and state == "open" and numeric and not {"min", "max", "step"} <= set(field):
                 out[2].append(f"{key}: no bounds on a setting the bridge writes")
-        if setting and not parameter.get("vendor_code") and not all(f.get("vendor_code") for f in parameter["fields"]):
+        # a setting: a parameter of that kind, or one that has a field of that kind (the limits a module reports)
+        settings = [f for f in parameter["fields"] if f.get("kind", parameter["kind"]) == "setting"]
+        if settings and not parameter.get("vendor_code") and not all(f.get("vendor_code") for f in settings):
             out[3].append(f"{key}: no vendor_code")
     for group in document.get("groups", []):
         refer(f"group {group['id']}", group.get("parent"), sections["groups"])
@@ -157,36 +191,68 @@ def level_problems(document: dict[str, Any]) -> dict[int, list[str]]:
     return out
 
 
-def _published(message: Message) -> bool:
-    """A message the reading loop puts in `<circuit>/state`."""
-    return message.circuit == CIRCUIT and message.kind != "program_slot" and message.poll is not None
+def _published(message: Message, circuits: Any) -> bool:
+    """A message the reading loop puts in `<circuit>/state`: one ebusd reads or hears, at some period, that is
+    neither a slot of a program nor a slot of a fault memory."""
+    return (message.circuit in circuits and message.kind != "program_slot" and message.family != "fault_history"
+            and message.poll is not None and (message.read or message.passive))
 
 
-def _write_definitions(model: Model) -> list[Any]:
-    """A write definition, as ebusd would have loaded it, for every setting of the circuit the metadata proves
-    writable. The registers are made up, but for the two of `test_bridge`: nothing here goes to a bus."""
+def setting_values(parameters: dict[str, Any], circuits: Any = None) -> list[tuple[str, str]]:
+    """(parameter, field) of every value of kind `setting` a descriptor carries: its own kind, or that of its
+    parameter."""
+    return [(key, field["name"]) for key, parameter in parameters.items() for field in parameter["fields"]
+            if field.get("kind", parameter["kind"]) == "setting"
+            and (circuits is None or key.split("/", 1)[0] in circuits)]
+
+
+def _definitions(model: Model, circuits: Any, slots: bool = False) -> dict[str, list[Any]]:
+    """The write definitions ebusd would have loaded for these circuits: one for every setting the metadata
+    proves writable, and, with `slots`, one for every slot of every program (otherwise those of the first
+    heating program of `fs1`, as on an ebusd with older definitions). The registers are made up, but for the two
+    of `test_bridge`: nothing here goes to a bus."""
     known = {d.name: d.id[2:6] for d in FakeEbusdClient().defs[CIRCUIT] if not d.name.startswith("HCProgram")}
-    definitions = []
-    for index, message in enumerate(m for m in model.messages.values() if m.circuit == CIRCUIT):
-        fld = single_setting(message)
-        if fld is None:
-            continue
-        if fld.values:
-            divisor = ";".join(f"{raw}={name}" for raw, name in sorted(fld.values.items(), key=lambda i: int(i[0])))
-        else:
-            divisor = "" if (fld.divisor or 1) == 1 else str(fld.divisor)
-        register = known.get(message.name, f"{0x40 + index % 0x80:02x}{0x20 + index // 0x80:02x}")
-        definitions.append(_wcrc_def(CIRCUIT, message.name, "35", register, fld.type, divisor, fld.unit or ""))
-    return definitions
+    out: dict[str, list[Any]] = {"broadcast": FakeEbusdClient().defs["broadcast"]}
+    for circuit in circuits:
+        definitions = []
+        for index, message in enumerate(m for m in model.messages.values() if m.circuit == circuit):
+            register = f"{0x40 + index % 0x80:02x}{0x20 + index // 0x80:02x}"
+            fld = single_setting(message)
+            if fld is None:
+                if slots and message.kind == "program_slot":
+                    definitions.append(_slot_def(circuit, message.name, ADDRESSES[circuit], register))
+                continue
+            if fld.values:
+                divisor = ";".join(f"{raw}={name}" for raw, name in sorted(fld.values.items(), key=lambda i: int(i[0])))
+            else:
+                divisor = "" if (fld.divisor or 1) == 1 else str(fld.divisor)
+            if circuit == CIRCUIT:
+                register = known.get(message.name, register)
+            definitions.append(_wcrc_def(circuit, message.name, ADDRESSES[circuit], register, fld.type, divisor,
+                                         fld.unit or ""))
+        if circuit == CIRCUIT and not slots:
+            definitions += _hc1_slot_defs()
+        out[circuit] = definitions
+    return out
 
 
 class Bus(FakeEbusdClient):
-    """The stand-in of `test_bridge`, which also keeps a written choice (value list) and a negative number, and
-    notes the age up to which each read took a stored value (`read -m`)."""
+    """The stand-in of `test_bridge` with the devices of `circuits` on the bus. It also keeps a written choice
+    (value list), a negative number and a slot of any program, and notes the age up to which each read took a
+    stored value (`read -m`)."""
 
-    def __init__(self, **more: Any) -> None:
+    def __init__(self, circuits: Any = ALL, **more: Any) -> None:
         super().__init__(**more)
+        self.circuits = tuple(circuits)
         self.ages: dict[tuple[str, str], int] = {}
+
+    async def info(self) -> EbusdInfo:
+        info = await super().info()
+        addresses = {"31": BusAddress("31", "master", own=True)}
+        for circuit in self.circuits:
+            addresses[ADDRESSES[circuit]] = BusAddress(ADDRESSES[circuit], "slave", manufacturer="Kromschroeder",
+                                                       ident="W")
+        return EbusdInfo(version=info.version, signal=info.signal, addresses=addresses)
 
     async def read(self, circuit: str, name: str, max_age: int = 60) -> tuple[str, ...]:
         if max_age:  # not the reads from the bus around a write
@@ -200,6 +266,13 @@ class Bus(FakeEbusdClient):
         if found is None or found.name.startswith("HCProgram"):
             return await super().write_register(circuit, telegram, source)
         self.writes.append((circuit, telegram, source))
+        if len(found.fields) == 4:  # a slot of a program: end and start, a flag in bit 7 of each
+            end, start = raw & 0xFF, raw >> 8
+            self.values[(circuit, found.name)] = tuple(
+                part for byte in (end, start)
+                for part in (f"{(byte & 0x7F) // 4:02d}:{(byte & 0x7F) % 4 * 15:02d}",
+                             "Disabled" if byte & 0x80 else "Enabled"))
+            return "00"
         fld = found.fields[0]
         if "=" in fld.divisor_or_values:
             text = dict(pair.split("=", 1) for pair in fld.divisor_or_values.split(";"))[str(raw)]
@@ -212,28 +285,44 @@ class Bus(FakeEbusdClient):
         return "00"
 
 
+async def _no_pause(delay: float, result: Any = None) -> Any:
+    return result
+
+
 class DescriptorCase(unittest.IsolatedAsyncioTestCase):
-    async def _bridge(self, *, full: bool = True, stock_ebusd: bool = False,
+    def setUp(self) -> None:
+        # The reading loop leaves the bus 50 ms after each read of a setting: some 600 of them on a whole
+        # installation. Nothing here goes to a bus.
+        patcher = mock.patch("weishaupt2mqtt.engine.asyncio.sleep", _no_pause)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def _bridge(self, circuits: Any = ALL, *, full: bool = True, slots: bool = False,
+                      stock_ebusd: bool = False,
                       **more: Any) -> tuple[Bus, FakePublisher, WeishauptEngine, MqttBridge]:
-        """A bridge on a simulated bus. `full`: ebusd loaded the write definition of every provable setting of the
-        circuit; otherwise only the few of `test_bridge`, as on an ebusd with older definitions. `stock_ebusd`: an
-        ebusd that does not compute the run-time checksum."""
+        """A bridge on a simulated bus where the devices of `circuits` answer. `full`: ebusd loaded the write
+        definition of every provable setting of those circuits (and, with `slots`, of every slot of every
+        program); otherwise only the few of `test_bridge`, as on an ebusd with older definitions.
+        `stock_ebusd`: an ebusd that does not compute the run-time checksum."""
         config = Config(**{"base_topic": BASE, "writes_enabled": True, "installer_writes_enabled": True, **more})
-        bus = Bus(stock_ebusd=stock_ebusd)
+        bus = Bus(circuits, stock_ebusd=stock_ebusd)
         if full:
-            bus.defs[CIRCUIT] = [*_write_definitions(Model.load(config.metadata_path)), *_hc1_slot_defs()]
+            bus.defs = _definitions(Model.load(config.metadata_path), circuits, slots)
         engine = WeishauptEngine(config, client=bus)
         await engine.start()
         publisher = FakePublisher()
         return bus, publisher, engine, MqttBridge(config, engine, publisher)
 
     def _fill(self, bus: Bus, engine: WeishauptEngine, document: dict[str, Any]) -> dict[str, dict[str, Any]]:
-        """Give the simulated bus a value for every message of the circuit, and return what each field of each
-        parameter must then read: a number of its own, or an entry of its value list. A writable setting starts at
-        an end of its range (the upper one when another setting must stay below it), so that the write tests have
-        room."""
+        """Give the simulated bus a value for every message the reading loop publishes, and return what each
+        field of each parameter must then read: a number of its own, an entry of its value list, or a text for a
+        time. A writable setting starts at an end of its range (the upper one when another setting must stay
+        below it), so that the write tests have room."""
         expected: dict[str, dict[str, Any]] = {}
-        for index, message in enumerate(m for m in engine.model.messages.values() if _published(m)):
+        count = 0
+        for message in engine.model.messages.values():
+            if not _published(message, engine.present_circuits):
+                continue
             parameter = document["parameters"][message.key]
             described = {f["name"]: f for f in parameter["fields"]}
             texts, values = [], {}
@@ -242,19 +331,22 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
                     texts.append("0")
                     continue
                 field = described[fld.name]
+                count += 1
                 if fld.values:
                     value: Any = list(fld.values.values())[-1]
                     text = value
+                elif fld.type in TEXTS:
+                    value = text = TEXTS[fld.type]
                 elif "min" in field and "max" in field:
                     upper = "above" in parameter.get("write", {}).get("linked_bounds", {})
                     value = field["max"] if upper else field["min"]
                     text = f"{value:g}"
                 else:
-                    value = 11 + index + (0.5 if (fld.divisor or 1) > 1 or fld.type == "D2C" else 0)
+                    value = 11 + count + (0.5 if (fld.divisor or 1) > 1 or fld.type == "D2C" else 0)
                     text = f"{value:g}"
                 texts.append(text)
                 values[fld.name] = value
-            bus.values[(CIRCUIT, message.name)] = tuple(texts)
+            bus.values[(message.circuit, message.name)] = tuple(texts)
             expected[message.key] = values
         return expected
 
@@ -273,13 +365,24 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
     # ---- the document ---------------------------------------------------------------------------------------
 
     async def test_descriptor_validates_the_json_schema(self) -> None:
-        for full in (True, False):
-            _, _, engine, _ = await self._bridge(full=full)
-            document = json.loads(json.dumps(engine.descriptor()))  # as a client receives it
-            self.assertEqual(len(document["regulations"]), 1)
-            self.assertEqual(_schema_errors(document), [])
-            engine.present_circuits.remove(CIRCUIT)  # and the document of a bus without the circuit
-            self.assertEqual(_schema_errors(engine.descriptor()), [])
+        """With every device on the bus, with some of them only, and with none; with every write definition
+        loaded and with a few."""
+        cases = (ALL, (CIRCUIT,), ("ka", "bc1"), ("fs2", "em3"), ("bc2",), ("em2", "fs3", "bc1"))
+        for circuits in cases:
+            for full in (True, False):
+                _, _, engine, _ = await self._bridge(circuits, full=full)
+                document = json.loads(json.dumps(engine.descriptor()))  # as a client receives it
+                self.assertEqual(_schema_errors(document), [], (circuits, full))
+                self.assertEqual(level_problems(document)[1], [p for p in NO_UNIT if p.split("/")[0] in circuits],
+                                 (circuits, full))  # every reference leads somewhere
+                engine.present_circuits.clear()  # and the document of a bus where nothing answers
+                empty = engine.descriptor()
+                self.assertEqual(_schema_errors(empty), [])
+                self.assertEqual((empty["devices"], empty["regulations"], empty["parameters"]), ([], [], {}))
+        _, _, engine, _ = await self._bridge()
+        document = json.loads(json.dumps(engine.descriptor()))
+        self.assertEqual(len(document["regulations"]), 10)
+        first = next(i for i, p in enumerate(document["programs"]) if p["id"] == "fs1/heating1")
 
         def broken(change: Any) -> list[str]:
             wrong = json.loads(json.dumps(document))
@@ -287,7 +390,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
             return _schema_errors(wrong)
 
         # the schema does refuse a document that breaks the format
-        setting, several = "fs1/RoomNormalTemp", "fs1/PowerDemand"
+        setting, several = "fs1/RoomNormalTemp", "ka/Boiler1Status"
         self.assertTrue(broken(lambda d: d["regulations"][0].update(kind="boiler")))
         self.assertTrue(broken(lambda d: d["regulations"][0].update(label="Heating circuit 1")))
         self.assertTrue(broken(lambda d: d["bridge"].pop("version")))
@@ -310,9 +413,9 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         switch = [{"topic": "t", "key": "/writable"}]
         self.assertFalse(broken(lambda d: d["parameters"][setting]["write"].update(switches=switch)))
         self.assertTrue(broken(lambda d: d["parameters"][setting]["write"].update(switches=[{"topic": "t"}])))
-        self.assertFalse(broken(lambda d: d["programs"][0]["write"].update(
+        self.assertFalse(broken(lambda d: d["programs"][first]["write"].update(
             target="room", scope="siblings", siblings=[REGULATION], switches=switch)))
-        self.assertTrue(broken(lambda d: d["programs"][0]["write"].update(scope="siblings")))  # which ones?
+        self.assertTrue(broken(lambda d: d["programs"][first]["write"].update(scope="siblings")))  # which ones?
         self.assertTrue(broken(lambda d: d["parameters"][setting]["write"].update(scope="siblings")))
         # closed here without a command: no write binding to give
         self.assertFalse(broken(lambda d: d["parameters"]["fs1/ControlVariation"].pop("write")))
@@ -320,8 +423,8 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_examples_of_the_specification_are_valid_and_current(self) -> None:
         """Every whole document quoted in the specification validates the schema and names nothing it does not
-        show, and the one of this bridge is what the bridge builds: the same parameters and program, word for
-        word."""
+        show, and the one of this bridge is what the bridge builds: the same devices, regulations, parameters
+        and programs, word for word."""
         blocks = re.findall(r"```json\n(.*?)\n```", SPECIFICATION.read_text(encoding="utf-8"), flags=re.S)
         documents = [d for d in map(json.loads, blocks) if "schema" in d]
         self.assertEqual([d["bridge"]["name"] for d in documents], ["weishaupt2mqtt", "example-valve-bridge"])
@@ -332,16 +435,24 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         built, quoted = json.loads(json.dumps(engine.descriptor())), documents[0]
         self.assertRegex(quoted["bridge"].pop("version"), r"^\d+\.\d+\.\d+$")  # that of the day it was quoted
         self.assertEqual(built["bridge"].pop("version"), __version__)
-        for section in ("schema", "bridge", "languages", "status", "devices"):
+        for section in ("schema", "bridge", "languages", "status"):
             self.assertEqual(quoted[section], built[section], section)
-        self.assertEqual(quoted["regulations"][0]["loop"], built["regulations"][0]["loop"])
-        self.assertGreater(len(quoted["parameters"]), 3)
+        regulations = {r["id"]: r for r in built["regulations"]}
+        self.assertGreater(len(quoted["regulations"]), 3)
+        for regulation in quoted["regulations"]:  # trimmed to the parameters shown: the rest is the bridge's
+            whole = regulations[regulation["id"]]
+            for name, value in regulation.items():
+                if name in ("watch", "parameters", "programs"):
+                    self.assertLessEqual(set(value), set(whole[name]), (regulation["id"], name))
+                else:
+                    self.assertEqual(value, whole[name], (regulation["id"], name))
+        self.assertGreater(len(quoted["parameters"]), 8)
         for key, parameter in quoted["parameters"].items():
             self.assertEqual(parameter, built["parameters"][key], key)
-        for program in quoted["programs"]:
-            self.assertIn(program, built["programs"])
-        for group in quoted["groups"]:
-            self.assertIn(group, built["groups"])
+        for section in ("devices", "programs", "groups"):
+            self.assertTrue(quoted[section], section)
+            for entry in quoted[section]:
+                self.assertIn(entry, built[section], section)
         # the other example shows what this bridge has no use for
         other = documents[1]
         self.assertEqual(other["bridge"]["access_levels"], "advisory")
@@ -371,8 +482,8 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         for parameter in other["parameters"].values():
             for sibling in parameter.get("write", {}).get("siblings", []):
                 self.assertIn(parameter["name"], by_regulation[sibling])
-        # no pointer of either example indexes a list
-        for document in documents:
+        # no pointer of either example, nor of the whole document the bridge builds, indexes a list
+        for document in (*documents, built):
             keys = [p["read"]["key"] for p in document["parameters"].values()]
             keys += [f["key"] for p in document["parameters"].values() for f in p["fields"] if "key" in f]
             self.assertFalse([key for key in keys if any(token.isdigit() for token in key.split("/"))])
@@ -398,63 +509,243 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
             },
         })
         self.assertEqual(document["languages"], ["en", "fr"])
-        self.assertEqual([d["id"] for d in document["devices"]], ["room1"])
-        self.assertEqual(document["devices"][0]["bus"]["circuits"], [{"circuit": CIRCUIT, "address": "35"}])
-        _, _, engine, _ = await self._bridge()
-        self.assertEqual(engine.descriptor()["bridge"]["write_limit"]["max_per_hour"], MAX_PER_HOUR)
+        devices = {d["id"]: d for d in document["devices"]}
+        self.assertEqual(list(devices), ["boiler1", "boiler2", "manager", "module2", "module3", "room1", "room2",
+                                         "room3", "system"])
+        self.assertEqual(devices["room1"]["bus"]["circuits"], [{"circuit": CIRCUIT, "address": "35"}])
+        self.assertEqual(devices["manager"]["bus"]["circuits"], [{"circuit": "ka", "address": "15"},
+                                                                 {"circuit": "em1", "address": "50"}])
+        for device in devices.values():
+            self.assertEqual(set(device["label"]), {"en", "fr"}, device["id"])
+            for circuit in device["bus"]["circuits"]:
+                self.assertEqual(circuit["address"], {**ADDRESSES, "broadcast": "fe"}[circuit["circuit"]])
+        _, _, engine, _ = await self._bridge((CIRCUIT,))
+        document = engine.descriptor()
+        self.assertEqual(document["bridge"]["write_limit"]["max_per_hour"], MAX_PER_HOUR)
+        # a device is described only when its circuit answers; the broadcasts are heard as soon as one does
+        self.assertEqual([d["id"] for d in document["devices"]], ["room1", "system"])
 
-    async def test_every_key_the_regulation_names_exists(self) -> None:
+    async def test_regulations_and_what_they_name(self) -> None:
         _, _, engine, _ = await self._bridge()
         document = engine.descriptor()
         parameters = document["parameters"]
         groups = {g["id"]: g for g in document["groups"]}
-        (regulation,) = document["regulations"]
-        self.assertEqual((regulation["id"], regulation["kind"]), (REGULATION, "heating_circuit"))
-        # the setpoint in force is drawn, the normal room temperature is the setting one changes
-        self.assertEqual(regulation["loop"], {"setpoint": "fs1/RoomSetpointTemp",
-                                              "setpoint_setting": "fs1/RoomNormalTemp",
-                                              "measured": "fs1/RoomTemp", "actuator": None})
-        self.assertEqual(parameters["fs1/RoomSetpointTemp"]["kind"], "live")
+        regulations = {r["id"]: r for r in document["regulations"]}
+        self.assertEqual({key: (r["kind"], r["device"]) for key, r in regulations.items()}, {
+            "boiler_1": ("other", "boiler1"), "boiler_2": ("other", "boiler2"),
+            "cascade": ("cascade", "manager"), "dhw": ("dhw", "manager"),
+            "manager_circuit": ("heating_circuit", "manager"),
+            "module_circuit_2": ("heating_circuit", "module2"), "module_circuit_3": ("heating_circuit", "module3"),
+            "heating_circuit_1": ("heating_circuit", "room1"), "heating_circuit_2": ("heating_circuit", "room2"),
+            "heating_circuit_3": ("heating_circuit", "room3")})
+        # a heating circuit, by its room unit: the setpoint in force is drawn, the normal room temperature is the
+        # setting one changes; it has no control element of its own
+        for number in ("1", "2", "3"):
+            regulation, fs = regulations[f"heating_circuit_{number}"], f"fs{number}"
+            self.assertEqual(regulation["label"], {"en": f"Heating circuit {number}",
+                                                   "fr": f"Circuit de chauffage {number}"})
+            self.assertEqual(regulation["loop"], {"setpoint": f"{fs}/RoomSetpointTemp",
+                                                  "setpoint_setting": f"{fs}/RoomNormalTemp",
+                                                  "measured": f"{fs}/RoomTemp", "actuator": None})
+            self.assertEqual(regulation["watch"], [f"{fs}/SupplyHCSetTemp", f"{fs}/HeatDemandTemp", f"{fs}/OutsideTemp"])
+            self.assertEqual(regulation["programs"], [f"{fs}/heating1", f"{fs}/heating2", f"{fs}/heating3"])
+            self.assertEqual(parameters[f"{fs}/RoomSetpointTemp"]["kind"], "live")
+            self.assertEqual(len(regulation["parameters"]), 40 if number == "1" else 38)
         self.assertEqual(parameters["fs1/RoomNormalTemp"]["write_state"], "open")
-        self.assertEqual(regulation["watch"], ["fs1/SupplyHCSetTemp", "fs1/OutsideTemp"])
-        self.assertEqual(len(set(regulation["parameters"])), len(regulation["parameters"]))
-        self.assertEqual(regulation["programs"], ["fs1/heating1", "fs1/heating2", "fs1/heating3"])
-        self.assertEqual(regulation["faults"], [])  # the room unit has no fault memory the bridge publishes
+        # the circuit a heating module drives: flow setpoint against flow temperature; its pump and its mixer are
+        # fields of the exchange with the room unit, which it follows
+        for number in ("2", "3"):
+            regulation, em = regulations[f"module_circuit_{number}"], f"em{number}"
+            self.assertEqual(regulation["loop"], {"setpoint": f"{em}/SupplyHCSetTemp", "setpoint_setting": None,
+                                                  "measured": f"{em}/SupplyHCTemp", "actuator": None})
+            self.assertEqual(regulation["watch"], [f"{em}/HcMode"])
+            names = [f["name"] for f in parameters[f"{em}/HcMode"]["fields"]]
+            self.assertLessEqual({"pump", "valveopening", "valveclosing", "supplyhctemp", "supplyhcsettemp"}, set(names))
+        # the manager's own circuit gives every point of its loop as a field of that exchange only
+        own = regulations["manager_circuit"]
+        self.assertEqual(own["loop"], {"setpoint": None, "setpoint_setting": None, "measured": None, "actuator": None})
+        self.assertEqual(own["watch"], ["em1/HcMode"])
+        self.assertNotIn("cadence_s", own)
+        self.assertEqual({key.split("/")[0] for key in own["parameters"]}, {"em1", "ka"})
+        self.assertIn("ka/SupplyMaxTemp", own["parameters"])
+        # the cascade: system setpoint against the de-couple sensor, by the modulation it asks of the burners;
+        # it follows the status and the load of each boiler, and their flow and return temperatures
+        cascade = regulations["cascade"]
+        self.assertEqual(cascade["loop"], {"setpoint": "ka/HeatDemandTemp", "setpoint_setting": None,
+                                           "measured": "ka/DeCoupleTemp", "actuator": "ka/ModulationStatus"})
+        self.assertEqual(cascade["watch"], ["ka/Boiler1Status", "ka/Boiler1Power", "ka/Boiler2Status",
+                                            "ka/Boiler2Power", "ka/ErrorStatus", "ka/OutsideTemp", "bc1/SupplyTemp",
+                                            "bc1/ReturnTemp", "bc2/SupplyTemp", "bc2/ReturnTemp"])
+        self.assertEqual(parameters["bc1/SupplyTemp"]["device"], "boiler1")  # a value of another device
+        self.assertIn("ka/BlockingTime", cascade["parameters"])
+        # hot water is a loop: the setpoint in force, the setpoint one changes, the sensor; its two programs
+        dhw = regulations["dhw"]
+        self.assertEqual(dhw["loop"], {"setpoint": "ka/DHWSetValue", "setpoint_setting": "ka/DHWSetpoint",
+                                       "measured": "ka/DHWTemp", "actuator": None})
+        self.assertEqual(dhw["watch"], ["ka/Boiler1Status", "ka/Boiler2Status"])  # their field `dhwpump`
+        self.assertEqual(dhw["programs"], ["em1/circulation", "em1/dhw"])
+        self.assertEqual((parameters["ka/DHWSetpoint"]["write_state"], parameters["ka/DHWSetpoint"]["write"]["mqtt_level"]),
+                         ("open", "user"))
+        self.assertTrue(all(key.startswith("ka/") for key in dhw["parameters"]))
+        # a boiler: its flow temperature; what the manager asks of it and its burner load are fields
+        for number in ("1", "2"):
+            regulation, bc = regulations[f"boiler_{number}"], f"bc{number}"
+            self.assertEqual(regulation["loop"], {"setpoint": None, "setpoint_setting": None,
+                                                  "measured": f"{bc}/SupplyTemp", "actuator": None})
+            self.assertEqual(regulation["watch"], [f"{bc}/ReturnTemp", f"{bc}/PowerDemand", f"{bc}/Operation"])
+            self.assertEqual(regulation["programs"], [])
+        for key, regulation in regulations.items():
+            self.assertEqual(len(set(regulation["parameters"])), len(regulation["parameters"]), key)
+            self.assertEqual(regulation["faults"], [], key)
+            self.assertEqual("cadence_s" in regulation, regulation["loop"]["measured"] is not None, key)
+            self.assertEqual({parameters[k]["device"] for k in regulation["parameters"]}, {regulation["device"]}, key)
+            self.assertEqual(set(regulation["label"]), {"en", "fr"}, key)
         self.assertNotIn("faults", document)
         for key, parameter in parameters.items():
             self.assertEqual(set(groups[parameter["group"]]["label"]), set(document["languages"]), key)
             self.assertEqual(set(parameter["label"]), set(document["languages"]), key)
-            self.assertEqual(parameter.get("regulation") == REGULATION, key in regulation["parameters"], key)
-        # every message of the circuit the reading loop publishes is described, and nothing else
-        self.assertEqual(set(parameters), {m.key for m in engine.model.messages.values() if _published(m)})
+            owners = [r["id"] for r in regulations.values() if key in r["parameters"]]
+            self.assertEqual(owners, [parameter["regulation"]] if "regulation" in parameter else [], key)
+            self.assertEqual(parameter["device"], engine.model.messages[key].device, key)
+        # every message the reading loop publishes is described, and nothing else
+        self.assertEqual(set(parameters),
+                         {m.key for m in engine.model.messages.values() if _published(m, engine.present_circuits)})
         self.assertFalse([key for key in parameters if engine.model.messages[key].kind == "program_slot"])
+        self.assertNotIn("broadcast/Datetime", parameters)  # written only: it is in no state
+        self.assertNotIn("regulation", parameters["broadcast/KaStatus"])
+        # of no regulation: the counters and diagnostics of a device, and the settings of the manager that are of
+        # no loop (the summer-time dates)
+        free = [key for key, p in parameters.items() if "regulation" not in p]
+        self.assertEqual(Counter(parameters[key]["kind"] for key in free),
+                         {"diagnostic": 62, "counter": 18, "setting": 4, "state": 1})
+        self.assertEqual([key for key in free if parameters[key]["kind"] == "setting"],
+                         ["ka/SummerTimeStartDay", "ka/SummerTimeStartMonth", "ka/SummerTimeEndDay",
+                          "ka/SummerTimeEndMonth"])
+
+    async def test_a_regulation_follows_only_what_is_there(self) -> None:
+        """With some devices only: a loop names no value of a device that does not answer, a program names no
+        program of one, and a device without any circuit on the bus is not described."""
+        _, _, engine, _ = await self._bridge(("ka", "bc2"))
+        document = engine.descriptor()
+        self.assertEqual([d["id"] for d in document["devices"]], ["boiler2", "manager", "system"])
+        cascade = next(r for r in document["regulations"] if r["id"] == "cascade")
+        self.assertEqual(cascade["watch"][-2:], ["bc2/SupplyTemp", "bc2/ReturnTemp"])
+        self.assertFalse([key for key in cascade["watch"] if key.startswith("bc1/")])
+        self.assertEqual([r["id"] for r in document["regulations"]], ["boiler_2", "cascade", "dhw", "manager_circuit"])
+        # a loop none of whose circuits is read is not described, and its programs are those of no regulation
+        engine.present_circuits.remove("ka")
+        document = json.loads(json.dumps(engine.descriptor()))
+        self.assertEqual([r["id"] for r in document["regulations"]], ["boiler_2", "manager_circuit"])
+        self.assertEqual([(p["id"], "regulation" in p) for p in document["programs"]],
+                         [("em1/circulation", False), ("em1/dhw", False)])
+        self.assertEqual((_schema_errors(document), level_problems(document)[1]),
+                         ([], [p for p in NO_UNIT if p.startswith("bc2/")]))
+        # room unit 2 reads its programs from the store of room unit 1: named when it is there, not otherwise
+        _, _, engine, _ = await self._bridge(("fs2", "em3"))
+        document = engine.descriptor()
+        self.assertEqual([r["id"] for r in document["regulations"]], ["module_circuit_3", "heating_circuit_2"])
+        programs = {p["id"]: p for p in document["programs"]}
+        self.assertEqual({(p["write_state"], p["shared_with"]) for p in programs.values()}, {("read_only", None)})
+        self.assertEqual(level_problems(document)[1], [])
+        _, _, engine, _ = await self._bridge(("fs1", "fs2"))
+        programs = {p["id"]: p for p in engine.descriptor()["programs"]}
+        self.assertEqual(programs["fs2/heating1"]["shared_with"], "fs1/heating1")
+        self.assertNotIn("write", programs["fs2/heating1"])
+
+    async def test_module_of_a_room_unit_comes_from_the_configuration(self) -> None:
+        """Which heating module drives the circuit of a room unit is a fact of the installation: the bridge
+        assumes none, and takes it from its option `room_unit_modules`."""
+        _, _, engine, _ = await self._bridge()
+        plain = engine.descriptor()
+        self.assertFalse([key for r in plain["regulations"] if r["id"].startswith("heating_circuit_")
+                          for key in r["watch"] if not key.startswith("fs")])
+        _, _, engine, _ = await self._bridge(room_unit_modules={"fs1": "em1", "fs2": "em2"})
+        document = json.loads(json.dumps(engine.descriptor()))
+        regulations = {r["id"]: r for r in document["regulations"]}
+        self.assertEqual(regulations["heating_circuit_2"]["watch"],
+                         ["fs2/SupplyHCSetTemp", "fs2/HeatDemandTemp", "fs2/OutsideTemp", "em2/SupplyHCTemp",
+                          "em2/HcMode"])
+        # the manager's own circuit has no flow temperature of its own to name
+        self.assertEqual(regulations["heating_circuit_1"]["watch"][3:], ["em1/HcMode"])
+        self.assertEqual(regulations["heating_circuit_3"]["watch"], next(
+            r["watch"] for r in plain["regulations"] if r["id"] == "heating_circuit_3"))
+        self.assertEqual(document["parameters"]["em2/HcMode"]["device"], "module2")  # of another device
+        self.assertEqual(regulations["heating_circuit_2"]["loop"]["actuator"], None)  # a field is not a loop point
+        self.assertEqual(_schema_errors(document), [])
+        self.assertEqual(level_problems(document)[1], NO_UNIT)
+        # nothing else changes
+        for other in (plain, document):
+            for regulation in other["regulations"]:
+                regulation.pop("watch")
+        self.assertEqual(plain, document)
+        # a module that does not answer is not followed
+        _, _, engine, _ = await self._bridge(("fs2",), room_unit_modules={"fs2": "em2"})
+        self.assertEqual(engine.descriptor()["regulations"][0]["watch"],
+                         ["fs2/SupplyHCSetTemp", "fs2/HeatDemandTemp", "fs2/OutsideTemp"])
+        # the option, as the add-on and the environment give it
+        self.assertEqual(Config().room_unit_modules, {})
+        with tempfile.TemporaryDirectory() as folder:
+            options = Path(folder) / "options.json"
+            options.write_text(json.dumps({"room_unit_modules": "fs1=em1, fs2 = em2,,fs3"}), encoding="utf-8")
+            with mock.patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(Config.from_sources(options).room_unit_modules, {"fs1": "em1", "fs2": "em2"})
+            with mock.patch.dict(os.environ, {"ROOM_UNIT_MODULES": "fs3=em3"}, clear=True):
+                self.assertEqual(Config.from_sources(options).room_unit_modules, {"fs3": "em3"})
 
     async def test_conformance_level(self) -> None:
-        """Level 1 and level 2 are reached, with every write definition loaded and with two only; level 3 lacks
-        the manual's code of each setting, and nothing else."""
+        """Level 2 but for six values of the boilers the definitions give no unit, which level 1 asks of a
+        measured number; without the boilers, level 2. Level 3 lacks the manual's code of most settings, and
+        nothing else."""
         for full in (True, False):
             _, _, engine, _ = await self._bridge(full=full)
             document = json.loads(json.dumps(engine.descriptor()))
             problems = level_problems(document)
-            self.assertEqual(problems[1], [], full)
+            self.assertEqual(problems[1], NO_UNIT, full)
             self.assertEqual(problems[2], [], full)
             settings = [key for key, p in document["parameters"].items() if p["kind"] == "setting"]
-            self.assertEqual(problems[3], [f"{key}: no vendor_code" for key in settings], full)
-            self.assertEqual(len(settings), 30)
+            self.assertEqual(len(settings), 162)
+            coded = [key for key in settings if key.split("/")[1].startswith("InstallerParameters")]
+            self.assertEqual(len(coded), 10)  # the parameters of the boilers: a code on each field
+            reported = [key for key, p in document["parameters"].items() if p["kind"] != "setting"
+                        and any(f.get("kind") == "setting" for f in p["fields"])]
+            self.assertEqual(reported, ["em1/HcMode", "em2/HcMode", "em3/HcMode"])  # the limits a module reports
+            self.assertEqual(problems[3], [f"{key}: no vendor_code" for key in document["parameters"]
+                                           if key in settings + reported and key not in coded], full)
+            self.assertEqual(len(problems[3]), 155)
+        for circuits in ((CIRCUIT,), ("ka", "em2", "em3", "fs1", "fs2", "fs3")):
+            _, _, engine, _ = await self._bridge(circuits)
+            problems = level_problems(json.loads(json.dumps(engine.descriptor())))
+            self.assertEqual((problems[1], problems[2]), ([], []), circuits)
+        # the values of kind `setting`: those of the metadata the bridge publishes with `bridge/metadata`, but the
+        # three fields of the date and time broadcast, which is written only and is in no state
+        values = setting_values(document["parameters"])
+        metadata = [(key, f["name"]) for key, m in engine.filtered_metadata()["messages"].items()
+                    if m["kind"] != "program_slot" for f in m["fields"]
+                    if not f.get("skip") and not f.get("guard") and f.get("kind", m["kind"]) == "setting"]
+        self.assertEqual((len(values), len(metadata)), (195, 198))
+        self.assertEqual(sorted(set(metadata) - set(values)),
+                         [("broadcast/Datetime", "date"), ("broadcast/Datetime", "outsidetemp"),
+                          ("broadcast/Datetime", "time")])
+        self.assertEqual(set(values) - set(metadata), set())
+        self.assertEqual(Counter(key.split("/")[0] for key, _ in values),
+                         {"bc1": 17, "bc2": 17, "ka": 34, "em1": 11, "em2": 13, "em3": 13, "fs1": 30, "fs2": 30,
+                          "fs3": 30})
         # the check does see what breaks a level: a reference that leads nowhere, an identifier used twice,
         # a writable setting without bounds, a group without a label
+        _, _, engine, _ = await self._bridge((CIRCUIT,))
+        document = json.loads(json.dumps(engine.descriptor()))
         document["regulations"][0]["watch"].append("fs1/NoSuchValue")
         document["devices"].append(dict(document["devices"][0]))
         document["parameters"]["fs1/RoomNormalTemp"]["fields"][0].pop("max")
-        document["groups"].pop(0)
+        document["groups"] = [g for g in document["groups"] if g["id"] != "room/info"]
         problems = level_problems(document)
         self.assertEqual(problems[1], ["devices: identifier room1 used twice",
                                        "regulation heating_circuit_1: fs1/NoSuchValue leads nowhere"])
         self.assertIn("fs1/RoomNormalTemp: no bounds on a setting the bridge writes", problems[2])
         self.assertIn("fs1/RoomTemp: group room/info has no label", problems[2])
         # a measured number says its unit; the empty string is one, for a number without a dimension
-        measured = {key: field for key, p in document["parameters"].items() for field in p["fields"]
-                    if field.get("kind", p["kind"]) == "live" and "value_labels" not in field}
+        measured = {key: field for key, p in document["parameters"].items() if key.startswith("fs1/")
+                    for field in p["fields"] if field.get("kind", p["kind"]) == "live" and "value_labels" not in field}
         self.assertEqual(len(measured), 10)
         self.assertEqual({field["unit"] for field in measured.values()}, {"°C"})
         document["parameters"]["fs1/OutsideTemp"]["fields"][0]["unit"] = ""
@@ -462,7 +753,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         del document["parameters"]["fs1/OutsideTemp"]["fields"][0]["unit"]
         self.assertIn("fs1/OutsideTemp: no unit on the measured value value", level_problems(document)[1])
         document["parameters"]["fs1/OutsideTemp"]["fields"][0]["unit"] = "°C"
-        # the nine settings without bounds are none the bridge writes
+        # the nine settings of the room unit without bounds are none the bridge writes
         unbounded = [key for key, p in document["parameters"].items() if p["kind"] == "setting"
                      and "value_labels" not in p["fields"][0] and "max" not in p["fields"][0]
                      and key != "fs1/RoomNormalTemp"]
@@ -485,7 +776,10 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(set(field["value_labels"]) & set(source.values), key)  # never the raw codes
                 for raw, name in source.values.items():
                     self.assertEqual(field["value_labels"][name], source.value_labels[raw], key)
-        self.assertGreater(seen, 5)
+        self.assertGreater(seen, 80)
+        # a pump is published `on` or `off`, not as a JSON boolean
+        pump = next(f for f in document["parameters"]["ka/Boiler1Status"]["fields"] if f["name"] == "dhwpump")
+        self.assertEqual(list(pump["value_labels"]), ["off", "on"])
 
     async def test_vendor_code_is_taken_out_of_the_label(self) -> None:
         model = Model.load(Config().metadata_path)
@@ -498,15 +792,48 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         mixed = {"en": "Flow temperature (i35)", "fr": "Température de départ"}  # a code in one language only
         self.assertEqual(descriptor.split_vendor_code(mixed), (None, mixed))
         _, _, engine, _ = await self._bridge()
-        for key, parameter in engine.descriptor()["parameters"].items():
+        parameters = engine.descriptor()["parameters"]
+        for key, parameter in parameters.items():
             self.assertIn("vendor_code", parameter, key)
-            self.assertFalse(any(re.search(r"\([iP]\d+\)$", text) for text in parameter["label"].values()), key)
-        # a parameter of several fields may have a code per field: the boiler parameters, not described yet
-        message = model.messages["bc1/InstallerParameters1"]
-        field = descriptor._field(message, message.field("supplymaxtemp"), None, False)
-        self.assertEqual(field["vendor_code"], "P31")
-        self.assertEqual(field["label"], {"en": "Maximum flow temperature", "fr": "Température de départ maximale"})
-        self.assertEqual(field["key"], "/InstallerParameters1/supplymaxtemp")
+            for label in (parameter["label"], *(f["label"] for f in parameter["fields"] if "label" in f)):
+                self.assertFalse(any(re.search(r"\([iP]\d+\)$", text) for text in label.values()), key)
+        self.assertEqual(parameters["bc1/SupplyTemp"]["vendor_code"], "i35")
+        self.assertEqual(parameters["bc2/ReturnTemp"]["label"]["en"], "Return temperature")
+        # a parameter of several fields has a code per field
+        several = parameters["bc1/InstallerParameters1"]
+        self.assertIsNone(several["vendor_code"])
+        field = next(f for f in several["fields"] if f["name"] == "supplymaxtemp")
+        self.assertEqual(field, {"name": "supplymaxtemp", "key": "/InstallerParameters1/supplymaxtemp",
+                                 "label": {"en": "Maximum flow temperature", "fr": "Température de départ maximale"},
+                                 "vendor_code": "P31", "type": "UCH", "unit": "°C"})
+        self.assertEqual([f["vendor_code"] for f in several["fields"]], ["P31", "P30", "P18", "P70", "P35"])
+        # a message of one value besides its check byte: the code of that value is the code of the parameter
+        self.assertEqual(parameters["bc1/InstallerParameters5"]["vendor_code"], "P12")
+        self.assertEqual(parameters["bc1/InstallerParameters5"]["fields"], [{"name": "boileraddress", "type": "UCH"}])
+
+    async def test_vendor_codes_of_the_metadata_are_carried(self) -> None:
+        """From definitions 1.4.1 on the metadata gives the code of the manual of most values: the descriptor
+        carries it, on the parameter or on the field, and level 3 is then short of a few settings only."""
+        _, _, engine, _ = await self._bridge(metadata_path=METADATA_2)
+        document = json.loads(json.dumps(engine.descriptor()))
+        parameters = document["parameters"]
+        self.assertEqual(parameters["fs1/RoomNormalTemp"]["vendor_code"], "P112")
+        self.assertEqual(parameters["ka/BlockingTime"]["vendor_code"],
+                         engine.raw_metadata["messages"]["ka/BlockingTime"]["vendor_codes"][0]["code"])
+        # named in the manual of the manager and on the display of a room unit: the first, the device's own
+        self.assertEqual(len(engine.raw_metadata["messages"]["ka/HeatDemandTemp"]["vendor_codes"]), 2)
+        self.assertEqual(parameters["ka/HeatDemandTemp"]["vendor_code"], "602")
+        load = next(f for f in parameters["bc1/Operation"]["fields"] if f["name"] == "load")
+        self.assertEqual(load["vendor_code"], "i11")
+        self.assertEqual(_schema_errors(document), [])
+        problems = level_problems(document)
+        self.assertEqual((problems[1], problems[2]), (NO_UNIT, []))
+        values = setting_values(parameters)
+        coded = [(key, name) for key, name in values if parameters[key]["vendor_code"] or next(
+            f for f in parameters[key]["fields"] if f["name"] == name).get("vendor_code")]
+        self.assertEqual((len(values), len(coded)), (200, 171))
+        self.assertEqual(len(problems[3]), 23)
+        self.assertTrue(all(problem.endswith(": no vendor_code") for problem in problems[3]))
 
     async def test_reading_period_and_age_are_those_of_the_reading_loop(self) -> None:
         for intervals in ({}, {"poll_passive_interval": 20.0, "poll_cyclic_interval": 50.0,
@@ -527,37 +854,45 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
                         "on_demand": period(config.poll_program_interval)}
             bridge.tick = 0
             await bridge.poll_pass()  # every class is read: the bus notes the age each read accepted
-            classes = set()
+            classes = Counter()
             for key, parameter in document["parameters"].items():
                 poll = engine.model.messages[key].poll
-                classes.add(poll)
+                classes[poll] += 1
+                circuit = key.split("/")[0]
                 self.assertEqual(parameter["read"]["cadence_s"], by_class[poll], key)
-                self.assertEqual(parameter["read"]["max_age_s"], bus.ages[(CIRCUIT, parameter["name"])], key)
-            self.assertEqual(classes, {"passive", "cyclic", "on_demand"})
-            (regulation,) = document["regulations"]
-            measured = document["parameters"][regulation["loop"]["measured"]]
-            self.assertEqual(regulation["cadence_s"], measured["read"]["cadence_s"])
+                self.assertEqual(parameter["read"]["max_age_s"], bus.ages[(circuit, parameter["name"])], key)
+            self.assertEqual(set(classes), {"passive", "cyclic", "on_demand"})
+            self.assertEqual(classes["passive"], 13)  # what ebusd hears: the status of the boilers, the exchanges
+            for regulation in document["regulations"]:
+                if regulation["loop"]["measured"]:
+                    measured = document["parameters"][regulation["loop"]["measured"]]
+                    self.assertEqual(regulation["cadence_s"], measured["read"]["cadence_s"], regulation["id"])
+                    self.assertEqual(regulation["cadence_s"], by_class["cyclic"], regulation["id"])
             for program in document["programs"]:
+                circuit = program["id"].split("/")[0]
                 self.assertEqual(program["read"]["cadence_s"], by_class["on_demand"], program["id"])
                 slot = engine.model.groups[program["id"]].members[0].split("/", 1)[1]
-                self.assertEqual(program["read"]["max_age_s"], bus.ages[(CIRCUIT, slot)], program["id"])
+                self.assertEqual(program["read"]["max_age_s"], bus.ages[(circuit, slot)], program["id"])
         self.assertEqual(by_class, {"passive": 20.0, "cyclic": 40.0, "on_demand": 900.0})  # 50 s is two passes of 20 s
-        self.assertEqual(measured["read"], {"topic": f"{BASE}/fs1/state", "key": "/RoomTemp", "cadence_s": 40,
-                                            "max_age_s": 50})
+        self.assertEqual(document["parameters"]["fs1/RoomTemp"]["read"],
+                         {"topic": f"{BASE}/fs1/state", "key": "/RoomTemp", "cadence_s": 40, "max_age_s": 50})
+        self.assertEqual(document["parameters"]["ka/Boiler1Status"]["read"],
+                         {"topic": f"{BASE}/ka/state", "key": "/Boiler1Status", "cadence_s": 20, "max_age_s": 3600})
         self.assertEqual(document["programs"][0]["read"]["max_age_s"], 7200)
 
     # ---- read bindings --------------------------------------------------------------------------------------
 
     async def test_read_bindings_find_the_value_in_the_published_state(self) -> None:
+        """Every parameter of every device, and every field of a message of several values, at its pointer."""
         bus, publisher, engine, bridge = await self._bridge()
         document = engine.descriptor()
         expected = self._fill(bus, engine, document)
         await bridge.poll_pass()  # the first pass reads every class
         self.assertEqual(set(expected), set(document["parameters"]))
-        several = 0
+        several, fields_read = 0, 0
         for key, parameter in document["parameters"].items():
             read, fields = parameter["read"], parameter["fields"]
-            self.assertEqual(read["topic"], f"{BASE}/{CIRCUIT}/state", key)
+            self.assertEqual(read["topic"], f"{BASE}/{key.split('/')[0]}/state", key)
             state = publisher.last(read["topic"])
             whole = resolve(state, read["key"])
             self.assertIsNot(whole, MISSING, key)
@@ -567,35 +902,97 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
                 values = {fields[0]["name"]: whole}
             else:
                 several += 1
+                self.assertEqual(len({field["key"] for field in fields}), len(fields), key)
                 values = {field["name"]: resolve(state, field["key"]) for field in fields}  # each at its own pointer
                 self.assertEqual(whole, values, key)  # and the pointer of the parameter is the object that holds them
             self.assertEqual(values, expected[key], key)
             for field in fields:
+                fields_read += 1
                 if "value_labels" in field:
                     self.assertIn(values[field["name"]], field["value_labels"], key)
+                elif field["type"] in TEXTS:
+                    self.assertIsInstance(values[field["name"]], str, key)
                 else:
                     self.assertIsInstance(values[field["name"]], (int, float), key)
-        self.assertEqual(several, 1)  # fs1/PowerDemand
-        demand = document["parameters"]["fs1/PowerDemand"]
-        self.assertEqual([f["key"] for f in demand["fields"]], ["/PowerDemand/status", "/PowerDemand/heatdemandtemp"])
-        # every value of the circuit was told apart: no two numbers without a range are the same
+        self.assertEqual((len(document["parameters"]), several, fields_read), (311, 45, 519))
+        # nothing is published in a state that the descriptor does not describe, but the time of the last change
+        # and the date and time broadcast, should ebusd answer a read of it
+        for circuit in engine.present_circuits:
+            described = {p["name"] for key, p in document["parameters"].items() if key.split("/")[0] == circuit}
+            self.assertEqual(set(publisher.last(f"{BASE}/{circuit}/state")) - described - {"_updated", "Datetime"},
+                             set(), circuit)
+        # what a client of the cascade and of the boilers reads: the load and the state of each boiler, the hot
+        # water pump, the flow and return temperatures; the pump, the mixer and the flow temperature of a module
+        status = {f["name"]: f for f in document["parameters"]["ka/Boiler2Status"]["fields"]}
+        self.assertEqual((status["load"]["key"], status["load"]["unit"], status["load"].get("kind")),
+                         ("/Boiler2Status/load", "%", "live"))
+        self.assertEqual(status["dhwpump"]["key"], "/Boiler2Status/dhwpump")
+        self.assertEqual(resolve(publisher.last(f"{BASE}/ka/state"), status["dhwpump"]["key"]), "on")
+        self.assertEqual(status["operatingphase"]["label"]["en"], "Operating phase")
+        self.assertEqual(status["status1"]["kind"], "diagnostic")
+        for key in ("bc1/SupplyTemp", "bc1/ReturnTemp", "bc2/SupplyTemp", "bc2/ReturnTemp", "em2/SupplyHCTemp"):
+            self.assertEqual((document["parameters"][key]["kind"], document["parameters"][key]["fields"][0]["unit"]),
+                             ("live", "°C"), key)
+        exchange = {f["name"]: f for f in document["parameters"]["em3/HcMode"]["fields"]}
+        self.assertEqual([exchange[name]["key"] for name in ("pump", "valveopening", "valveclosing", "supplyhctemp")],
+                         ["/HcMode/pump", "/HcMode/valveopening", "/HcMode/valveclosing", "/HcMode/supplyhctemp"])
+        self.assertEqual(exchange["supplyhcmaxtemp"]["kind"], "setting")  # a setting the module reports, read-only
+        self.assertNotIn("write_state", document["parameters"]["em3/HcMode"])
+        # every value was told apart: no two numbers without a range are the same
         free = [value for key, values in expected.items() for name, value in values.items()
-                if not any(f["name"] == name and ("value_labels" in f or "min" in f)
-                           for f in document["parameters"][key]["fields"])]
+                if not isinstance(value, str) and not any(f["name"] == name and "min" in f
+                                                          for f in document["parameters"][key]["fields"])]
         self.assertEqual(len(free), len(set(free)))
-        self.assertGreater(len(free), 20)
-        # a sensor that is not fitted reads null, never the replacement value of the bus
+        self.assertGreater(len(free), 300)
+        # a sensor that is not fitted reads null, never the replacement value of the bus: alone, or as a field
         bus.values[(CIRCUIT, "OutsideMixedTemp")] = ("-100.0",)
+        answer = list(bus.values[("em2", "HcMode")])
+        answer[next(f.index for f in engine.model.messages["em2/HcMode"].fields if f.name == "outsidetemp")] = "-100.0"
+        bus.values[("em2", "HcMode")] = tuple(answer)
         bridge.tick = 0
         await bridge.poll_pass()
         self.assertIsNone(self._value(publisher, document["parameters"]["fs1/OutsideMixedTemp"]))
+        outside = next(f for f in document["parameters"]["em2/HcMode"]["fields"] if f["name"] == "outsidetemp")
+        self.assertIsNone(resolve(publisher.last(f"{BASE}/em2/state"), outside["key"]))
         # and a value the bus never gave has no key in the state: the pointer leads nowhere, the value is unknown
         del bus.values[(CIRCUIT, "RoomTemp")]
+        del bus.values[("ka", "Boiler1Status")]
         publisher = FakePublisher()
         bridge = MqttBridge(engine.config, engine, publisher)
         engine.states.clear()
         await bridge.poll_pass()
         self.assertIs(self._value(publisher, document["parameters"]["fs1/RoomTemp"]), MISSING)
+        load = next(f for f in document["parameters"]["ka/Boiler1Status"]["fields"] if f["name"] == "load")
+        self.assertIs(resolve(publisher.last(f"{BASE}/ka/state"), load["key"]), MISSING)
+
+    async def test_a_pointer_is_the_dotted_key_of_a_flattened_state(self) -> None:
+        """A collector that flattens the messages of a state into dotted keys (`Boiler1Status.load`) finds the
+        value of a field at its pointer without the leading `/` and with dots for the others. That holds because
+        no message or field name of the definitions has a dot, a slash or a tilde, and no value is a list."""
+        bus, publisher, engine, bridge = await self._bridge()
+        document = engine.descriptor()
+        expected = self._fill(bus, engine, document)
+        await bridge.poll_pass()
+        flat = {circuit: flatten(publisher.last(f"{BASE}/{circuit}/state")) for circuit in engine.present_circuits}
+        keys = 0
+        for key, parameter in document["parameters"].items():
+            circuit = key.split("/")[0]
+            self.assertEqual(parameter["read"]["topic"], f"{BASE}/{circuit}/state")
+            for field in parameter["fields"]:
+                pointer = field.get("key", parameter["read"]["key"])
+                self.assertNotRegex(pointer, r"[.~]", key)  # nothing to escape, and no dot to mistake for a level
+                self.assertNotIn("/", parameter["name"] + field["name"], key)
+                self.assertEqual(flat[circuit][dotted(pointer)], expected[key][field["name"]], (key, pointer))
+                keys += 1
+        self.assertEqual(dotted("/Boiler1Status/load"), "Boiler1Status.load")
+        self.assertEqual(dotted("/RoomTemp"), "RoomTemp")
+        self.assertEqual(keys, 519)
+        # and every key such a collector keeps is one the descriptor describes, but the time of the last change
+        for circuit, state in flat.items():
+            described = {dotted(f.get("key", p["read"]["key"])) for key, p in document["parameters"].items()
+                         if key.split("/")[0] == circuit for f in p["fields"]}
+            self.assertEqual({k for k in state if not k.startswith("Datetime.")} - described, {"_updated"}, circuit)
+        self.assertFalse([value for state in flat.values() for value in state.values() if isinstance(value, list)])
 
     async def test_program_bindings_read_and_write_the_week(self) -> None:
         bus, publisher, engine, bridge = await self._bridge()
@@ -604,10 +1001,13 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         document = engine.descriptor()
         await bridge.poll_pass()
         programs = {p["id"]: p for p in document["programs"]}
-        self.assertEqual(set(programs), {f"{CIRCUIT}/{g.id}" for g in engine.model.groups.values()
-                                         if g.circuit == CIRCUIT and g.family == "program"})
+        self.assertEqual(set(programs), {g.key for g in engine.model.groups.values() if g.family == "program"})
+        self.assertEqual(len(programs), 17)
+        regulations = {r["id"]: r for r in document["regulations"]}
         retained = {topic: retain for topic, _, retain in publisher.messages}
         for key, program in programs.items():
+            circuit, name = key.split("/")
+            self.assertEqual(program["read"]["topic"], f"{BASE}/{circuit}/program/{name}", key)
             self.assertEqual(program["format"], "weekly_intervals", key)
             self.assertTrue(retained[program["read"]["topic"]], key)  # a retained topic, not a request and its answer
             self.assertNotIn("key", program["read"], key)
@@ -618,15 +1018,23 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("writable", program, key)  # the boolean stays in the payload of the program topic
             self.assertEqual(payload["writable"], program["write_state"] == "open", key)
             self.assertEqual(payload["shared_with"], program["shared_with"], key)
-            self.assertIn("write", program, key)  # open, or closed here with the binding the write would take
-            self.assertEqual(program.get("regulation") == REGULATION, not program["stored_only"], key)
+            # open, or closed here with the binding the write would take; none for one kept by another device
+            self.assertEqual("write" in program, program["write_state"] != "read_only", key)
+            self.assertEqual("regulation" in program, not program["stored_only"], key)
+            if "regulation" in program:
+                self.assertIn(key, regulations[program["regulation"]]["programs"], key)
+        self.assertEqual({k: p["regulation"] for k, p in programs.items() if "regulation" in p}, {
+            **{f"fs{n}/heating{i}": f"heating_circuit_{n}" for n in (1, 2, 3) for i in (1, 2, 3)},
+            "em1/dhw": "dhw", "em1/circulation": "dhw"})
         self.assertEqual(publisher.last(programs["fs1/heating1"]["read"]["topic"])["days"]["1"], ["06:30-18:00"])
         self.assertEqual({k for k, p in programs.items() if p["stored_only"]},
-                         {"fs1/dhw_stored", "fs1/circulation_stored"})
-        # ebusd loaded the write definitions of the slots of one program
-        self.assertEqual({k: p["write_state"] for k, p in programs.items()}, {
-            "fs1/heating1": "open", "fs1/heating2": "closed_here", "fs1/heating3": "closed_here",
-            "fs1/dhw_stored": "closed_here", "fs1/circulation_stored": "closed_here"})
+                         {f"fs{n}/{name}" for n in (1, 2, 3) for name in ("dhw_stored", "circulation_stored")})
+        # ebusd loaded the write definitions of the slots of one program; room unit 2 reads its five from the
+        # store of room unit 1
+        self.assertEqual({k: p["write_state"] for k, p in programs.items() if p["write_state"] != "closed_here"},
+                         {"fs1/heating1": "open", **{k: "read_only" for k in programs if k.startswith("fs2/")}})
+        self.assertEqual({k: p["shared_with"] for k, p in programs.items() if p["shared_with"]},
+                         {k: k.replace("fs2/", "fs1/") for k in programs if k.startswith("fs2/")})
 
         # open: the week is written on `write.topic`, answered on `result_topic`, read back on `read.topic`
         program = programs["fs1/heating1"]
@@ -647,60 +1055,76 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((result["status"], result["reason"]), ("refused", "bad_day_quarter"))
 
         # closed here (ebusd loaded no write definition of its slots): on the topic its write would take, refused
-        closed = programs["fs1/heating2"]
-        self.assertEqual(closed["write"]["topic"], closed["read"]["topic"] + "/set")
         writes = len(bus.writes)
-        result = await self._result(bridge, publisher, closed["write"]["topic"], {"days": {"1": []}})
-        self.assertEqual((result["status"], result["reason"]), ("refused", "read_only"))
+        for key in ("fs1/heating2", "fs3/heating1", "em1/dhw"):
+            closed = programs[key]
+            self.assertEqual(closed["write"]["topic"], closed["read"]["topic"] + "/set")
+            result = await self._result(bridge, publisher, closed["write"]["topic"], {"days": {"1": []}},
+                                        closed["write"]["result_topic"])
+            self.assertEqual((result["status"], result["reason"]), ("refused", "read_only"), key)
+        # read-only: it has no binding, and the topic a write would guess is refused
+        result = await self._result(bridge, publisher, f"{BASE}/fs2/program/heating1/set", {"days": {"1": []}},
+                                    f"{BASE}/fs2/result")
+        self.assertEqual((result["status"], result["reason"]), ("refused", "shared_with"))
         self.assertEqual(len(bus.writes), writes)
 
     async def test_write_state_of_programs(self) -> None:
-        """Every slot definition loaded: the five programs are open, the two the installation does not follow
-        too. And the states this circuit does not show, on the programs of the other room units."""
-        config = Config(base_topic=BASE, writes_enabled=True)
-        model = Model.load(config.metadata_path)
-        bus = Bus()
-        slots = [key for group in model.groups.values() if group.circuit == CIRCUIT and group.family == "program"
-                 for key in group.members]
-        bus.defs[CIRCUIT] = [_slot_def(CIRCUIT, key.split("/", 1)[1], "35", f"{index // 256 + 0x30:02x}{index % 256:02x}")
-                             for index, key in enumerate(slots)]
-        engine = WeishauptEngine(config, client=bus)
-        await engine.start()
+        """Every slot definition loaded: every program a device keeps itself is open, the ones the installation
+        does not follow too, and each is written on its topic."""
+        bus, publisher, engine, bridge = await self._bridge(slots=True)
         document = json.loads(json.dumps(engine.descriptor()))
-        self.assertEqual(Counter(p["write_state"] for p in document["programs"]), {"open": 5})
-        self.assertEqual([p["id"] for p in document["programs"] if p["stored_only"] and p["write_state"] == "open"],
-                         ["fs1/dhw_stored", "fs1/circulation_stored"])
+        programs = {p["id"]: p for p in document["programs"]}
+        self.assertEqual(Counter(p["write_state"] for p in programs.values()), {"open": 12, "read_only": 5})
+        self.assertEqual([key for key, p in programs.items() if p["stored_only"] and p["write_state"] == "open"],
+                         ["fs1/dhw_stored", "fs1/circulation_stored", "fs3/dhw_stored", "fs3/circulation_stored"])
         self.assertEqual(_schema_errors(document), [])
         problems = level_problems(document)
-        self.assertEqual((problems[1], problems[2]), ([], []))
+        self.assertEqual((problems[1], problems[2]), (NO_UNIT, []))
+        for group in engine.model.groups.values():
+            if group.family == "program":
+                for slot in group.members:
+                    bus.values.setdefault(tuple(slot.split("/", 1)), UNUSED_SLOT)
+        await bridge.poll_pass()
+        for key, program in programs.items():
+            if program["write_state"] != "open":
+                continue
+            write = program["write"]
+            self.assertEqual(write["result_topic"], f"{BASE}/{key.split('/')[0]}/result", key)
+            result = await self._result(bridge, publisher, write["topic"], {"days": {"4": ["05:15-07:45"]}},
+                                        write["result_topic"])
+            self.assertEqual(result["status"], "ok", (key, result))
+            self.assertEqual(publisher.last(program["read"]["topic"])["days"]["4"], ["05:15-07:45"], key)
         # a program kept by another device is read-only here, whatever ebusd loaded; one proven and not loaded
         # is closed here
-        state = descriptor.program_write_state
+        _, _, engine, _ = await self._bridge()
+        model, state = engine.model, descriptor.program_write_state
         self.assertEqual(state(model, model.groups["fs2/heating1"], engine.programs), "read_only")
         self.assertEqual(model.shared_group(model.groups["fs2/heating1"]).key, "fs1/heating1")
         self.assertEqual(state(model, model.groups["fs3/heating1"], engine.programs), "closed_here")
         self.assertEqual(state(model, model.groups["fs1/heating1"], engine.programs), "open")
         # the schema holds a program to its state as it holds a setting
+        first = next(i for i, p in enumerate(document["programs"]) if p["id"] == "fs1/heating1")
         wrong = json.loads(json.dumps(document))
-        wrong["programs"][0].pop("write_state")
+        wrong["programs"][first].pop("write_state")
         self.assertTrue(_schema_errors(wrong))
         wrong = json.loads(json.dumps(document))
-        wrong["programs"][0].pop("write")
+        wrong["programs"][first].pop("write")
         self.assertTrue(_schema_errors(wrong))  # open without a write binding
-        wrong["programs"][0]["write_state"] = "read_only"
+        wrong["programs"][first]["write_state"] = "read_only"
         self.assertEqual(_schema_errors(wrong), [])
         wrong = json.loads(json.dumps(document))
-        wrong["programs"][0]["write_state"] = "unknown"
+        wrong["programs"][first]["write_state"] = "unknown"
         self.assertTrue(_schema_errors(wrong))  # a write binding on a program of unknown state
 
     # ---- write bindings -------------------------------------------------------------------------------------
 
     async def test_write_bindings_are_what_the_bridge_accepts(self) -> None:
-        bus, publisher, engine, bridge = await self._bridge()
+        """Every setting announced open, on every device: refused on the topic of the other level, written on its
+        own. And nothing else is taken, on either topic."""
+        bus, publisher, engine, bridge = await self._bridge(max_writes_per_hour=200)
         document = engine.descriptor()
         self._fill(bus, engine, document)
         await bridge.poll_pass()
-        user_topic, installer_topic = f"{BASE}/{CIRCUIT}/set", f"{BASE}/{CIRCUIT}/installer/set"
         states: dict[Any, list[str]] = {}
         levels: dict[str, list[str]] = {"user": [], "installer": []}
         for key, parameter in document["parameters"].items():
@@ -708,7 +1132,9 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
             states.setdefault(state, []).append(key)
             if state != "open":
                 continue
-            write, field = parameter["write"], parameter["fields"][0]
+            circuit = key.split("/")[0]
+            user_topic, installer_topic = f"{BASE}/{circuit}/set", f"{BASE}/{circuit}/installer/set"
+            (field,), write = parameter["fields"], parameter["write"]
             levels[write["mqtt_level"]].append(key)
             if "value_labels" in field:
                 target: Any = next(name for name in field["value_labels"] if name != self._value(publisher, parameter))
@@ -719,6 +1145,8 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
                 beyond = field["max"] + field["step"]
             installer = write["mqtt_level"] == "installer"
             self.assertEqual(write["topic"], installer_topic if installer else user_topic, key)
+            self.assertEqual(write["key"], parameter["read"]["key"], key)
+            self.assertEqual(write["result_topic"], f"{BASE}/{circuit}/result", key)
             self.assertEqual(write["confirm_required"], installer, key)
             self.assertEqual(write["risk"], "regulation" if installer else "comfort", key)
             sent = len(bus.writes)
@@ -748,46 +1176,68 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(bus.writes), sent + 1, key)
             self.assertEqual(self._value(publisher, parameter), target, key)
 
-        self.assertEqual(levels["user"], ["fs1/RoomNormalTemp", "fs1/RoomSetbackTemp", "fs1/DHWSetpoint"])
+        def per_circuit(keys: list[str]) -> dict[str, int]:
+            return dict(Counter(key.split("/")[0] for key in keys))
+
+        self.assertEqual(per_circuit(states["open"]),
+                         {"ka": 16, "fs1": 16, "em1": 7, "em2": 7, "em3": 7, "fs2": 14, "fs3": 16})
+        self.assertEqual(per_circuit(levels["user"]), {"ka": 1, "fs1": 3, "em1": 2, "em2": 2, "em3": 2, "fs2": 2, "fs3": 3})
+        self.assertEqual([key for key in levels["user"] if key.startswith("fs1/")],
+                         ["fs1/RoomNormalTemp", "fs1/RoomSetbackTemp", "fs1/DHWSetpoint"])
         self.assertIn("fs1/GradientCurve", levels["installer"])
-        self.assertIn("fs1/SupplyMaxTemp", levels["installer"])
-        self.assertEqual(len(levels["installer"]), 13)
+        self.assertIn("em2/SupplyMaxTemp", levels["installer"])  # written from ebusd's own address
+        self.assertIn("ka/BlockingTime", levels["installer"])
+        self.assertEqual(len(bus.writes), 83)
         # proven by the definitions but without a range: the bridge refuses them, the descriptor says closed here
-        self.assertEqual(states["closed_here"],
-                         ["fs1/ControlVariation", "fs1/HolidayStartThird", "fs1/HolidayEndThird"])
-        # settings the definitions give no write conditions: read-only by nature or never proven, they do not say
-        self.assertEqual(len(states["unknown"]), 11)
+        self.assertEqual(states["closed_here"], [f"{fs}/{name}" for fs in ("fs1", "fs2", "fs3") for name in (
+            "ControlVariation", "HolidayStartThird", "HolidayEndThird")])
+        # settings the definitions give no write conditions: read-only by nature or never proven, they do not say.
+        # Every setting of a boiler is one of them: the bridge writes nothing to a boiler.
+        self.assertEqual(per_circuit(states["unknown"]),
+                         {"bc1": 5, "ka": 18, "bc2": 5, "fs1": 11, "em1": 1, "em2": 3, "em3": 3, "fs2": 11, "fs3": 11})
         self.assertIn("fs1/HeatingCircuitType", states["unknown"])
         self.assertTrue(all(document["parameters"][key]["kind"] == "setting" for key in states["unknown"]))
+        # kept by another device: changed there
+        self.assertEqual(states["read_only"], ["fs2/RoomSetbackTemp", "fs2/RoomFrostProtectionTemp"])
         # values that are not settings: no state, no write
-        self.assertEqual(len(states[None]), 21)
+        self.assertEqual(len(states[None]), 149)
         self.assertIn("fs1/RoomTemp", states[None])
-        self.assertNotIn("read_only", states)
         self.assertNotIn("unproven", states)
+        self.assertEqual(sum(len(keys) for keys in states.values()), len(document["parameters"]))
         sent = len(bus.writes)
-        for key in states["closed_here"] + states["unknown"] + states[None]:
-            parameter = document["parameters"][key]
-            self.assertEqual("write" in parameter, key in states["closed_here"], key)
-            for topic in (user_topic, installer_topic):
-                result = await self._result(bridge, publisher, topic, place(parameter["read"]["key"], 1, confirm=True))
-                self.assertEqual((result["status"], result["reason"]), ("refused", "read_only"), key)
+        for state in ("closed_here", "unknown", "read_only", None):
+            for key in states[state]:
+                parameter, circuit = document["parameters"][key], key.split("/")[0]
+                self.assertEqual("write" in parameter, state == "closed_here", key)
+                for topic in (f"{BASE}/{circuit}/set", f"{BASE}/{circuit}/installer/set"):
+                    result = await self._result(bridge, publisher, topic,
+                                                place(parameter["read"]["key"], 1, confirm=True),
+                                                f"{BASE}/{circuit}/result")
+                    self.assertEqual((result["status"], result["reason"]),
+                                     ("refused", "shared_with" if state == "read_only" else "read_only"), key)
         self.assertEqual(len(bus.writes), sent)
         for key in states["closed_here"]:  # their binding is the one the write would take
             write = document["parameters"][key]["write"]
-            self.assertEqual((write["topic"], write["mqtt_level"]), (installer_topic, "installer"), key)
+            self.assertEqual((write["topic"], write["mqtt_level"]),
+                             (f"{BASE}/{key.split('/')[0]}/installer/set", "installer"), key)
             self.assertNotIn("target", write, key)
 
     async def test_write_state_follows_the_definitions_ebusd_loaded(self) -> None:
-        """With an ebusd that loaded two write definitions only, the other proven settings are closed here, where
+        """With an ebusd that loaded a few write definitions only, the other proven settings are closed here, where
         the schema-1 metadata of `bridge/metadata` says `readonly`, and the bridge refuses them."""
         bus, publisher, engine, bridge = await self._bridge(full=False)
         document, metadata = engine.descriptor(), engine.filtered_metadata()
         for key, parameter in document["parameters"].items():
             level = parameter["write"]["mqtt_level"] if parameter.get("write_state") == "open" else "readonly"
             self.assertEqual(level, metadata["messages"][key]["mqtt_level"], key)
-            self.assertEqual("write" in parameter, engine.model.messages[key].write is not None, key)
+            message = engine.model.messages[key]
+            self.assertEqual("write" in parameter, message.write is not None and single_setting(message) is not None, key)
+        self.assertEqual([key for key, p in document["parameters"].items() if p.get("write_state") == "open"],
+                         ["em2/SupplyMaxTemp", "em2/SupplyMinTemp", "fs1/RoomNormalTemp", "fs1/RoomSetbackTemp"])
         self.assertEqual(Counter(p.get("write_state") for p in document["parameters"].values()),
-                         {"open": 2, "closed_here": 17, "unknown": 11, None: 21})
+                         {"open": 4, "closed_here": 88, "unknown": 68, "read_only": 2, None: 149})
+        # a write definition ebusd loaded with another divisor than the release has is not the one it proves
+        self.assertEqual(document["parameters"]["ka/BlockingTime"]["write_state"], "closed_here")
         gradient = document["parameters"]["fs1/GradientCurve"]
         self.assertEqual(gradient["write_state"], "closed_here")
         self.assertEqual((gradient["fields"][0]["min"], gradient["fields"][0]["max"]), (2.5, 40))  # still documented
@@ -795,7 +1245,6 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
                                     place(gradient["write"]["key"], 15.0, confirm=True))
         self.assertEqual((result["status"], result["reason"]), ("refused", "read_only"))
         self.assertEqual(bus.writes, [])
-        self.assertEqual(document["parameters"]["fs1/RoomNormalTemp"]["write_state"], "open")
 
     async def test_write_state_is_closed_where_ebusd_cannot_send_the_write(self) -> None:
         """An ebusd without the run-time checksum sends no write unless the configuration allows it: that holds
@@ -804,11 +1253,11 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(engine.checksum_capability, "absent")
         document = json.loads(json.dumps(engine.descriptor()))
         self.assertEqual(Counter(p.get("write_state") for p in document["parameters"].values()),
-                         {"closed_here": 19, "unknown": 11, None: 21})
-        self.assertEqual(Counter(p["write_state"] for p in document["programs"]), {"closed_here": 5})
+                         {"closed_here": 92, "unknown": 68, "read_only": 2, None: 149})
+        self.assertEqual(Counter(p["write_state"] for p in document["programs"]), {"closed_here": 12, "read_only": 5})
         self.assertEqual(_schema_errors(document), [])
         problems = level_problems(document)
-        self.assertEqual((problems[1], problems[2]), ([], []))
+        self.assertEqual((problems[1], problems[2]), (NO_UNIT, []))
         self._fill(bus, engine, document)
         setting = document["parameters"]["fs1/RoomNormalTemp"]
         result = await self._result(bridge, publisher, setting["write"]["topic"], place(setting["write"]["key"], 20.0))
@@ -818,18 +1267,26 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         # allowed by the configuration: open again, and the write goes out
         bus, publisher, engine, bridge = await self._bridge(stock_ebusd=True, allow_stock_ebusd=True)
         document = engine.descriptor()
-        self.assertEqual(Counter(p.get("write_state") for p in document["parameters"].values())["open"], 16)
+        self.assertEqual(Counter(p.get("write_state") for p in document["parameters"].values())["open"], 83)
         self._fill(bus, engine, document)
         setting = document["parameters"]["fs1/RoomNormalTemp"]
         result = await self._result(bridge, publisher, setting["write"]["topic"], place(setting["write"]["key"], 20.0))
         self.assertEqual(result["status"], "ok", result)
-        # a setting that needs ebusd's own address 31 is closed when ebusd has another: none on this circuit
-        _, _, engine, _ = await self._bridge()
+        # a setting that needs ebusd's own address 31 is closed when ebusd has another: the flow limits of the
+        # two heating modules
+        bus, publisher, engine, bridge = await self._bridge()
         engine.own_address = "01"
-        self.assertEqual(Counter(p.get("write_state") for p in engine.descriptor()["parameters"].values())["open"], 16)
-        self.assertTrue(all(spec.ebusd_source == "ff" for spec in engine.specs.values() if spec.circuit == CIRCUIT))
-        self.assertEqual([p["id"] for p in engine.descriptor()["programs"] if p["write_state"] == "open"],
-                         ["fs1/heating1"])
+        document = engine.descriptor()
+        own = [key for key, spec in engine.specs.items() if spec.ebusd_source is None]
+        self.assertEqual(own, ["em2/SupplyMaxTemp", "em2/SupplyMinTemp", "em3/SupplyMaxTemp", "em3/SupplyMinTemp"])
+        self.assertEqual({document["parameters"][key]["write_state"] for key in own}, {"closed_here"})
+        self.assertEqual(Counter(p.get("write_state") for p in document["parameters"].values())["open"], 79)
+        self._fill(bus, engine, document)
+        limit = document["parameters"]["em2/SupplyMaxTemp"]
+        result = await self._result(bridge, publisher, limit["write"]["topic"],
+                                    place(limit["write"]["key"], 60.0, confirm=True), limit["write"]["result_topic"])
+        self.assertEqual((result["status"], result["reason"]), ("refused", "source_not_own"))
+        self.assertEqual([p["id"] for p in document["programs"] if p["write_state"] == "open"], ["fs1/heating1"])
 
     async def test_descriptor_says_the_structure_and_points_at_the_state_of_the_moment(self) -> None:
         """Turning a write switch changes what the bridge accepts now, not the descriptor: it is not published
@@ -840,8 +1297,8 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         await bridge.publish_startup()
         await bridge.poll_pass()
         switches = document["bridge"]["write_switches"]
-        user = document["parameters"]["fs1/DHWSetpoint"]
-        installer = document["parameters"]["fs1/SupplyMaxTemp"]
+        user = document["parameters"]["ka/DHWSetpoint"]
+        installer = document["parameters"]["em3/SupplyMaxTemp"]
 
         def is_open(level: str) -> bool:
             values = [resolve(publisher.last(binding["topic"]), binding["key"]) for binding in switches[level]]
@@ -850,7 +1307,8 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
 
         async def write(parameter: dict[str, Any], value: float) -> dict[str, Any]:
             binding = parameter["write"]
-            return await self._result(bridge, publisher, binding["topic"], place(binding["key"], value, confirm=True))
+            return await self._result(bridge, publisher, binding["topic"], place(binding["key"], value, confirm=True),
+                                      binding["result_topic"])
 
         self.assertEqual((is_open("user"), is_open("installer")), (True, True))
         await bridge.handle_message(f"{BASE}/bridge/config/set", json.dumps({"installer_writes_enabled": False}))
@@ -874,10 +1332,12 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         document = engine.descriptor()
         self._fill(bus, engine, document)
         await bridge.poll_pass()
-        opened = [p for p in document["parameters"].values() if p.get("write_state") == "open"]
-        targets = [p["write"]["target"] for p in opened]
-        self.assertEqual(len(set(targets)), len(targets))  # on this circuit every setting has a register of its own
-        self.assertEqual(targets[0], "35:0102")  # fs1/RoomNormalTemp
+        opened = {key: p for key, p in document["parameters"].items() if p.get("write_state") == "open"}
+        targets = [p["write"]["target"] for p in opened.values()]
+        self.assertEqual(len(set(targets)), len(targets))  # every setting has a register of its own
+        self.assertEqual(opened["fs1/RoomNormalTemp"]["write"]["target"], "35:0102")
+        for key, parameter in opened.items():  # the address of its device, and a register
+            self.assertRegex(parameter["write"]["target"], rf"^{ADDRESSES[key.split('/')[0]]}:[0-9a-f]{{4}}$", key)
         first, second = (document["parameters"][key] for key in ("fs1/RoomNormalTemp", "fs1/DHWSetpoint"))
 
         async def write(parameter: dict[str, Any], value: float) -> dict[str, Any]:
@@ -896,18 +1356,25 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         document = engine.descriptor()
         checked = 0
         for key, spec in engine.specs.items():
-            if spec.circuit != CIRCUIT or spec.values is not None:
+            if spec.values is not None:
                 continue
             field = document["parameters"][key]["fields"][0]
             self.assertEqual((field["min"], field["max"], field["step"]), (spec.minimum, spec.maximum, spec.step), key)
             self.assertEqual(field.get("unit"), spec.unit, key)
             checked += 1
-        self.assertGreater(checked, 10)
+        self.assertGreater(checked, 60)
         setback = document["parameters"]["fs1/RoomSetbackTemp"]  # its range is in the write conditions only
         self.assertEqual((setback["fields"][0]["min"], setback["fields"][0]["max"]), (10, 21.5))
         self.assertEqual(setback["write"]["linked_bounds"], {"below": "fs1/RoomNormalTemp"})
         self.assertEqual(document["parameters"]["fs1/RoomNormalTemp"]["write"]["linked_bounds"],
                          {"above": "fs1/RoomSetbackTemp"})
+        # a linked bound names a setting of the same circuit
+        linked = {key: p["write"]["linked_bounds"] for key, p in document["parameters"].items()
+                  if "linked_bounds" in p.get("write", {})}
+        self.assertEqual(linked["ka/ModulationMin"], {"below": "ka/ModulationMax"})
+        self.assertEqual(linked["em3/SupplyMaxTemp"], {"above": "em3/SupplyMinTemp"})
+        for key, bounds in linked.items():
+            self.assertEqual({other.split("/")[0] for other in bounds.values()}, {key.split("/")[0]}, key)
 
     async def test_linked_bound_is_the_stricter_one(self) -> None:
         """`below`: at most the value of the other setting, even inside the fixed range."""
@@ -928,14 +1395,19 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
     async def test_built_from_the_2_0_0_metadata_too(self) -> None:
         """The metadata the bridge runs with is the one of its definitions release: here 2.0.0, where
         `SwitchOnRuntime` is in minutes (a multiplier of 15)."""
-        bus, publisher, engine, bridge = await self._bridge(metadata_path=HERE / "data" / "metadata-2.0.0.json")
+        bus, publisher, engine, bridge = await self._bridge(metadata_path=METADATA_2)
         document = engine.descriptor()
         self.assertEqual(document["bridge"]["content_version"], "2.0.0")
         parameter = document["parameters"]["fs1/SwitchOnRuntime"]
         self.assertEqual(parameter["fields"], [{"name": "value", "type": "UIN", "unit": "min", "min": 0, "max": 240,
                                                 "step": 15}])
-        self._fill(bus, engine, document)
+        expected = self._fill(bus, engine, document)
         await bridge.poll_pass()
+        for key, values in expected.items():  # every read binding, with these definitions too
+            state = publisher.last(document["parameters"][key]["read"]["topic"])
+            for field in document["parameters"][key]["fields"]:
+                pointer = field.get("key", document["parameters"][key]["read"]["key"])
+                self.assertEqual(resolve(state, pointer), values[field["name"]], (key, pointer))
         write = parameter["write"]
         self.assertEqual(self._value(publisher, parameter), 0)
         result = await self._result(bridge, publisher, write["topic"], place(write["key"], 45, confirm=True))
@@ -943,7 +1415,48 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self._value(publisher, parameter), 45)  # register value 3, published in minutes
         self.assertEqual(_schema_errors(document), [])
         problems = level_problems(document)
-        self.assertEqual((problems[1], problems[2]), ([], []))
+        self.assertEqual((problems[1], problems[2]), (NO_UNIT, []))
+
+    # ---- what is not described ------------------------------------------------------------------------------
+
+    async def test_fault_memory_of_the_boilers_is_not_described(self) -> None:
+        """The format wants the history of a block of faults most recent first. The reading loop publishes the
+        fault memory of a boiler in the order of its slots: it never reads the pointer that tells the last slot
+        written. So the descriptor names no block of faults. The fault counters are values of the state of the
+        boiler, and are described as such.
+
+        When this test fails on the order, the bridge orders its history: the descriptor can then describe it."""
+        bus, publisher, engine, bridge = await self._bridge(("bc1",))
+        document = engine.descriptor()
+        self._fill(bus, engine, document)
+        history = engine.model.groups["bc1/fault_history"]
+        number = next(f.index for f in engine.model.messages[history.members[0]].fields if f.name == "number")
+        for position, key in enumerate(history.members, start=1):  # slots 1 to 3 used, the others empty
+            answer = ["0"] * len(engine.model.messages[key].fields)
+            answer[number] = str(10 + position) if position <= 3 else "0"
+            bus.values[("bc1", key.split("/")[1])] = tuple(answer)
+        pointer = history.pointer
+        bus.values[("bc1", pointer.message)] = ("0", str(pointer.base + pointer.step * 2))  # the last written: slot 2
+        await bridge.poll_pass()
+        faults = publisher.last(f"{BASE}/bc1/faults")
+        self.assertEqual([entry["slot"] for entry in faults["history"]], [1, 2, 3])  # not 2, 1, 3
+        self.assertEqual({entry["count"] for entry in faults["counters"]}, {None})  # and no count there
+        self.assertNotIn("faults", document)
+        self.assertNotIn("fault_catalogues", document)
+        self.assertEqual({tuple(r["faults"]) for r in document["regulations"]}, {()})
+        self.assertFalse([p for p in document["parameters"].values() if "/faults" in p["read"]["topic"]])
+        # the counters, and the pointer, at their place in the state
+        counters = document["parameters"]["bc1/FaultCounters1"]
+        self.assertEqual((counters["kind"], counters["read"]["topic"], counters["read"]["key"]),
+                         ("counter", f"{BASE}/bc1/state", "/FaultCounters1"))
+        self.assertEqual(counters["fields"][0], {"name": "code57", "key": "/FaultCounters1/code57",
+                                                 "label": {"en": "Fault 57 counter", "fr": "Compteur du défaut 57"},
+                                                 "type": "UIN", "step": 1})
+        state = publisher.last(f"{BASE}/bc1/state")
+        self.assertIsInstance(resolve(state, counters["fields"][0]["key"]), (int, float))
+        self.assertEqual(self._value(publisher, document["parameters"][f"bc1/{pointer.message}"]),
+                         pointer.base + pointer.step * 2)
+        self.assertFalse([key for key in document["parameters"] if "FaultHistorySlot" in key])
 
     # ---- publication ----------------------------------------------------------------------------------------
 
@@ -966,17 +1479,31 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         await bridge.publish_descriptor()
         self.assertEqual(len(publisher.all(f"{BASE}/bridge/descriptor")), 1)
 
-    async def test_republished_when_the_circuit_appears(self) -> None:
+    async def test_republished_when_a_circuit_appears(self) -> None:
         _, publisher, engine, bridge = await self._bridge()
-        engine.present_circuits.remove(CIRCUIT)  # the room unit has not answered the scan yet
+        for circuit in ("fs1", "bc2"):
+            engine.present_circuits.remove(circuit)  # they have not answered the scan yet
         await bridge.publish_startup()
         first = publisher.last(f"{BASE}/bridge/descriptor")
-        self.assertEqual((first["regulations"], first["parameters"], first["devices"]), ([], {}, []))
-        self.assertNotIn("programs", first)
-        await bridge.poll_pass()  # the pass asks ebusd for its devices: the circuit is there now
+        self.assertEqual(len(first["regulations"]), 8)
+        self.assertFalse({"room1", "boiler2"} & {d["id"] for d in first["devices"]})
+        self.assertFalse([key for key in first["parameters"] if key.split("/")[0] in ("fs1", "bc2")])
+        # room unit 2 reads its programs from the store of room unit 1, which is not there yet
+        self.assertEqual({p["shared_with"] for p in first["programs"] if p["id"].startswith("fs2/")}, {None})
+        await bridge.poll_pass()  # the pass asks ebusd for its devices: the circuits are there now
         second = publisher.last(f"{BASE}/bridge/descriptor")
-        self.assertEqual([r["id"] for r in second["regulations"]], [REGULATION])
+        self.assertEqual(second, json.loads(json.dumps(engine.descriptor())))
+        self.assertEqual(len(second["regulations"]), 10)
+        self.assertLessEqual({"heating_circuit_1", "boiler_2"}, {r["id"] for r in second["regulations"]})
         self.assertEqual(len(publisher.all(f"{BASE}/bridge/descriptor")), 2)
+        # no device answers at all: the bridge still listens to the broadcasts, and describes nothing else
+        _, publisher, engine, bridge = await self._bridge(())
+        await bridge.publish_startup()
+        first = publisher.last(f"{BASE}/bridge/descriptor")
+        self.assertEqual((first["regulations"], list(first["parameters"]), [d["id"] for d in first["devices"]]),
+                         ([], ["broadcast/KaStatus"], ["system"]))
+        self.assertNotIn("programs", first)
+        self.assertEqual(_schema_errors(first), [])
 
     async def test_a_descriptor_that_cannot_be_built_does_not_stop_the_bridge(self) -> None:
         _, publisher, engine, bridge = await self._bridge()
