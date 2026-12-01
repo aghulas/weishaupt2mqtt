@@ -50,6 +50,7 @@
       "uniqueItems": true
     },
     "devices": {
+      "description": "The devices covered. A device may have no regulation of its own and still carry parameters (a room that several valves share).",
       "type": "array",
       "items": {
         "type": "object",
@@ -113,7 +114,7 @@
       "type": "string"
     },
     "pointer": {
-      "description": "A JSON Pointer (RFC 6901) into the JSON payload of a topic: \"/RoomTemp\", \"/setpoints/comfort\", \"/rooms/0/name\". The empty string is the whole payload.",
+      "description": "A JSON Pointer (RFC 6901) into the JSON payload of a topic: \"/RoomTemp\", \"/setpoints/comfort\". The empty string is the whole payload. A token may index an array only in a list whose order the bridge guarantees; otherwise the bridge publishes its objects by key.",
       "type": "string",
       "pattern": "^(/([^/~]|~[01])*)*$"
     },
@@ -130,8 +131,29 @@
       "type": "string",
       "enum": ["live", "setting", "diagnostic", "counter", "state", "program_slot"]
     },
+    "target": {
+      "description": "Opaque identifier of what the write changes (a register, a room): the least time between two writes is per target. When what it changes is a device of the document, its id. Absent: the parameter or the program is its own target.",
+      "type": "string"
+    },
+    "scope": {
+      "description": "regulation: the write changes this parameter or program only. siblings: it also reaches the regulations listed in `siblings`; for a parameter, their parameter of the same `name`, and the bound in force is the strictest among them.",
+      "type": "string",
+      "enum": ["regulation", "siblings"]
+    },
+    "siblings": {
+      "description": "Identifiers (id) of the regulations the write also reaches.",
+      "type": "array",
+      "items": { "type": "string" },
+      "uniqueItems": true
+    },
+    "switches": {
+      "description": "The state of the moment proper to this write: boolean values of the state that must all be true, beside those of bridge.write_switches for its level, for the write to be accepted now.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/binding" }
+    },
     "writeState": {
-      "description": "Whether a setting or a program can be written, in principle, on this installation. open: the bridge accepts the write described by `write`. closed_here: the write is proven for this equipment, but this bridge refuses it on this installation. unproven: it could be written, no one proved it. read_only: read-only by nature. unknown: the bridge cannot tell unproven from read_only.",
+      "description": "Whether a setting or a program can be written, in principle, on this installation. open: the bridge accepts the write described by `write`. closed_here: the write is proven for this equipment, but this bridge refuses it, on this installation or on all of them. unproven: it could be written, no one proved it. read_only: read-only by nature. unknown: the bridge cannot tell unproven from read_only.",
       "type": "string",
       "enum": ["open", "closed_here", "unproven", "read_only", "unknown"]
     },
@@ -214,8 +236,8 @@
           "exclusiveMinimum": 0
         },
         "max_age_s": {
-          "description": "Freshness, in seconds: when the bridge reads through an intermediary that caches, the oldest value it accepts at a read.",
-          "type": "number",
+          "description": "Freshness. Absent: the bridge reads the value at its source. A number: it reads through an intermediary that keeps values, and no value it takes is older than that many seconds. null: it reads through such an intermediary and cannot bound the age.",
+          "type": ["number", "null"],
           "minimum": 0
         }
       }
@@ -293,7 +315,7 @@
           "type": ["string", "null"]
         },
         "type": { "description": "Data type of the bridge (e.g. \"UIN\", \"SIN\", \"uint16\"); informative.", "type": "string" },
-        "unit": { "type": "string" },
+        "unit": { "description": "Unit. The empty string says a number has no dimension (a count, a ratio).", "type": "string" },
         "min": { "description": "Lower bound. For a setting the bridge accepts to write: the one it enforces.", "type": "number" },
         "max": { "description": "Upper bound. For a setting the bridge accepts to write: the one it enforces.", "type": "number" },
         "step": { "description": "Step of a setting; resolution of a value that is only read.", "type": "number" },
@@ -311,7 +333,7 @@
     },
 
     "write": {
-      "description": "Where and how the parameter is written: publish to `topic` a JSON object with the value at `key`, and \"confirm\": true at its root when confirm_required. Whether the write is open is said by the parameter's write_state, not by the presence of this object.",
+      "description": "Where and how the parameter is written: publish to `topic` a JSON object with the value at `key`, and \"confirm\": true at its root when confirm_required. Whether the write is open is said by the parameter's write_state, not by the presence of this object: a parameter closed here keeps it when the bridge has a topic to give.",
       "type": "object",
       "required": ["topic", "key", "mqtt_level"],
       "properties": {
@@ -328,21 +350,10 @@
           "description": "Topic the bridge answers a write on (not retained), when it answers. The payload is the bridge's.",
           "type": "string"
         },
-        "target": {
-          "description": "Opaque identifier of what the write changes (a register, a room). Two parameters with the same target share the least time between two writes. Absent: the parameter is its own target.",
-          "type": "string"
-        },
-        "scope": {
-          "description": "regulation: the write changes this parameter only. siblings: it also changes the same setting of the regulations listed in `siblings`.",
-          "type": "string",
-          "enum": ["regulation", "siblings"]
-        },
-        "siblings": {
-          "description": "Identifiers (id) of the regulations the write also reaches.",
-          "type": "array",
-          "items": { "type": "string" },
-          "uniqueItems": true
-        },
+        "target": { "$ref": "#/$defs/target" },
+        "scope": { "$ref": "#/$defs/scope" },
+        "siblings": { "$ref": "#/$defs/siblings" },
+        "switches": { "$ref": "#/$defs/switches" },
         "proof": {
           "description": "How the write was proven (e.g. \"change-observed\").",
           "type": "string"
@@ -397,14 +408,20 @@
           "$ref": "#/$defs/read"
         },
         "write": {
-          "description": "Where the program is written. Required when write_state is open; for closed_here, the binding the write would take.",
+          "description": "Where the program is written. Required when write_state is open; for closed_here, the binding the write would take, when the bridge has one.",
           "type": "object",
           "required": ["topic", "mqtt_level"],
           "properties": {
             "topic": { "type": "string" },
             "mqtt_level": { "$ref": "#/$defs/level" },
-            "result_topic": { "type": "string" }
-          }
+            "result_topic": { "type": "string" },
+            "target": { "$ref": "#/$defs/target" },
+            "scope": { "$ref": "#/$defs/scope" },
+            "siblings": { "$ref": "#/$defs/siblings" },
+            "switches": { "$ref": "#/$defs/switches" }
+          },
+          "if": { "properties": { "scope": { "const": "siblings" } }, "required": ["scope"] },
+          "then": { "required": ["siblings"] }
         }
       },
       "allOf": [

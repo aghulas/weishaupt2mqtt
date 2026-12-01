@@ -142,6 +142,8 @@ def level_problems(document: dict[str, Any]) -> dict[int, list[str]]:
     for program in document.get("programs", []):
         refer(f"program {program['id']}", program.get("regulation"), sections["regulations"])
         refer(f"program {program['id']}", program.get("shared_with"), sections["programs"])
+        for other in program.get("write", {}).get("siblings", []):
+            refer(f"program {program['id']}", other, sections["regulations"])
         writable = writable or program["write_state"] == "open"
     for block in document.get("faults", []):
         refer(f"faults {block['id']}", block["device"], sections["devices"])
@@ -299,6 +301,22 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(broken(lambda d: d["parameters"]["fs1/HeatingCircuitType"].update(
             write=d["parameters"][setting]["write"])))  # a write binding on a setting of unknown state
         self.assertFalse(broken(lambda d: d["bridge"].pop("content_version")))  # optional
+        # the age of what is read: a number, or null when it is not bounded; never a negative number or a text
+        self.assertFalse(broken(lambda d: d["parameters"][setting]["read"].update(max_age_s=None)))
+        self.assertFalse(broken(lambda d: d["parameters"][setting]["read"].pop("max_age_s")))
+        self.assertTrue(broken(lambda d: d["parameters"][setting]["read"].update(max_age_s=-1)))
+        self.assertTrue(broken(lambda d: d["parameters"][setting]["read"].update(max_age_s="unknown")))
+        # a switch of its own, a scope: on a setting as on a program
+        switch = [{"topic": "t", "key": "/writable"}]
+        self.assertFalse(broken(lambda d: d["parameters"][setting]["write"].update(switches=switch)))
+        self.assertTrue(broken(lambda d: d["parameters"][setting]["write"].update(switches=[{"topic": "t"}])))
+        self.assertFalse(broken(lambda d: d["programs"][0]["write"].update(
+            target="room", scope="siblings", siblings=[REGULATION], switches=switch)))
+        self.assertTrue(broken(lambda d: d["programs"][0]["write"].update(scope="siblings")))  # which ones?
+        self.assertTrue(broken(lambda d: d["parameters"][setting]["write"].update(scope="siblings")))
+        # closed here without a command: no write binding to give
+        self.assertFalse(broken(lambda d: d["parameters"]["fs1/ControlVariation"].pop("write")))
+        self.assertFalse(broken(lambda d: d["parameters"]["fs1/RoomTemp"]["fields"][0].update(unit="")))
 
     async def test_examples_of_the_specification_are_valid_and_current(self) -> None:
         """Every whole document quoted in the specification validates the schema and names nothing it does not
@@ -331,6 +349,33 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn("active", other["faults"][0])
         self.assertIn(other["faults"][0]["catalogue_ref"], other["fault_catalogues"])
         self.assertTrue(any(p.get("write", {}).get("scope") == "siblings" for p in other["parameters"].values()))
+        # the room: a device without a regulation, with values of its own, that the writes name as their target
+        owners = {r["device"] for r in other["regulations"]}
+        room = next(d["id"] for d in other["devices"] if d["id"] not in owners)
+        own = [p for p in other["parameters"].values() if p["device"] == room]
+        self.assertTrue(own)
+        self.assertFalse([p for p in own if "regulation" in p])
+        writes = [p["write"] for p in other["parameters"].values() if "write" in p] + [other["programs"][0]["write"]]
+        self.assertEqual({w["target"] for w in writes}, {room})
+        self.assertEqual(other["programs"][0]["write"]["siblings"], [r["id"] for r in other["regulations"]])
+        self.assertTrue(all("switches" in p["write"] for p in other["parameters"].values() if "write" in p))
+        # a setting closed here for want of a command has no write binding
+        self.assertTrue([p for p in other["parameters"].values()
+                         if p.get("write_state") == "closed_here" and "write" not in p])
+        # an age that is not bounded, a number without a dimension
+        self.assertTrue(all(p["read"]["max_age_s"] is None for p in other["parameters"].values()))
+        self.assertEqual(other["parameters"][f"{room}/open_windows"]["fields"][0]["unit"], "")
+        # a write that reaches siblings names, in each of them, a parameter of the same name
+        by_regulation = {r["id"]: {other["parameters"][k]["name"] for k in r["parameters"]}
+                         for r in other["regulations"]}
+        for parameter in other["parameters"].values():
+            for sibling in parameter.get("write", {}).get("siblings", []):
+                self.assertIn(parameter["name"], by_regulation[sibling])
+        # no pointer of either example indexes a list
+        for document in documents:
+            keys = [p["read"]["key"] for p in document["parameters"].values()]
+            keys += [f["key"] for p in document["parameters"].values() for f in p["fields"] if "key" in f]
+            self.assertFalse([key for key in keys if any(token.isdigit() for token in key.split("/"))])
 
     async def test_head_of_the_document(self) -> None:
         _, _, engine, _ = await self._bridge(max_writes_per_hour=12)
@@ -407,6 +452,16 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
                                        "regulation heating_circuit_1: fs1/NoSuchValue leads nowhere"])
         self.assertIn("fs1/RoomNormalTemp: no bounds on a setting the bridge writes", problems[2])
         self.assertIn("fs1/RoomTemp: group room/info has no label", problems[2])
+        # a measured number says its unit; the empty string is one, for a number without a dimension
+        measured = {key: field for key, p in document["parameters"].items() for field in p["fields"]
+                    if field.get("kind", p["kind"]) == "live" and "value_labels" not in field}
+        self.assertEqual(len(measured), 10)
+        self.assertEqual({field["unit"] for field in measured.values()}, {"°C"})
+        document["parameters"]["fs1/OutsideTemp"]["fields"][0]["unit"] = ""
+        self.assertNotIn("fs1/OutsideTemp: no unit on the measured value value", level_problems(document)[1])
+        del document["parameters"]["fs1/OutsideTemp"]["fields"][0]["unit"]
+        self.assertIn("fs1/OutsideTemp: no unit on the measured value value", level_problems(document)[1])
+        document["parameters"]["fs1/OutsideTemp"]["fields"][0]["unit"] = "°C"
         # the nine settings without bounds are none the bridge writes
         unbounded = [key for key, p in document["parameters"].items() if p["kind"] == "setting"
                      and "value_labels" not in p["fields"][0] and "max" not in p["fields"][0]

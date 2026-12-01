@@ -56,13 +56,16 @@ clears the topic (empty retained payload).
 
 Wherever the descriptor names a value inside the JSON payload of a topic — `key` of a `read`, of a `write`, of a
 field — it does so with a **JSON Pointer** ([RFC 6901](https://www.rfc-editor.org/rfc/rfc6901)): `/RoomTemp`,
-`/setpoints/comfort`, `/rooms/0/name`. A pointer starts with `/`, each `/` goes one level down, a number indexes an
-array, `~1` and `~0` stand for `/` and `~` inside a key. The empty string is the whole payload.
+`/setpoints/comfort`, `/phases/0/current`. A pointer starts with `/`, each `/` goes one level down, a number
+indexes an array, `~1` and `~0` stand for `/` and `~` inside a key. The empty string is the whole payload.
 
 - A pointer that **leads nowhere** in the payload means the **value is unknown**: the bridge has not read it yet,
   or does not have it. It is not an error.
-- An array index is as stable as the array: a bridge that points into a list must keep its order, or publish the
-  descriptor again when the order changes.
+- **An index is allowed only in a list whose order the bridge guarantees** (the three phases of a meter, the
+  slots of a memory). A list that may be reordered, grow in the middle or lose an entry — rooms, devices — is not
+  pointed into: an index would then read another entry without any error. The bridge publishes such objects **by
+  key** (`/office/setpoint`, not `/rooms/0/setpoint`). No field declares the guarantee: a pointer with an index is
+  the bridge's statement that the order holds for as long as the descriptor does.
 
 ## Structure of the document
 
@@ -73,7 +76,7 @@ A UTF-8 JSON document with one root. Top-level sections:
 | `schema` | **version of the format** (integer). | required |
 | `bridge` | identity of the bridge and what holds for all of it: name, version, how access levels are applied, write limit, write switches. | required |
 | `languages` | languages of the labels (`["fr"]`, `["en", "fr"]`). | required |
-| `devices` | the devices covered: identifier, label, model, where they are on the bus. | required |
+| `devices` | the devices covered: identifier, label, model, where they are on the bus. A device need not have a regulation. | required |
 | `regulations` | **the regulations**, the first-class object. | required |
 | `parameters` | the parameters, named by the regulations. | required |
 | `programs` | the time programs, as whole objects. | if the equipment has any |
@@ -125,6 +128,9 @@ boilers, a radiator valve, an air handling unit. It is the unit a view shows.
   (each parameter has its own `device`): the mixer of a circuit may sit on another module than its setpoint. A room
   heated by several valves is several regulations, one per valve; that a write on one reaches the others is said by
   the scope of the write (see `write.scope`).
+  **A device may have no regulation at all** and still carry parameters: the room those valves share is a device
+  of `devices`, with its label and its own values (its temperature, its name), no loop of its own, and the valves
+  name it as the target of their writes (`write.target`).
 - `kind`: the **type of loop**, from a closed list: `heating_circuit`, `cascade`, `room`, `ventilation`, `dhw`,
   `other`. The label of a type is the client's; the regulation has its own `label`. The list grows with a new
   version of the format.
@@ -180,12 +186,17 @@ in a table of its own when the definitions of the equipment do not carry it.
 period of publication. A bridge may publish a state again only when a value changed, so an unchanged value is not
 repeated; `<base_topic>/bridge/state` tells whether reading goes on.
 
-`read.max_age_s`, optional, is the **freshness**: when the bridge reads through an intermediary that keeps values
-(a daemon on the bus, a cloud), the oldest value it accepts at a read. A value in the state may then be as old as
-`cadence_s + max_age_s` when the loop is judged. A bridge that reads its source directly leaves it out; a bridge
-that cannot bound the age should say so in its contract. **Bridges are invited to publish, in the state, the time
-each value was read**: without it a client cannot tell a value that did not change from one that could not be
-read.
+`read.max_age_s` is the **freshness**, for a bridge that reads through an intermediary that keeps values (a
+daemon on the bus, a cloud). It has three states, and a client must tell the second from the third:
+
+| `max_age_s` | Meaning |
+|---|---|
+| absent | the bridge reads the value **at its source**: nothing stands between. |
+| a number | no value the bridge takes is older than that many seconds. A value in the state may then be as old as `cadence_s + max_age_s` when the loop is judged. |
+| `null` | the bridge reads through an intermediary and **cannot bound the age**: a fresh message may repeat an old measure. |
+
+**Bridges are invited to publish, in the state, the time each value was read**: without it a client cannot tell a
+value that did not change from one that could not be read.
 
 A **field** (`fields[]`) describes one value **as the state publishes it**:
 
@@ -196,7 +207,7 @@ A **field** (`fields[]`) describes one value **as the state publishes it**:
 | `label`, `kind` | label of the field, and its kind when it differs from that of the parameter, for a parameter of several fields. |
 | `vendor_code` | code of the manual for this field, when each field of a parameter has its own (`P30`, `P31`…). |
 | `type` | data type of the bridge (`UIN`, `SIN`, `uint16`, `boolean`…); informative. |
-| `unit` | unit (`°C`, `%`, `min`…). |
+| `unit` | unit (`°C`, `%`, `min`…). **The empty string says a number has no dimension** (a count, a ratio): it is not the same as no `unit`. |
 | `min` / `max` | bounds. For a setting the bridge accepts to write, **those the bridge enforces**. They depend on the bridge that describes the device: two bridges may hold the same setting to different ranges. |
 | `step` | step of a setting; resolution of a value that is only read. |
 | `value_labels` | value list: `{"<value>": {"<lang>": "<label>"}}`. **The keys are the values as the state publishes them**, a code or a name; a JSON boolean is keyed `"true"` and `"false"`. A write takes the same values. |
@@ -214,14 +225,15 @@ then no write is offered.
 | `write_state` | Meaning | `write` |
 |---|---|---|
 | `open` | the bridge accepts the write. | required |
-| `closed_here` | the write is proven for this equipment, but this bridge refuses it on this installation (a definition is not loaded, an option is off). | optional: the binding the write would take |
+| `closed_here` | the write is proven for this equipment, but **this bridge refuses it**: on this installation (a definition is not loaded, an option is off) or on all of them (the bridge has no command for it). | kept when the bridge has a topic to give, as the binding the write would take; absent when it has none |
 | `unproven` | the value could be written; no one proved that it is safe, so the bridge offers nothing. | absent |
 | `read_only` | read-only by nature. | absent |
 | `unknown` | the bridge cannot tell `unproven` from `read_only`. | absent |
 
 Neither the presence of `write` nor `mqtt_level` tells whether a write is open: only `write_state` does. And
-`open` is a matter of structure: whether the bridge takes the write **right now** also depends on its switches
-(`bridge.write_switches`) and on its write limit.
+`open` is a matter of structure. Whether the bridge takes the write **right now** also depends on the switches of
+the bridge for its level (`bridge.write_switches`), on the switches of the parameter itself when it has some
+(`write.switches`), and on the write limit: a write is accepted now when all those booleans are true.
 
 A parameter is written by publishing to `write.topic` a JSON object with the value at the pointer `write.key`
 (`/RoomNormalTemp` gives `{"RoomNormalTemp": 20.5}`), and `"confirm": true` at the root of that object when
@@ -235,8 +247,9 @@ A parameter is written by publishing to `write.topic` a JSON object with the val
 | `risk` | **what the write touches**: `comfort` or `regulation`. |
 | `confirm_required` | an explicit confirmation is required. |
 | `result_topic` | topic the bridge answers on, not retained, when it answers. A bridge that does not answer leaves it out; the payload is that of the bridge's contract. |
-| `target` | opaque identifier of **what the write changes** (a register, a room). Two parameters with the same target share `min_interval_s`. Absent: the parameter is its own target. |
-| `scope`, `siblings` | `scope: "siblings"`: the write also changes the same setting of the regulations listed in `siblings` (the other valves of a room). `scope: "regulation"`, or nothing: this parameter only. |
+| `switches` | the state of the moment proper to this parameter: a list of `{topic, key}` whose values are booleans, **all** true when the write is accepted now. They come on top of `bridge.write_switches`. |
+| `target` | opaque identifier of **what the write changes** (a register, a room). Two parameters with the same target share `min_interval_s`. When what it changes is itself described, it is a device of `devices` and `target` is its `id`. Absent: the parameter is its own target. |
+| `scope`, `siblings` | `scope: "siblings"`: the write also reaches the regulations listed in `siblings` (the other valves of a room). `scope: "regulation"`, or nothing: this parameter only. |
 | `linked_bounds` | bounds held to other parameters: `{above, below}`, keys of `parameters`. |
 | `proof` | how the write was proven (`change-observed`…). |
 | `evidence` | free: names of the records that prove it. |
@@ -248,6 +261,11 @@ comfort risk, or the reverse. Whether the level is a control is said once, by `b
   refused;
 - `advisory`: the bridge has one way in and accepts the write whoever sends it. The level tells a client what to
   show to whom; it protects nothing.
+
+**A write that reaches siblings.** In each regulation of `siblings`, the setting the write changes is **the
+parameter of the same `name`**; a regulation that has none is not changed. The bound in force is **the strictest
+among them**: the highest `min`, the lowest `max`, linked bounds included. A client shows that range, and the
+bridge holds the write to it.
 
 **Linked bounds.** `linked_bounds.below` names a parameter whose value the setting must stay **at or below**;
 `linked_bounds.above` one it must stay **at or above**. The bound in force is the stricter of the fixed bound
@@ -300,8 +318,9 @@ another ends. A bridge gives the ones it holds a day to.
 
 `read` has no `key`: the format says the shape. It may carry `cadence_s` and `max_age_s` as a parameter does.
 `write_state` says whether the program can be written, with the values and the meaning it has on a setting
-(see "Writing"): `write` is required when it is `open`, and may stay for `closed_here` as the binding the write
-would take. `shared_with` is the `id` of the program of another device this one reads its store from: it is
+(see "Writing"): `write` is required when it is `open`, and stays for `closed_here`, as the binding the write
+would take, when the bridge has a topic to give. The `write` of a program may carry `target`, `scope`,
+`siblings` and `switches` as that of a setting does: a schedule written for a room reaches every valve of it. `shared_with` is the `id` of the program of another device this one reads its store from: it is
 written there, and `read_only` here. `stored_only: true` marks a program the device stores but the installation
 does not follow; it belongs to no regulation, whatever its write state.
 
@@ -365,13 +384,16 @@ So that "a bridge is finished when its descriptor is complete" can be tested:
 
 | Level | Requirements | What it allows |
 |---|---|---|
-| **1 — Readable** | The document validates the JSON Schema: `schema`, `bridge` (`name`, `version`, `access_levels`), `languages`, `devices`, `regulations` (with `loop` filled where the loop exists), `parameters` with `name`, `label`, `kind`, `read` (`topic`, `key`), `fields`; a `key` on each field of a parameter of several fields; `write_state` on every setting and every program; `write` with `topic`, `key` and `mqtt_level` on every `open` setting, with `topic` and `mqtt_level` on every `open` program. **Every reference leads somewhere and no identifier is used twice.** A unit on measured values. | Drawing the view, reading, writing under the guards of the bridge. |
+| **1 — Readable** | The document validates the JSON Schema: `schema`, `bridge` (`name`, `version`, `access_levels`), `languages`, `devices`, `regulations` (with `loop` filled where the loop exists), `parameters` with `name`, `label`, `kind`, `read` (`topic`, `key`), `fields`; a `key` on each field of a parameter of several fields; `write_state` on every setting and every program; `write` with `topic`, `key` and `mqtt_level` on every `open` setting, with `topic` and `mqtt_level` on every `open` program. **Every reference leads somewhere and no identifier is used twice.** `unit` on every field of kind `live` that is a number; the empty string says it has no dimension. | Drawing the view, reading, writing under the guards of the bridge. |
 | **2 — Complete** | Level 1 + bounds (`min`/`max`/`step`) on the settings **the bridge accepts to write** (`write_state: "open"`, value lists apart), `group` on every parameter **and `groups[]` with a `label` for every group named**, `programs` and `faults` filled where the equipment has them, `risk` on writes, `cadence_s` on every regulation that has a measured value, `write_limit` (regulation or bridge) as soon as something is writable. | A complete view; one knows whether the loop can be judged and how many writes are allowed. |
 | **3 — Traced** | Level 2 + `vendor_code` on settings (on the parameter or on each of its fields), `factory_value` and its source where the manual gives it, provenance (`bridge.commit`, `bridge.sidecar_sha256`, the `source` of each group, `write.proof`), a dated `status`. `evidence` is not required. | The heating engineer finds every setting in the manual. |
 
 The references of level 1: `device` and `regulation` of a parameter, of a program, of a block of faults;
 everything a regulation names (`device`, `loop`, `watch`, `parameters`, `programs`, `faults`); `linked_bounds`
-and `siblings` of a write; `parent` of a group; `shared_with` of a program; `catalogue_ref`.
+and `siblings` of a write, of a setting or of a program; `parent` of a group; `shared_with` of a program;
+`catalogue_ref`. `write.target` is opaque and is not one of them, even when it is the `id` of a device. Whether
+the order of a list is guaranteed cannot be read from a descriptor: a pointer that looks indexed is at most a
+remark.
 
 **The group of a parameter is a label, not a reference.** A parameter whose `group` has no entry in `groups` is
 still readable: a level-1 client shows the identifier, and the missing entry fails level 2 only. The rule on
@@ -687,9 +709,12 @@ the two room temperatures.
 ### What that bridge has no use for: a room of two radiator valves
 
 **No bridge publishes this document**: the topics, the model and the codes are made up. It shows the parts of the
-format the heating circuit does not use: a regulation per valve with a write that reaches its sibling, an advisory
-access level, a least time between writes per room, a nested value and one in an array, a boolean, a program with
-two setpoints and a limit in transitions, active faults without a history, a catalogue shared by a model.
+format the heating circuit does not use: a regulation per valve with a write that reaches its sibling; the room
+they share, a device without a regulation that carries its own values and is the target of their writes; an
+advisory access level; a switch per valve; a least time between writes per room; a nested value; an age that is
+not bounded; a number without a dimension; a boolean; a setting closed here for want of a command; a program
+with two setpoints, a limit in transitions and a write that reaches both valves; active faults without a history;
+a catalogue shared by a model.
 
 ```json
 {
@@ -702,6 +727,7 @@ two setpoints and a limit in transitions, active faults without a history, a cat
   },
   "languages": ["en"],
   "devices": [
+    {"id": "office", "label": {"en": "Office"}},
     {"id": "valve_1", "label": {"en": "Office, window side"}, "model": "TRV-X"},
     {"id": "valve_2", "label": {"en": "Office, door side"}, "model": "TRV-X"}
   ],
@@ -718,8 +744,14 @@ two setpoints and a limit in transitions, active faults without a history, a cat
         "actuator": "valve_1/opening"
       },
       "cadence_s": 60,
-      "watch": ["valve_1/window_open"],
-      "parameters": ["valve_1/setpoint", "valve_1/temperature", "valve_1/opening", "valve_1/window_open"],
+      "watch": ["valve_1/window_open", "office/temperature"],
+      "parameters": [
+        "valve_1/setpoint",
+        "valve_1/temperature",
+        "valve_1/opening",
+        "valve_1/window_open",
+        "valve_1/child_lock"
+      ],
       "programs": ["office/schedule"],
       "faults": ["valve_1/faults"]
     },
@@ -740,13 +772,29 @@ two setpoints and a limit in transitions, active faults without a history, a cat
     }
   ],
   "parameters": {
+    "office/temperature": {
+      "name": "temperature",
+      "device": "office",
+      "label": {"en": "Room temperature"},
+      "kind": "live",
+      "read": {"topic": "<base>/bridge/rooms", "key": "/office/temperature", "cadence_s": 60, "max_age_s": null},
+      "fields": [{"name": "value", "type": "float", "unit": "°C"}]
+    },
+    "office/open_windows": {
+      "name": "open_windows",
+      "device": "office",
+      "label": {"en": "Open windows"},
+      "kind": "live",
+      "read": {"topic": "<base>/bridge/rooms", "key": "/office/open_windows", "cadence_s": 60, "max_age_s": null},
+      "fields": [{"name": "value", "type": "uint8", "unit": ""}]
+    },
     "valve_1/setpoint": {
       "name": "setpoint",
       "device": "valve_1",
       "regulation": "valve_1",
       "label": {"en": "Setpoint"},
       "kind": "setting",
-      "read": {"topic": "<base>/valve_1", "key": "/setpoints/comfort", "cadence_s": 60, "max_age_s": 900},
+      "read": {"topic": "<base>/valve_1", "key": "/setpoints/comfort", "cadence_s": 60, "max_age_s": null},
       "write_state": "open",
       "write": {
         "topic": "<base>/valve_1/set",
@@ -756,7 +804,8 @@ two setpoints and a limit in transitions, active faults without a history, a cat
         "confirm_required": false,
         "target": "office",
         "scope": "siblings",
-        "siblings": ["valve_2"]
+        "siblings": ["valve_2"],
+        "switches": [{"topic": "<base>/valve_1", "key": "/writable/setpoint"}]
       },
       "fields": [{"name": "value", "type": "float", "unit": "°C", "min": 5, "max": 35, "step": 0.5}]
     },
@@ -764,9 +813,9 @@ two setpoints and a limit in transitions, active faults without a history, a cat
       "name": "temperature",
       "device": "valve_1",
       "regulation": "valve_1",
-      "label": {"en": "Room temperature"},
+      "label": {"en": "Temperature at the valve"},
       "kind": "live",
-      "read": {"topic": "<base>/valve_1", "key": "/temperature", "cadence_s": 60, "max_age_s": 900},
+      "read": {"topic": "<base>/valve_1", "key": "/temperature", "cadence_s": 60, "max_age_s": null},
       "fields": [{"name": "value", "type": "float", "unit": "°C"}]
     },
     "valve_1/opening": {
@@ -775,7 +824,7 @@ two setpoints and a limit in transitions, active faults without a history, a cat
       "regulation": "valve_1",
       "label": {"en": "Valve opening"},
       "kind": "live",
-      "read": {"topic": "<base>/valve_1", "key": "/opening", "cadence_s": 60, "max_age_s": 900},
+      "read": {"topic": "<base>/valve_1", "key": "/opening", "cadence_s": 60, "max_age_s": null},
       "fields": [{"name": "value", "type": "uint8", "unit": "%"}]
     },
     "valve_1/window_open": {
@@ -784,12 +833,28 @@ two setpoints and a limit in transitions, active faults without a history, a cat
       "regulation": "valve_1",
       "label": {"en": "Open window detected"},
       "kind": "state",
-      "read": {"topic": "<base>/valve_1", "key": "/window_open", "cadence_s": 60, "max_age_s": 900},
+      "read": {"topic": "<base>/valve_1", "key": "/window_open", "cadence_s": 60, "max_age_s": null},
       "fields": [
         {
           "name": "value",
           "type": "boolean",
           "value_labels": {"true": {"en": "open"}, "false": {"en": "closed"}}
+        }
+      ]
+    },
+    "valve_1/child_lock": {
+      "name": "child_lock",
+      "device": "valve_1",
+      "regulation": "valve_1",
+      "label": {"en": "Child lock"},
+      "kind": "setting",
+      "read": {"topic": "<base>/valve_1", "key": "/child_lock", "cadence_s": 60, "max_age_s": null},
+      "write_state": "closed_here",
+      "fields": [
+        {
+          "name": "value",
+          "type": "boolean",
+          "value_labels": {"true": {"en": "locked"}, "false": {"en": "unlocked"}}
         }
       ]
     },
@@ -799,7 +864,7 @@ two setpoints and a limit in transitions, active faults without a history, a cat
       "regulation": "valve_2",
       "label": {"en": "Setpoint"},
       "kind": "setting",
-      "read": {"topic": "<base>/bridge/rooms", "key": "/rooms/0/setpoint", "cadence_s": 60, "max_age_s": 900},
+      "read": {"topic": "<base>/valve_2", "key": "/setpoints/comfort", "cadence_s": 60, "max_age_s": null},
       "write_state": "open",
       "write": {
         "topic": "<base>/valve_2/set",
@@ -809,9 +874,10 @@ two setpoints and a limit in transitions, active faults without a history, a cat
         "confirm_required": false,
         "target": "office",
         "scope": "siblings",
-        "siblings": ["valve_1"]
+        "siblings": ["valve_1"],
+        "switches": [{"topic": "<base>/valve_2", "key": "/writable/setpoint"}]
       },
-      "fields": [{"name": "value", "type": "float", "unit": "°C", "min": 5, "max": 35, "step": 0.5}]
+      "fields": [{"name": "value", "type": "float", "unit": "°C", "min": 5, "max": 30, "step": 0.5}]
     }
   },
   "programs": [
@@ -823,7 +889,13 @@ two setpoints and a limit in transitions, active faults without a history, a cat
       "constraints": {"step_minutes": 1, "max_transitions_per_day": 6},
       "read": {"topic": "<base>/bridge/schedules/office"},
       "write_state": "open",
-      "write": {"topic": "<base>/bridge/schedules/office/set", "mqtt_level": "user"}
+      "write": {
+        "topic": "<base>/bridge/schedules/office/set",
+        "mqtt_level": "user",
+        "target": "office",
+        "scope": "siblings",
+        "siblings": ["valve_1", "valve_2"]
+      }
     }
   ],
   "faults": [
@@ -847,6 +919,9 @@ two setpoints and a limit in transitions, active faults without a history, a cat
   }
 }
 ```
+
+A setpoint written on either valve reaches the other: it is held to 5 to 30 °C, the strictest of their two
+ranges, and to one write per five minutes for the room.
 
 The program payload of that example, in the format `weekly_intervals_setpoints`:
 
@@ -893,8 +968,16 @@ heating circuit, once after it was held against a bridge of radiator valves read
 - **`write_state`** says whether a setting can be written; `mqtt_level` lost its value `readonly`, and the
   presence of `write` no longer means anything.
 - **`loop.setpoint` is the setpoint in force**; `loop.setpoint_setting` is the setting one changes.
-- **`cadence_s` is a reading period**, not a period of publication; `read.max_age_s` adds the freshness.
-- **The descriptor says the structure**; `bridge.write_switches` points at the state of the moment.
+- **`cadence_s` is a reading period**, not a period of publication; `read.max_age_s` adds the freshness, and
+  `null` there says the age is not bounded.
+- **The descriptor says the structure**; `bridge.write_switches`, and `write.switches` for one parameter, point at
+  the state of the moment.
+- **An index in a pointer** is allowed only in a list whose order the bridge guarantees.
+- **A device may have no regulation** and carry parameters; a write may name it as its target.
+- **`closed_here`** also covers a write the bridge refuses everywhere, and then has no `write`.
+- **A write that reaches siblings** changes their parameter of the same `name`, within the strictest of their
+  bounds; a program write may have a target and a scope.
+- **`unit: ""`** says a number has no dimension.
 - **`bridge.version`** is required, `content_version` optional; **`bridge.access_levels`** says whether the level
   is enforced.
 - **Writes**: `write.result_topic`, `write.target` (the least time between writes is per target), `write.scope`
