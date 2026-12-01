@@ -30,6 +30,7 @@ supervision tools — operates the heating installation exclusively through this
 | `weishaupt/bridge/state` | pub | yes | Availability: `online` while values are being read, `offline` otherwise (also the LWT) |
 | `weishaupt/bridge/info` | pub | yes | Bridge health, bus signal, write budget, versions |
 | `weishaupt/bridge/metadata` | pub | yes | Schema-1 metadata for the scanned devices (ranges, units, menus, risk classes) |
+| `weishaupt/bridge/descriptor` | pub | yes | Regulation descriptor: the control loop of one heating circuit (`fs1`), with where each value is read and written |
 | `weishaupt/bridge/config/set` | sub | no | Runtime bridge controls (`writes_enabled`, `sync_clock`, `refresh`) |
 | `weishaupt/bridge/result` | pub | no | Result of a `bridge/config/set` command |
 | `weishaupt/bridge/journal` | pub | no | Audit event for every write attempt (success, refused, failed) |
@@ -115,6 +116,164 @@ Publishes the `weishaupt-metadata-<version>.json` document (see `docs/companion-
 schema 1), filtered to the devices present on the bus (or the full document plus `present_circuits`
 in `bridge/info`). Clients such as `ha-weishaupt` use it to build entities, labels (EN/FR), menus,
 linked bounds, `shared_with`, `stored_only` and risk classes without bundling a separate copy.
+
+### `weishaupt/bridge/descriptor` (retained)
+
+A second, smaller document beside `bridge/metadata`: the **regulation descriptor**. Where the
+metadata lists every message of the definitions, the descriptor names a *regulation* (a control
+loop: setpoint, measured value, actuator) and gives, for each of its parameters, the topic and JSON
+key its value is read at and the topic it is written to. A client can draw the view of a regulation
+and write a setting from this document alone, without a table of topics of its own.
+
+**Status: first version, one circuit.** The descriptor covers the heating circuit of room unit 1
+(`fs1`) only, to prove the format before the other circuits follow. No client reads it yet, and its
+fields may still change; `bridge/metadata` is unchanged and stays the reference for the
+integration. The two documents have separate numbering: `"schema": 1` here is version 1 of the
+descriptor format, unrelated to schema 1 of the metadata. The format is specified in
+[`regulation-descriptor.md`](regulation-descriptor.md), with its JSON Schema
+[`regulation-descriptor.schema.json`](regulation-descriptor.schema.json); what this bridge puts
+in it is described below.
+
+The descriptor informs clients, it is not a safety control: ranges, steps and levels are checked by
+the bridge at every write, whatever the document says.
+
+```json
+{
+  "schema": 1,
+  "bridge": {
+    "name": "weishaupt2mqtt",
+    "content_version": "1.3.1",
+    "commit": "84fe069",
+    "sidecar_sha256": "b09e…3782",
+    "write_limit": {"max_per_hour": 30, "min_interval_s": 10}
+  },
+  "languages": ["en", "fr"],
+  "status": {"menus": "accepted", "labels": "accepted", "values": "accepted", "date": "2026-11-18"},
+  "devices": [
+    {"id": "room1", "label": {"en": "Room unit 1", "fr": "Commande à distance 1"},
+     "bus": {"protocol": "ebus", "circuits": [{"circuit": "fs1", "address": "35"}]}}
+  ],
+  "regulations": [
+    {
+      "id": "heating_circuit_1",
+      "device": "room1",
+      "kind": "heating_circuit",
+      "label": {"en": "Heating circuit 1", "fr": "Circuit de chauffage 1"},
+      "loop": {"setpoint": "fs1/RoomNormalTemp", "measured": "fs1/RoomTemp", "actuator": null},
+      "cadence_s": 60,
+      "watch": ["fs1/RoomSetpointTemp", "fs1/SupplyHCSetTemp", "fs1/OutsideTemp"],
+      "parameters": ["fs1/PowerDemand", "fs1/RoomTemp", "fs1/RoomNormalTemp", "fs1/GradientCurve", "…"],
+      "programs": ["fs1/heating1", "fs1/heating2", "fs1/heating3"],
+      "faults": []
+    }
+  ],
+  "groups": [
+    {"id": "room/settings", "label": {"en": "Settings", "fr": "Réglage"},
+     "source": "room unit and module manual 83277504, menu of parameters P111 to P119, p. 32"}
+  ],
+  "parameters": {
+    "fs1/GradientCurve": {
+      "name": "GradientCurve",
+      "vendor_code": null,
+      "device": "room1",
+      "regulation": "heating_circuit_1",
+      "group": "room/settings",
+      "label": {"en": "Heating curve gradient", "fr": "Pente de la courbe de chauffe"},
+      "description": {"en": "steepness of the heating curve", "fr": "pente de la courbe de chauffe"},
+      "kind": "setting",
+      "read": {"topic": "weishaupt/fs1/state", "key": "GradientCurve", "cadence_s": 3600},
+      "write": {
+        "topic": "weishaupt/fs1/installer/set",
+        "key": "GradientCurve",
+        "mqtt_level": "installer",
+        "risk": "regulation",
+        "confirm_required": true,
+        "proof": "change-observed"
+      },
+      "fields": [{"name": "value", "type": "UIN", "min": 2.5, "max": 40, "step": 0.5}]
+    }
+  },
+  "programs": [
+    {
+      "id": "fs1/heating1",
+      "regulation": "heating_circuit_1",
+      "label": {"en": "Heating program 1", "fr": "Programme de chauffe 1"},
+      "format": "weekly_intervals",
+      "writable": true,
+      "shared_with": null,
+      "stored_only": false,
+      "constraints": {"step_minutes": 15, "max_intervals_per_day": 3},
+      "read": {"topic": "weishaupt/fs1/program/heating1"},
+      "write": {"topic": "weishaupt/fs1/program/heating1/set", "mqtt_level": "user"}
+    }
+  ]
+}
+```
+
+**Regulation.** `loop` names the parameters that draw the loop; a point that does not exist is
+`null`. `actuator` is `null` for this circuit: the room unit reports no control element, and the
+pump and mixer outputs of the modules are not read by the bridge. The setpoint is the *normal room
+temperature* setting; the setpoint in force at the moment (normal, setback or frost protection,
+after the program) is `fs1/RoomSetpointTemp`, first entry of `watch`. `parameters` are the live
+values and settings of the circuit; its diagnostics (software version, selected entry of the fault
+log) are in the document's `parameters` but in no regulation. Which message is a setpoint or a
+measured value is not in the definitions: the bridge holds that table itself.
+
+**Keys are opaque.** A key of `parameters` (`fs1/GradientCurve`) is an identifier: read the
+circuit and the name from `read`, `write` and `name`, do not split the key.
+
+**Reading a value.** `read.topic` is the retained state topic of the circuit and `read.key` the
+key in its JSON object. With one entry in `fields` the value under that key is the value itself;
+with several (`fs1/PowerDemand`) it is an object with one entry per field, named by
+`fields[].name`. `null` means no value: a sensor that is not fitted, or the replacement value of
+the bus. A key is missing from the state as long as its message was never read. Numbers are
+already scaled: `step`, where given, is their resolution, and there is no divisor to apply.
+
+**Value lists.** `fields[].value_labels` is keyed by the value as the state publishes it — the
+ebusd name of the entry (`"Setback"`), not the raw register value that keys `value_labels` in
+`bridge/metadata`. The same name is what a write takes.
+
+**`read.cadence_s`** is the period the reading loop reads the message at, from the intervals of
+the configuration: 15 s for what ebusd hears, 60 s for the live values it asks for, 3600 s for
+settings. It is a period of reading, not of publication: the state topic is published again only
+when a value changed, and a pass also lasts the time of its reads, so the real period is somewhat
+longer. `regulations[].cadence_s` is the period of the measured value of the loop; the setpoint, a
+setting, is read once an hour (and at once after a write through the bridge).
+
+**Writing a setting.** A parameter with a `write` object is written by publishing
+`{"<write.key>": <value>}` to `write.topic`, plus `"confirm": true` when `confirm_required` is
+true; the outcome comes on `<circuit>/result` as for any write. `mqtt_level` is:
+
+| `mqtt_level` | Meaning |
+|---|---|
+| `user` | *End user level*: `write.topic` is `<circuit>/set` |
+| `installer` | *Heating engineer level*: `write.topic` is `<circuit>/installer/set`, confirmation required |
+| `readonly` | The definitions prove the write, but this bridge refuses it now (`read_only`): ebusd did not load its write definition, or the setting has no range |
+
+A parameter without `write` has no write conditions in the definitions: either it is read-only by
+nature or its write was never proven; the definitions do not tell the two apart. `min`, `max` and
+`step` of a writable setting are those the bridge enforces. `linked_bounds` names the settings the
+bridge reads before the write: the value must stay at or above `above` and at or below `below`.
+`bridge.write_limit` is the hourly write limit in force (the bridge option `max_writes_per_hour`,
+30 by default, shared by all settings, program slots and the clock broadcast) and the minimum time
+between two writes of the same register.
+
+**Programs.** `format: "weekly_intervals"` is the payload of `<circuit>/program/<program_id>`
+described below (`days`, `"1"` to `"7"`, lists of `"HH:MM-HH:MM"`), read on `read.topic` and
+written on `write.topic`. `write` is present only when `writable` is true. A program with
+`stored_only: true` is kept by the device but not followed by the installation; it belongs to no
+regulation.
+
+**Groups.** `parameters[].group` names an entry of `groups`: a menu of the manual, with its label
+and the page it comes from. `vendor_code` is the code of the manual for one parameter (`i35`,
+`P31`), taken out of the label when the definitions carry it there; it is `null` for every
+parameter of `fs1`, where the definitions give the range of codes of a menu (`groups[].source`)
+but not the code of each setting.
+
+**Publication.** Published at startup and again when it changes, which happens when a circuit
+answers the scan after the start (a regulation is described only once its circuit is present, and
+write levels depend on the definitions ebusd loaded for it). If the document cannot be built, the
+bridge logs the error, clears the retained topic (empty payload) and goes on reading and writing.
 
 ### `weishaupt/bridge/config/set` (command)
 

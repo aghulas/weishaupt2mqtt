@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from . import __version__, clock, faults
+from . import __version__, clock, descriptor, faults
 from .config import Config
 from .ebusd import (
     EbusdClient,
@@ -350,6 +350,19 @@ class WeishauptEngine:
             else:
                 msg["mqtt_level"] = "readonly"
         return meta
+
+    def descriptor(self) -> dict[str, Any]:
+        """Payload for `weishaupt/bridge/descriptor`: the regulation descriptor of the circuits present, with the
+        write levels this bridge accepts now (see `descriptor.build`)."""
+        return descriptor.build(
+            self.model,
+            self.raw_metadata,
+            self.config,
+            circuits=self.present_circuits,
+            specs=self.specs,
+            programs=self.programs,
+            max_per_hour=self.guard.max_per_hour,
+        )
 
     async def _poll_read(self, circuit: str, name: str, max_age: int) -> tuple[str, ...]:
         """One read of the reading loop: not while a clock broadcast is about to go out. An ebusd that does not
