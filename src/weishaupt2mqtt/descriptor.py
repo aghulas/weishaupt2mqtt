@@ -130,6 +130,20 @@ def write_state(message: Message, spec: WriteSpec | None) -> str | None:
     return "unknown" if message.kind == "setting" else None
 
 
+def program_write_state(model: Model, group: Group, programs: dict[str, Program]) -> str:
+    """The write state of a weekly program, in the words of a setting. `read_only`: the device reads the program
+    from the store of another one (`shared_with`), where it is written. `open`: the bridge accepts to write it.
+    `closed_here`: the definitions prove the write of its 21 slots, this bridge refuses it (ebusd loaded no write
+    definition of a slot, or cannot send it). `unproven`: a slot has no write conditions, and a program is a
+    setting by nature."""
+    members = [model.messages[key] for key in group.members]
+    if any(m.shared_with for m in members):
+        return "read_only"
+    if group.key in programs:
+        return "open"
+    return "closed_here" if all(m.write is not None for m in members) else "unproven"
+
+
 def _number(value: float) -> int | float:
     return int(value) if float(value).is_integer() else float(value)
 
@@ -257,7 +271,7 @@ def _published(message: Message) -> bool:
 def _program(model: Model, group: Group, programs: dict[str, Program], config: Config, base: str,
              regulation: str | None) -> dict[str, Any]:
     shared = model.shared_group(group)
-    writable = group.key in programs and shared is None
+    state = program_write_state(model, group, programs)
     read: dict[str, Any] = {"topic": f"{base}/{group.circuit}/program/{group.id}"}
     period = reading_period(config, "on_demand")  # the programs are read in the pass of the settings
     if period is not None:
@@ -269,13 +283,13 @@ def _program(model: Model, group: Group, programs: dict[str, Program], config: C
     out.update({
         "label": dict(group.label),
         "format": PROGRAM_FORMAT,
-        "writable": writable,
         "shared_with": shared.key if shared else None,
         "stored_only": group.stored_only,
         "constraints": {"step_minutes": PROGRAM_STEP_MINUTES, "max_intervals_per_day": SLOTS},
         "read": read,
+        "write_state": state,
     })
-    if writable:
+    if state in ("open", "closed_here"):  # closed here: the binding the write would take
         out["write"] = {"topic": f"{base}/{group.circuit}/program/{group.id}/set", "mqtt_level": "user",
                         "result_topic": f"{base}/{group.circuit}/result"}
     return out

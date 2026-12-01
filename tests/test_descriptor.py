@@ -24,7 +24,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "src"))
 
-from test_bridge import FakeEbusdClient, FakePublisher, _hc1_slot_defs, _wcrc_def  # noqa: E402
+from test_bridge import FakeEbusdClient, FakePublisher, _hc1_slot_defs, _slot_def, _wcrc_def  # noqa: E402
 from weishaupt2mqtt import __version__, descriptor  # noqa: E402
 from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
 from weishaupt2mqtt.config import Config  # noqa: E402
@@ -142,7 +142,7 @@ def level_problems(document: dict[str, Any]) -> dict[int, list[str]]:
     for program in document.get("programs", []):
         refer(f"program {program['id']}", program.get("regulation"), sections["regulations"])
         refer(f"program {program['id']}", program.get("shared_with"), sections["programs"])
-        writable = writable or program["writable"]
+        writable = writable or program["write_state"] == "open"
     for block in document.get("faults", []):
         refer(f"faults {block['id']}", block["device"], sections["devices"])
         refer(f"faults {block['id']}", block.get("catalogue_ref"), document.get("fault_catalogues", {}))
@@ -560,15 +560,20 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(list(payload["days"]), [str(day) for day in range(1, 8)], key)
             for day in payload["days"].values():
                 self.assertTrue(all(INTERVAL.match(part) for part in day), key)
-            self.assertEqual(payload["writable"], program["writable"], key)
+            self.assertNotIn("writable", program, key)  # the boolean stays in the payload of the program topic
+            self.assertEqual(payload["writable"], program["write_state"] == "open", key)
             self.assertEqual(payload["shared_with"], program["shared_with"], key)
-            self.assertEqual("write" in program, program["writable"], key)
+            self.assertIn("write", program, key)  # open, or closed here with the binding the write would take
             self.assertEqual(program.get("regulation") == REGULATION, not program["stored_only"], key)
         self.assertEqual(publisher.last(programs["fs1/heating1"]["read"]["topic"])["days"]["1"], ["06:30-18:00"])
         self.assertEqual({k for k, p in programs.items() if p["stored_only"]},
                          {"fs1/dhw_stored", "fs1/circulation_stored"})
+        # ebusd loaded the write definitions of the slots of one program
+        self.assertEqual({k: p["write_state"] for k, p in programs.items()}, {
+            "fs1/heating1": "open", "fs1/heating2": "closed_here", "fs1/heating3": "closed_here",
+            "fs1/dhw_stored": "closed_here", "fs1/circulation_stored": "closed_here"})
 
-        # writable: the week is written on `write.topic`, answered on `result_topic`, read back on `read.topic`
+        # open: the week is written on `write.topic`, answered on `result_topic`, read back on `read.topic`
         program = programs["fs1/heating1"]
         write = program["write"]
         self.assertEqual(write["mqtt_level"], "user")
@@ -586,13 +591,52 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         result = await self._result(bridge, publisher, write["topic"], {"days": {"3": [f"07:{step - 5:02d}-09:00"]}})
         self.assertEqual((result["status"], result["reason"]), ("refused", "bad_day_quarter"))
 
-        # not writable (ebusd loaded no write definition of its slots): no write binding, and the bridge refuses
+        # closed here (ebusd loaded no write definition of its slots): on the topic its write would take, refused
         closed = programs["fs1/heating2"]
-        self.assertFalse(closed["writable"])
+        self.assertEqual(closed["write"]["topic"], closed["read"]["topic"] + "/set")
         writes = len(bus.writes)
-        result = await self._result(bridge, publisher, closed["read"]["topic"] + "/set", {"days": {"1": []}})
+        result = await self._result(bridge, publisher, closed["write"]["topic"], {"days": {"1": []}})
         self.assertEqual((result["status"], result["reason"]), ("refused", "read_only"))
         self.assertEqual(len(bus.writes), writes)
+
+    async def test_write_state_of_programs(self) -> None:
+        """Every slot definition loaded: the five programs are open, the two the installation does not follow
+        too. And the states this circuit does not show, on the programs of the other room units."""
+        config = Config(base_topic=BASE, writes_enabled=True)
+        model = Model.load(config.metadata_path)
+        bus = Bus()
+        slots = [key for group in model.groups.values() if group.circuit == CIRCUIT and group.family == "program"
+                 for key in group.members]
+        bus.defs[CIRCUIT] = [_slot_def(CIRCUIT, key.split("/", 1)[1], "35", f"{index // 256 + 0x30:02x}{index % 256:02x}")
+                             for index, key in enumerate(slots)]
+        engine = WeishauptEngine(config, client=bus)
+        await engine.start()
+        document = json.loads(json.dumps(engine.descriptor()))
+        self.assertEqual(Counter(p["write_state"] for p in document["programs"]), {"open": 5})
+        self.assertEqual([p["id"] for p in document["programs"] if p["stored_only"] and p["write_state"] == "open"],
+                         ["fs1/dhw_stored", "fs1/circulation_stored"])
+        self.assertEqual(_schema_errors(document), [])
+        problems = level_problems(document)
+        self.assertEqual((problems[1], problems[2]), ([], []))
+        # a program kept by another device is read-only here, whatever ebusd loaded; one proven and not loaded
+        # is closed here
+        state = descriptor.program_write_state
+        self.assertEqual(state(model, model.groups["fs2/heating1"], engine.programs), "read_only")
+        self.assertEqual(model.shared_group(model.groups["fs2/heating1"]).key, "fs1/heating1")
+        self.assertEqual(state(model, model.groups["fs3/heating1"], engine.programs), "closed_here")
+        self.assertEqual(state(model, model.groups["fs1/heating1"], engine.programs), "open")
+        # the schema holds a program to its state as it holds a setting
+        wrong = json.loads(json.dumps(document))
+        wrong["programs"][0].pop("write_state")
+        self.assertTrue(_schema_errors(wrong))
+        wrong = json.loads(json.dumps(document))
+        wrong["programs"][0].pop("write")
+        self.assertTrue(_schema_errors(wrong))  # open without a write binding
+        wrong["programs"][0]["write_state"] = "read_only"
+        self.assertEqual(_schema_errors(wrong), [])
+        wrong = json.loads(json.dumps(document))
+        wrong["programs"][0]["write_state"] = "unknown"
+        self.assertTrue(_schema_errors(wrong))  # a write binding on a program of unknown state
 
     # ---- write bindings -------------------------------------------------------------------------------------
 
@@ -706,7 +750,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         document = json.loads(json.dumps(engine.descriptor()))
         self.assertEqual(Counter(p.get("write_state") for p in document["parameters"].values()),
                          {"closed_here": 19, "unknown": 11, None: 21})
-        self.assertFalse([p["id"] for p in document["programs"] if p["writable"]])
+        self.assertEqual(Counter(p["write_state"] for p in document["programs"]), {"closed_here": 5})
         self.assertEqual(_schema_errors(document), [])
         problems = level_problems(document)
         self.assertEqual((problems[1], problems[2]), ([], []))
@@ -729,7 +773,8 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         engine.own_address = "01"
         self.assertEqual(Counter(p.get("write_state") for p in engine.descriptor()["parameters"].values())["open"], 16)
         self.assertTrue(all(spec.ebusd_source == "ff" for spec in engine.specs.values() if spec.circuit == CIRCUIT))
-        self.assertEqual([p["id"] for p in engine.descriptor()["programs"] if p["writable"]], ["fs1/heating1"])
+        self.assertEqual([p["id"] for p in engine.descriptor()["programs"] if p["write_state"] == "open"],
+                         ["fs1/heating1"])
 
     async def test_descriptor_says_the_structure_and_points_at_the_state_of_the_moment(self) -> None:
         """Turning a write switch changes what the bridge accepts now, not the descriptor: it is not published

@@ -130,6 +130,11 @@
       "type": "string",
       "enum": ["live", "setting", "diagnostic", "counter", "state", "program_slot"]
     },
+    "writeState": {
+      "description": "Whether a setting or a program can be written, in principle, on this installation. open: the bridge accepts the write described by `write`. closed_here: the write is proven for this equipment, but this bridge refuses it on this installation. unproven: it could be written, no one proved it. read_only: read-only by nature. unknown: the bridge cannot tell unproven from read_only.",
+      "type": "string",
+      "enum": ["open", "closed_here", "unproven", "read_only", "unknown"]
+    },
     "level": {
       "description": "Who may write.",
       "type": "string",
@@ -243,9 +248,8 @@
           "allOf": [{ "$ref": "#/$defs/read" }, { "required": ["key"] }]
         },
         "write_state": {
-          "description": "Whether the parameter can be written, in principle, on this installation. open: the bridge accepts the write described by `write`. closed_here: the write is proven for this equipment, but this bridge refuses it on this installation. unproven: the value could be written, no one proved it. read_only: read-only by nature. unknown: the bridge cannot tell unproven from read_only. Required on a setting; absent on another kind, no write is offered.",
-          "type": "string",
-          "enum": ["open", "closed_here", "unproven", "read_only", "unknown"]
+          "description": "Required on a setting; absent on another kind, no write is offered.",
+          "$ref": "#/$defs/writeState"
         },
         "write": { "$ref": "#/$defs/write" },
         "fields": {
@@ -363,7 +367,7 @@
 
     "program": {
       "type": "object",
-      "required": ["id", "label", "format", "writable", "read"],
+      "required": ["id", "label", "format", "read", "write_state"],
       "properties": {
         "id": { "type": "string" },
         "regulation": { "type": "string" },
@@ -373,8 +377,8 @@
           "type": "string",
           "enum": ["weekly_intervals", "weekly_intervals_setpoints"]
         },
-        "writable": { "type": "boolean" },
-        "shared_with": { "description": "id of the program of another device this one reads its store from; written there.", "type": ["string", "null"] },
+        "write_state": { "$ref": "#/$defs/writeState" },
+        "shared_with": { "description": "id of the program of another device this one reads its store from; written there, and read_only here.", "type": ["string", "null"] },
         "stored_only": { "description": "true: the device stores the program but the installation does not follow it.", "type": "boolean" },
         "constraints": {
           "type": "object",
@@ -393,7 +397,7 @@
           "$ref": "#/$defs/read"
         },
         "write": {
-          "description": "Present only when writable.",
+          "description": "Where the program is written. Required when write_state is open; for closed_here, the binding the write would take.",
           "type": "object",
           "required": ["topic", "mqtt_level"],
           "properties": {
@@ -402,7 +406,17 @@
             "result_topic": { "type": "string" }
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "write_state": { "const": "open" } }, "required": ["write_state"] },
+          "then": { "required": ["write"] }
+        },
+        {
+          "if": { "required": ["write"] },
+          "then": { "properties": { "write_state": { "enum": ["open", "closed_here"] } } }
+        }
+      ]
     },
 
     "catalogue": {

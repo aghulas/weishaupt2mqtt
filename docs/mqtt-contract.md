@@ -194,9 +194,13 @@ register.
 
 **Programs.** `format: "weekly_intervals"` is the payload of `<circuit>/program/<program_id>`
 described below (`days`, `"1"` to `"7"`, lists of `"HH:MM-HH:MM"`), read on `read.topic` and
-written on `write.topic`. `write` is present only when `writable` is true. A program with
-`stored_only: true` is kept by the device but not followed by the installation; it belongs to no
-regulation.
+written on `write.topic`. A program has a `write_state` as a setting has: `open` when ebusd loaded
+the write definitions of its 21 slots and can send them, `closed_here` when the definitions prove
+the slots and the bridge refuses the write all the same, `read_only` for a program kept by another
+device (`shared_with`). The descriptor has no `writable`: that boolean stays in the payload of the
+program topic, unchanged. A program with `stored_only: true` is kept by the device but not followed
+by the installation; it belongs to no regulation, and the bridge accepts to write it when its
+slots are open.
 
 **Groups and codes.** `parameters[].group` names an entry of `groups`: a menu of the manual, with
 its label and the page it comes from. `vendor_code` is the code of the manual for one parameter or

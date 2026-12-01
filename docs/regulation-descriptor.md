@@ -208,7 +208,8 @@ its value list does not know is shown as it is.
 #### Writing
 
 `write_state` says whether a parameter can be written **in principle, on this installation**. It is required on
-every parameter of kind `setting`; on another kind it may be left out, and then no write is offered.
+every parameter of kind `setting`, and on every program; on a parameter of another kind it may be left out, and
+then no write is offered.
 
 | `write_state` | Meaning | `write` |
 |---|---|---|
@@ -273,11 +274,11 @@ answer.
   "regulation": "heating_circuit_1",
   "label": {"en": "Heating program 1", "fr": "Programme de chauffe 1"},
   "format": "weekly_intervals",
-  "writable": true,
   "shared_with": null,
   "stored_only": false,
   "constraints": {"step_minutes": 15, "max_intervals_per_day": 3},
   "read": {"topic": "<base>/fs1/program/heating1", "cadence_s": 3600, "max_age_s": 86400},
+  "write_state": "open",
   "write": {"topic": "<base>/fs1/program/heating1/set", "mqtt_level": "user", "result_topic": "<base>/fs1/result"}
 }
 ```
@@ -298,9 +299,11 @@ most changes of setpoint in a day — one where a range starts and one where it 
 another ends. A bridge gives the ones it holds a day to.
 
 `read` has no `key`: the format says the shape. It may carry `cadence_s` and `max_age_s` as a parameter does.
-`write` is present only when `writable` is true. `shared_with` is the `id` of the program of another device this
-one reads its store from: it is written there. `stored_only: true` marks a program the device stores but the
-installation does not follow; it belongs to no regulation.
+`write_state` says whether the program can be written, with the values and the meaning it has on a setting
+(see "Writing"): `write` is required when it is `open`, and may stay for `closed_here` as the binding the write
+would take. `shared_with` is the `id` of the program of another device this one reads its store from: it is
+written there, and `read_only` here. `stored_only: true` marks a program the device stores but the installation
+does not follow; it belongs to no regulation, whatever its write state.
 
 ### Faults (`faults`, `fault_catalogues`)
 
@@ -362,15 +365,17 @@ So that "a bridge is finished when its descriptor is complete" can be tested:
 
 | Level | Requirements | What it allows |
 |---|---|---|
-| **1 — Readable** | The document validates the JSON Schema: `schema`, `bridge` (`name`, `version`, `access_levels`), `languages`, `devices`, `regulations` (with `loop` filled where the loop exists), `parameters` with `name`, `label`, `kind`, `read` (`topic`, `key`), `fields`; a `key` on each field of a parameter of several fields; `write_state` on every setting; `write` with `topic`, `key` and `mqtt_level` on every `open` one. **Every reference leads somewhere and no identifier is used twice.** A unit on measured values. | Drawing the view, reading, writing under the guards of the bridge. |
+| **1 — Readable** | The document validates the JSON Schema: `schema`, `bridge` (`name`, `version`, `access_levels`), `languages`, `devices`, `regulations` (with `loop` filled where the loop exists), `parameters` with `name`, `label`, `kind`, `read` (`topic`, `key`), `fields`; a `key` on each field of a parameter of several fields; `write_state` on every setting and every program; `write` with `topic`, `key` and `mqtt_level` on every `open` setting, with `topic` and `mqtt_level` on every `open` program. **Every reference leads somewhere and no identifier is used twice.** A unit on measured values. | Drawing the view, reading, writing under the guards of the bridge. |
 | **2 — Complete** | Level 1 + bounds (`min`/`max`/`step`) on the settings **the bridge accepts to write** (`write_state: "open"`, value lists apart), `group` on every parameter **and `groups[]` with a `label` for every group named**, `programs` and `faults` filled where the equipment has them, `risk` on writes, `cadence_s` on every regulation that has a measured value, `write_limit` (regulation or bridge) as soon as something is writable. | A complete view; one knows whether the loop can be judged and how many writes are allowed. |
 | **3 — Traced** | Level 2 + `vendor_code` on settings (on the parameter or on each of its fields), `factory_value` and its source where the manual gives it, provenance (`bridge.commit`, `bridge.sidecar_sha256`, the `source` of each group, `write.proof`), a dated `status`. `evidence` is not required. | The heating engineer finds every setting in the manual. |
 
 The references of level 1: `device` and `regulation` of a parameter, of a program, of a block of faults;
 everything a regulation names (`device`, `loop`, `watch`, `parameters`, `programs`, `faults`); `linked_bounds`
-and `siblings` of a write; `parent` of a group; `shared_with` of a program; `catalogue_ref`. `group` is not one
-of them: a parameter whose group has no entry in `groups` fails level 2, and a level-1 client shows the
-identifier.
+and `siblings` of a write; `parent` of a group; `shared_with` of a program; `catalogue_ref`.
+
+**The group of a parameter is a label, not a reference.** A parameter whose `group` has no entry in `groups` is
+still readable: a level-1 client shows the identifier, and the missing entry fails level 2 only. The rule on
+references that lead nowhere holds for everything else.
 
 The JSON Schema checks what a schema can; references, unique identifiers and levels 2 and 3 are checked beside it
 (`level_problems` in `tests/test_descriptor.py` does it for this bridge).
@@ -408,15 +413,16 @@ parameters, 5 programs, 4 groups.
 | the register of the write definition ebusd loaded | `write.target` | `<address>:<register>`; the 10 s are per register. |
 | `messages[].write.above` / `.below` | `write.linked_bounds` | as full keys; only the links the bridge holds the write to. |
 | `messages[].write.source`, `.runtime_checksum`, `.open` | *(not carried)* | internal to the bridge. |
-| `groups[]` of family `program` | `programs[]` | `writable` as the bridge accepts it; `stored_only` from the group. |
+| `groups[]` of family `program` | `programs[]` | `write_state`: `open` when the bridge accepts to write the 21 slots, `closed_here` when the definitions prove them and it does not, `read_only` for a program kept by another device; `stored_only` from the group. |
 | `groups[]` of the fault families | *(not yet)* | the boilers are not described yet. |
 
 It reaches **level 2**. Level 3 lacks `vendor_code` on its 30 settings (the definitions give the range of codes of
 a menu, in `groups[].source`, not the code of each setting of `fs1`) and `factory_value`.
 
-Of the five values of `write_state`, this bridge gives three: 16 settings `open`, 3 `closed_here`, 11 `unknown`
-(with every write definition loaded). It never says `unproven` or `read_only`: its definitions do not tell them
-apart.
+Of the five values of `write_state`, this bridge gives three to the settings of `fs1`: 16 `open`, 3 `closed_here`,
+11 `unknown` (with every write definition loaded). It never says `unproven` or `read_only` of a setting: its
+definitions do not tell them apart. The five programs of `fs1` are `open` or `closed_here`, each after the write
+definitions ebusd loaded for its slots.
 
 ## Examples
 
@@ -663,11 +669,11 @@ the two room temperatures.
       "regulation": "heating_circuit_1",
       "label": {"en": "Heating program 1", "fr": "Programme de chauffe 1"},
       "format": "weekly_intervals",
-      "writable": true,
       "shared_with": null,
       "stored_only": false,
       "constraints": {"step_minutes": 15, "max_intervals_per_day": 3},
       "read": {"topic": "weishaupt/fs1/program/heating1", "cadence_s": 3600, "max_age_s": 86400},
+      "write_state": "open",
       "write": {
         "topic": "weishaupt/fs1/program/heating1/set",
         "mqtt_level": "user",
@@ -813,10 +819,10 @@ two setpoints and a limit in transitions, active faults without a history, a cat
       "id": "office/schedule",
       "label": {"en": "Weekly schedule of the office"},
       "format": "weekly_intervals_setpoints",
-      "writable": true,
       "shared_with": null,
       "constraints": {"step_minutes": 1, "max_transitions_per_day": 6},
       "read": {"topic": "<base>/bridge/schedules/office"},
+      "write_state": "open",
       "write": {"topic": "<base>/bridge/schedules/office/set", "mqtt_level": "user"}
     }
   ],
@@ -893,8 +899,9 @@ heating circuit, once after it was held against a bridge of radiator valves read
   is enforced.
 - **Writes**: `write.result_topic`, `write.target` (the least time between writes is per target), `write.scope`
   and `write.siblings`; the meaning of `linked_bounds` is written.
-- **Programs**: the format `weekly_intervals_setpoints`, the constraint `max_transitions_per_day`, `stored_only`;
-  `cadence_s` and `max_age_s` on `read`; always a retained topic; a write may be partial.
+- **Programs**: `write_state` in place of the boolean `writable`; the format `weekly_intervals_setpoints`, the
+  constraint `max_transitions_per_day`, `stored_only`; `cadence_s` and `max_age_s` on `read`; always a retained
+  topic; a write may be partial.
 - **Faults**: `history` optional, `active`, `catalogue_ref` and `fault_catalogues`, `severity` and `action`
   optional.
 - **Fields**: `divisor` and `absent` left (the state is scaled and gives `null`); `label`, `kind` and
@@ -920,6 +927,7 @@ Found on the first bridge, and not solved by version 1:
   (`_updated`), not the time each value was read, and a read that fails leaves the former value in place.
 - **Eleven settings of unknown write state**, until the definitions tell a read-only setting from an unproven one.
 - **The payload of a result** is each bridge's; the format names the topic only.
-- **Programs** say `writable`, not a `write_state`: a program closed here and one that can never be written look
-  the same.
+- **A program the installation does not follow can be open.** The bridge accepts to write a `stored_only`
+  program as soon as ebusd loaded the write definitions of its slots; `stored_only` is what tells a client the
+  write changes nothing in the heating.
 - **Faults.** This bridge builds no block yet; its boilers have a history and counters, not active faults.
