@@ -6,6 +6,7 @@ import json
 import logging
 from typing import Any, Protocol
 
+from . import descriptor
 from .config import Config
 from .engine import WeishauptEngine
 
@@ -29,6 +30,7 @@ class MqttBridge:
         self.transport_errors: tuple[type[BaseException], ...] = ()
         self._state: str | None = None  # last `bridge/state` published
         self._info: str | None = None  # last `bridge/info` published
+        self._descriptor: str | None = None  # last `bridge/descriptor` published ("" when it was cleared)
 
     def topic(self, suffix: str) -> str:
         return f"{self.base}/{suffix.lstrip('/')}"
@@ -42,7 +44,7 @@ class MqttBridge:
         ]
 
     async def publish_startup(self) -> None:
-        self._state = self._info = None
+        self._state = self._info = self._descriptor = None
         await self.publish_health()
         await self.pub.publish(
             self.topic("bridge/metadata"),
@@ -50,6 +52,22 @@ class MqttBridge:
             retain=True,
             qos=1,
         )
+        await self.publish_descriptor()
+
+    async def publish_descriptor(self) -> None:
+        """Publish `bridge/descriptor` if it changed (at startup, and when a circuit appears: its write levels
+        depend on the definitions ebusd loaded). A descriptor that cannot be built is logged and the retained one
+        is cleared: it must never stop the bridge, nor leave a document of another state behind."""
+        try:
+            payload = json.dumps(self.engine.descriptor(), ensure_ascii=False)
+        except self.transport_errors:
+            raise
+        except Exception:  # noqa: BLE001 - the descriptor is an addition: reading and writing go on without it
+            _LOGGER.exception("The regulation descriptor could not be built; none is published")
+            payload = ""
+        if payload != self._descriptor:
+            self._descriptor = payload
+            await self.pub.publish(self.topic(descriptor.TOPIC), payload, retain=True, qos=1)
 
     async def publish_bridge_info(self) -> None:
         self._info = json.dumps(self.engine.bridge_info(), ensure_ascii=False)
@@ -102,6 +120,7 @@ class MqttBridge:
         async def devices() -> None:
             if await engine.refresh_devices():
                 await self.publish_bridge_info()
+                await self.publish_descriptor()
 
         async def programs() -> None:
             for circuit, program_id in await engine.poll_programs():
