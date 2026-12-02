@@ -115,6 +115,11 @@ def dotted(pointer: str) -> str:
     return ".".join(token.replace("~1", "/").replace("~0", "~") for token in pointer[1:].split("/"))
 
 
+def _is_number(value: Any) -> bool:
+    """A JSON number: `true` and `false` are not."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def level_problems(document: dict[str, Any]) -> dict[int, list[str]]:
     """What keeps a descriptor from each conformance level, beyond the schema (the table of the specification)."""
     out: dict[int, list[str]] = {1: [], 2: [], 3: []}
@@ -206,9 +211,37 @@ def level_problems(document: dict[str, Any]) -> dict[int, list[str]]:
         for other in program.get("write", {}).get("siblings", []):
             refer(f"program {program['id']}", other, sections["regulations"])
         writable = writable or program["write_state"] == "open"
+    catalogues = document.get("fault_catalogues", {})
+    by_number: dict[str, tuple[list[dict[str, Any]], list[Any]]] = {}  # catalogue -> its entries, the no-fault values
     for block in document.get("faults", []):
         refer(f"faults {block['id']}", block["device"], sections["devices"])
-        refer(f"faults {block['id']}", block.get("catalogue_ref"), document.get("fault_catalogues", {}))
+        refer(f"faults {block['id']}", block.get("catalogue_ref"), catalogues)
+        none = block.get("active", {}).get("no_fault_value")
+        if not _is_number(none):
+            continue  # an array of codes, or one value the descriptor does not say is a number
+        if "catalogue" in block:
+            name, entries = f"faults {block['id']}", block["catalogue"]
+        elif block.get("catalogue_ref") in catalogues:
+            name, entries = f"fault_catalogues {block['catalogue_ref']}", catalogues[block["catalogue_ref"]]
+        else:
+            continue  # leads nowhere: said above
+        nones = by_number.setdefault(name, (entries, []))[1]
+        if none not in nones:
+            nones.append(none)
+    # A pending fault given as a number names its catalogue entry by `value`: a reference like another. A shared
+    # catalogue is reported once, whatever the number of blocks that read it.
+    for name, (entries, nones) in by_number.items():
+        codes: dict[Any, list[str]] = {}
+        for entry in entries:
+            if _is_number(entry.get("value")):
+                codes.setdefault(entry["value"], []).append(entry["code"])
+            else:
+                out[1].append(f"{name}: no value on the fault {entry['code']}, read as a number")
+        for value, named in codes.items():
+            if len(named) > 1:
+                out[1].append(f"{name}: value {value:g} used twice ({', '.join(named)})")
+            if value in nones:
+                out[1].append(f"{name}: the fault {named[0]} has the no-fault value {value:g}")
     limited = "write_limit" in document["bridge"] or all("write_limit" in r for r in document["regulations"])
     if writable and not limited:
         out[2].append("no write_limit")
@@ -472,6 +505,13 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         active = {"topic": "t", "key": "/ErrorStatus", "no_fault_value": 0}
         self.assertFalse(broken(lambda d: d.update(
             faults=[{"id": "b", "device": "boiler1", "catalogue": catalogue, "active": active}])))
+        # a catalogue entry may carry the number the equipment gives for its fault: a number, never a text
+        for value, refused in ((11, False), (11.5, False), ("11", True), (None, True), (True, True)):
+            numbered = [{"code": "F11", "value": value, "label": {"en": "x"}}]
+            self.assertEqual(bool(broken(lambda d: d.update(
+                faults=[{"id": "b", "device": "boiler1", "catalogue": numbered, "active": active}]))), refused, value)
+            self.assertEqual(bool(broken(lambda d: d["fault_catalogues"]["wtc-gb-faults"][0].update(value=value))),
+                             refused, value)
 
     async def test_examples_of_the_specification_are_valid_and_current(self) -> None:
         """Every whole document quoted in the specification validates the schema and names nothing it does not
@@ -1620,6 +1660,98 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("faults", without)
         self.assertNotIn("fault_catalogues", without)
         self.assertEqual({tuple(r["faults"]) for r in without["regulations"]}, {()})
+
+    async def test_a_pending_fault_given_as_a_number_names_a_catalogue_entry_by_its_value(self) -> None:
+        """The fifth round. Where `active.no_fault_value` is a number, every entry of the catalogue the block reads
+        carries a `value`, each number once and none the no-fault value: otherwise level 1 fails, as for a
+        reference that leads nowhere or an identifier used twice. Nothing is asked of a catalogue no such block
+        reads. This bridge publishes neither an `active` link nor a `value`: no pending-fault value was seen on a
+        real bus."""
+        _, _, engine, _ = await self._bridge(("ka", "bc1", "bc2"), metadata_path=METADATA_2)
+        document = json.loads(json.dumps(engine.descriptor()))
+        shared = document["fault_catalogues"]["wtc-gb-faults"]
+        self.assertFalse([block for block in document["faults"] if "active" in block])
+        self.assertFalse([entry for entry in shared if "value" in entry])
+        self.assertEqual(document["parameters"]["ka/ErrorStatus"]["kind"], "state")  # followed, not a block
+        self.assertEqual(level_problems(document)[1], [])
+
+        def problems(change: Any) -> list[str]:
+            changed = json.loads(json.dumps(document))
+            change(changed)
+            self.assertEqual(_schema_errors(changed), [])  # the schema cannot say it: it is checked beside
+            return level_problems(changed)[1]
+
+        def pending(catalogue: Any, none: Any = 0, **more: Any) -> Any:
+            """Adds a block that reads the pending fault of the manager as one value, with its own catalogue."""
+            block = {"id": "manager/faults", "device": "manager", "catalogue": catalogue,
+                     "active": {"topic": f"{BASE}/ka/state", "key": "/ErrorStatus", "no_fault_value": none}, **more}
+            return lambda d: d["faults"].append(block)
+
+        def entry(code: str, value: Any = MISSING) -> dict[str, Any]:
+            return {"code": code, "label": {"en": code}, **({} if value is MISSING else {"value": value})}
+
+        where = "faults manager/faults"
+        self.assertEqual(problems(pending([entry("F11", 11), entry("130", 130)])), [])
+        self.assertEqual(problems(pending([entry("F11"), entry("130", 130)])),
+                         [f"{where}: no value on the fault F11, read as a number"])
+        self.assertEqual(problems(pending([entry("W15", 15), entry("F15", 15), entry("130", 130)])),
+                         [f"{where}: value 15 used twice (W15, F15)"])
+        self.assertEqual(problems(pending([entry("W15", 15), entry("F15", 15.0)])),  # one number, written two ways
+                         [f"{where}: value 15 used twice (W15, F15)"])
+        self.assertEqual(problems(pending([entry("F11", 11), entry("none", 0)])),
+                         [f"{where}: the fault none has the no-fault value 0"])
+        self.assertEqual(problems(pending([entry("F11", 11), entry("none", 0)], none=255)), [])
+        # not a number: the descriptor does not say the value is one, and nothing is asked
+        for none in ("", None, False):
+            self.assertEqual(problems(pending([entry("F11"), entry("W15", 15), entry("F15", 15)], none=none)), [], none)
+        # nor of a block that gives its active faults as an array of codes
+        self.assertEqual(problems(lambda d: d["faults"].append(
+            {"id": "manager/faults", "device": "manager", "catalogue": [entry("F11")],
+             "active": {"topic": f"{BASE}/ka/state", "key": "/faults"}})), [])
+
+        # A shared catalogue is held to it as soon as one such block reads it, and is reported once. That of the
+        # boilers has no `value`; given the number of each code, five numbers are a warning and a fault both.
+        def read_shared(changed: dict[str, Any]) -> None:
+            for block in changed["faults"]:
+                block["active"] = {"topic": f"{BASE}/ka/state", "key": "/ErrorStatus", "no_fault_value": 0}
+
+        self.assertEqual(problems(read_shared),
+                         [f"fault_catalogues wtc-gb-faults: no value on the fault {e['code']}, read as a number"
+                          for e in shared])
+
+        def numbered(changed: dict[str, Any]) -> None:
+            read_shared(changed)
+            for each in changed["fault_catalogues"]["wtc-gb-faults"]:
+                each["value"] = int(each["code"][1:])
+
+        twice = problems(numbered)
+        self.assertEqual(len(twice), 5)
+        self.assertIn("fault_catalogues wtc-gb-faults: value 15 used twice (W15, F15)", twice)
+        # with the numbers and no block that reads them, nothing: a history gives codes
+        self.assertEqual(problems(lambda d: [e.update(value=int(e["code"][1:]))
+                                             for e in d["fault_catalogues"]["wtc-gb-faults"]]), [])
+        # a catalogue_ref that leads nowhere is said once, as a reference
+        self.assertEqual(problems(lambda d: d["faults"].append(
+            {"id": "manager/faults", "device": "manager", "catalogue_ref": "none-such",
+             "active": {"topic": "t", "key": "/ErrorStatus", "no_fault_value": 0}})),
+            ["faults manager/faults: none-such leads nowhere"])
+
+        # the example of the specification (section Faults) holds the rule it shows
+        texts = re.findall(r"```json\n(.*?)\n```", SPECIFICATION.read_text(encoding="utf-8"), flags=re.S)
+        example = next(d for d in map(json.loads, texts) if "schema" not in d and "fault_catalogues" in d)
+        by_number = [b for b in example["faults"] if "no_fault_value" in b.get("active", {})]
+        self.assertEqual(len(by_number), 1)
+        self.assertTrue(all("value" in e for e in by_number[0]["catalogue"]))
+
+        def quoted(changed: dict[str, Any]) -> None:
+            changed["devices"] += [{"id": b["device"]} for b in example["faults"]
+                                   if b["device"] not in [d["id"] for d in changed["devices"]]]
+            changed["faults"] += example["faults"]
+            changed["fault_catalogues"].update(example["fault_catalogues"])
+
+        self.assertEqual(problems(quoted), [])
+        by_number[0]["catalogue"][0].pop("value")
+        self.assertEqual(problems(quoted), ["faults burner/faults: no value on the fault F15, read as a number"])
 
     async def test_fault_history_keeps_slot_order_without_a_usable_pointer(self) -> None:
         """When the pointer is unread, or does not point at a slot boundary, the history stays in slot order."""

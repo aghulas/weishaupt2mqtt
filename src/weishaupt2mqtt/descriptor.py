@@ -28,7 +28,9 @@ What is built from what:
 The fault memory of a boiler is a block of `faults`: a `history` read on `<circuit>/faults` (most recent first,
 the reading loop puts it in order from the memory's pointer), and a catalogue of the codes shared by the boilers
 (`fault_catalogues`, from the vendor code list `wtc-gb-faults` or the descriptions of the fault counters). The fault
-counters are also values of `<circuit>/state`, and are described there as well.
+counters are also values of `<circuit>/state`, and are described there as well. No block has an `active` link, so
+no catalogue entry carries a `value`: the pending fault of the manager (`ka/ErrorStatus`) stays a `state`, until a
+pending-fault value has been seen on a real bus (open point of the spec).
 """
 from __future__ import annotations
 
