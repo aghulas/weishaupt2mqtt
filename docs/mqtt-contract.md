@@ -66,7 +66,7 @@ Published at startup and whenever any field changes (looked at after each readin
 
 ```json
 {
-  "bridge_version": "0.1.5",
+  "bridge_version": "0.1.9",
   "definitions_version": "1.3.1",
   "ebusd_version": "26.1.p20261120",
   "run_time_checksum": "present",

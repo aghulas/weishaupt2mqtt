@@ -588,7 +588,7 @@ in `write.target` are made up, but those of the two room temperatures.
   "schema": 1,
   "bridge": {
     "name": "weishaupt2mqtt",
-    "version": "0.1.5",
+    "version": "0.1.9",
     "content_version": "1.3.1",
     "commit": "84fe069",
     "sidecar_sha256": "b09e8dc81abf74a06124b5d67c27108cc921a5b92fbb1fe2f8650e9bb77d3782",
