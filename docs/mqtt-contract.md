@@ -66,7 +66,7 @@ Published at startup and whenever any field changes (looked at after each readin
 
 ```json
 {
-  "bridge_version": "0.1.5",
+  "bridge_version": "0.1.9",
   "definitions_version": "1.3.1",
   "ebusd_version": "26.1.p20261120",
   "run_time_checksum": "present",
@@ -129,10 +129,10 @@ The format is specified in [`regulation-descriptor.md`](regulation-descriptor.md
 Schema [`regulation-descriptor.schema.json`](regulation-descriptor.schema.json) and a trimmed
 example of what this bridge builds. This section says what this bridge puts in it.
 
-**Status: first version.** The descriptor covers every device whose circuit answers on the bus: room
-units, heating modules, system manager, boilers. Nothing of it is proven on a live installation, no
-client reads it yet, and its fields may still change; `bridge/metadata` is unchanged and stays the
-reference for the integration. The two documents have separate numbering: `"schema": 1` here is
+**Status: first version, published from 0.1.9 on.** The descriptor covers every device whose circuit
+answers on the bus: room units, heating modules, system manager, boilers. Nothing of it is proven on a
+live installation, no client reads it yet, and its fields may still change; `bridge/metadata` is
+unchanged and stays the reference for the integration, which does not subscribe to this topic. The two documents have separate numbering: `"schema": 1` here is
 version 1 of the descriptor format, unrelated to schema 1 of the metadata.
 
 The descriptor informs clients, it is not a safety control: ranges, steps and levels are checked by
@@ -395,12 +395,54 @@ For a shared store (e.g. `weishaupt/fs2/program/heating1`), `"writable": false` 
 
 ### `weishaupt/<circuit>/faults` (retained, `bc1` / `bc2`)
 
-Resolved fault history (ordered most-recent first using the boiler's fault pointer) and fault
-counters, omitting empty slots. Each entry keeps its physical `slot`; a client that re-sorts by
-`slot` sees the slot order unchanged. The pointer (`FaultHistoryPointer`) is read with the other
-`<circuit>/state` values, the slots once a day (`faults_cache_age`): for up to that cache age after
-a new fault, the pointer can name a slot whose cached contents are older, which would put a stale
-entry first — to validate on the real bus.
+The fault memory and the fault counters of a boiler, published again when one of them changed. The
+measured values below are invented for the example:
+
+```json
+{
+  "circuit": "bc1",
+  "history": [
+    {"slot": 3, "code": "W14", "number": 14, "operatingphase": "BurnerInOperation", "load": 42,
+     "pumpspeed": 60, "boilertemp": 61.5, "fluegastemp": 58.0, "ionisation": 14.2, "returntemp": 47.0},
+    {"slot": 2, "code": "F11", "number": 11, "operatingphase": "…", "load": 0, "pumpspeed": 0,
+     "boilertemp": 96.0, "fluegastemp": 71.5, "ionisation": 0, "returntemp": 80.5}
+  ],
+  "counters": [
+    {"number": 57, "count": 3, "key": "bc1/FaultCounters1",
+     "text": {"en": "W57/F57: communication between the automat and its operating unit faulty",
+              "fr": "…"}}
+  ],
+  "_updated": "2026-12-02T12:21:59+01:00"
+}
+```
+
+- **`history`**: one entry per slot of the memory that holds a fault (six slots; an empty slot is
+  left out), **the most recent first**. `slot` is the physical slot, 1 to 6. `code` is the code of
+  the manual, `W<n>` for a warning and `F<n>` for a fault, from the kind the automat stored;
+  `number` is that `<n>` alone. The other keys are the values the automat stored with the entry,
+  by the field names of the definitions (`operatingphase`, `load`, `pumpspeed`, `boilertemp`,
+  `fluegastemp`, `ionisation`, `returntemp`), scaled as in `<circuit>/state`. The automat stores no
+  time with an entry. `history` is `[]` while a slot has not been read.
+- **Order.** The automat writes the slots as a ring and keeps a pointer to the last one written
+  (`FaultHistoryPointer`, also a value of `<circuit>/state`). The bridge starts from that slot and
+  goes back round the ring. When the pointer is not read, or does not name the end of a slot, the
+  entries stay in slot order. Each entry keeps its `slot`: a client that sorts by `slot` gets the
+  slot order whatever the pointer says.
+- **`counters`**: one entry per fault counter of the automat, in the order of the definitions.
+  `number` is the fault number, `count` its count (a number; `null` while the counter has not been
+  read), `text` the line of the manual's fault list in English and French (`null` when the
+  definitions carry none), `key` the message of `<circuit>/state` the count is read in.
+- **Age.** The pointer and the counters are read with the other `<circuit>/state` values; the slots
+  are asked of the device once a day (`faults_cache_age`). For up to that cache age after a new
+  fault, the pointer can name a slot whose cached contents are older, which would put a stale entry
+  first — to validate on the real bus.
+- **Codes.** The descriptor (`bridge/descriptor`, `faults[].history.topic`) names this topic and
+  gives the catalogue the codes belong to.
+
+**Changed in 0.1.9.** Up to 0.1.5 `history` was always in slot order (the pointer was asked under a
+name the definitions do not have, so it was never read) and every `count` was `null` (the counters
+were looked for under another family name). The shape of the payload is the same; a client that
+took `history[0]` for the last fault now gets the last fault, where it got slot 1.
 
 ---
 
@@ -574,14 +616,22 @@ intended interface; until one side is changed, clients should expect the followi
   A setting changed on a controller itself therefore shows up to an hour later; `refresh` reads
   it at once.
 
-### Where 0.1.5 differs from this contract
+### Where 0.1.9 differs from this contract
 
 Found while the regulation descriptor was extended to the boilers (2026-12-01), on a simulated bus.
-Not corrected: the payload of a state topic would change.
+Not corrected in 0.1.9: the payload of a state topic would change.
 
 - **`<circuit>/state` of `ka`, `bc1`, `bc2`, `broadcast`:** the fields of a status are published
   by the ebusd name of their value (`"flame": "on"`, `"operatingphase": "BurnerInOperation"`), not
   as booleans, and by the field names of the definitions (`operatingphase`, not `phase`).
+- **Regulation descriptor and ordered fault history: run on a simulated bus only.** Nothing of
+  `bridge/descriptor`, of the order of `<circuit>/faults` or of its counts was checked on a real bus
+  in this version.
+
+Up to 0.1.5 (the versions 0.1.6 to 0.1.8 of the Home Assistant add-on carry the bridge 0.1.5 with
+later definitions): no `bridge/descriptor` and no option `room_unit_modules`; `<circuit>/faults`
+gave its history in slot order and `null` for every count (see that topic); the `state` difference
+above was the same.
 
 Up to 0.1.3: `bridge/state` only followed the connection to the broker, `bridge/info` was not
 republished when `bus_signal` changed and had no `health`, `sync_clock` failed inside the bridge,

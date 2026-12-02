@@ -175,13 +175,13 @@ What must appear, all retained (they are there at once for a new subscriber):
 | `weishaupt/bridge/descriptor` | the regulation descriptor: the control loops of every device on the bus (heating circuits, cascade, hot water, boilers), and where each value is read and written (first version, see the contract) |
 | `weishaupt/<circuit>/state` | one JSON object per device code, keyed by message name, with `"_updated"` |
 | `weishaupt/<circuit>/program/<id>` | one per weekly program, by day |
-| `weishaupt/bc1/faults`, `weishaupt/bc2/faults` | fault memory and fault counters of the boilers |
+| `weishaupt/bc1/faults`, `weishaupt/bc2/faults` | fault memory of the boilers, the most recent fault first, and their fault counters |
 
 `bridge/info` with the bus connected (versions and checksum as read on the test installation;
 `"circuits"` holds the device codes found on yours):
 
 ```json
-{"bridge_version": "0.1.5", "definitions_version": "1.3.1", "ebusd_version": "26.1.p20261120",
+{"bridge_version": "0.1.9", "definitions_version": "1.3.1", "ebusd_version": "26.1.p20261120",
  "run_time_checksum": "present", "bus_signal": true,
  "health": {"ok": true, "reason": null, "detail": null, "since": "2026-11-27T11:41:02+01:00"},
  "circuits": ["bc1", "bc2", "ka", "em1", "em2", "em3", "fs1", "fs2", "fs3", "broadcast"],
@@ -246,6 +246,38 @@ mqtt:
 
 Message names are those of the definitions (the release notice of the definitions lists the
 writable ones; `bridge/metadata` describes them all, with labels in English and French).
+
+## The regulation descriptor
+
+From 0.1.9 on the bridge publishes one more retained document, `weishaupt/bridge/descriptor`. For
+every device that answers, it names the control loops (each heating circuit, the boiler cascade, hot
+water, each boiler: setpoint, measured value, actuators) and gives, for each value, the topic and
+the JSON Pointer it is read at, its unit, its bounds and where it is written. A client can draw a
+regulation and write a setting from this document alone, without a table of topics of its own.
+
+```bash
+mosquitto_sub -h <broker-address> -t weishaupt/bridge/descriptor -C 1
+```
+
+- **It informs clients; it controls nothing.** The bridge does not read it back, the write guards do
+  not depend on it, and `bridge/metadata` is unchanged. The integration ha-weishaupt does not
+  subscribe to it.
+- The format is specified in [docs/regulation-descriptor.md](docs/regulation-descriptor.md), with
+  its JSON Schema beside it; what this bridge puts in the document is in
+  [docs/mqtt-contract.md](docs/mqtt-contract.md).
+- **`room_unit_modules`.** Which heating module drives the circuit of each room unit is a fact of
+  your installation that the definitions do not hold. Give it as `fs2=em2,fs3=em3` and the heating
+  circuit of a room unit also names the pump and the mixer of its module. It changes the descriptor
+  only, neither reads nor writes.
+- **Units.** A unit is the one of the definitions. With definitions older than 2.2.0 three live
+  values of each boiler have none (ionisation signal, set and actual fan speed) and carry
+  `"unit": null`.
+- **First version, not checked on a bus.** It was built and tested against a simulated bus only.
+  Which value is the setpoint, the measured value or the actuator of the cascade, of a boiler, of
+  hot water and of the system manager's own circuit is read from the manuals. The fields may still
+  change.
+- If the document cannot be built, the bridge logs the error, clears the retained topic and goes on
+  reading and writing.
 
 ## Writing
 
@@ -429,6 +461,11 @@ Watch the time shown on a room unit after the first use.
   without a confirmation, although the definitions class it as an installer-level setting. Up to
   0.1.3 the option `clock_sync_enabled` stopped all reading after the first pass and the command
   `sync_clock` failed: do not use the clock with those versions.
+- **Regulation descriptor and fault memory: not checked on a bus in 0.1.9.** The document on
+  `bridge/descriptor`, the order of the fault memory on `<circuit>/faults` (most recent first, from
+  the automat's pointer) and the counts of its counters were run against a simulated bus only. For up
+  to a day after a new fault an older entry may come first (the pointer is read more often than the
+  slots). Up to 0.1.5 the memory came in slot order and every count was `null`.
 - **Health follows ebusd's word.** `bridge/state` turns `offline` when ebusd says it has no
   signal, about a minute after ebusd noticed. A device that stops answering while the bus is up
   does not change it: its values simply stop moving (`"_updated"`).
