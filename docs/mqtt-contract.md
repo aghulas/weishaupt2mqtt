@@ -389,10 +389,15 @@ For a shared store (e.g. `weishaupt/fs2/program/heating1`), `"writable": false` 
 
 ### `weishaupt/<circuit>/faults` (retained, `bc1` / `bc2`)
 
-Resolved fault history (ordered most-recent first using the boiler's fault pointer, the ring
-wrapped round; in the order of the slots when the pointer is unread or off a slot boundary) and
-fault counters, omitting empty slots. The pointer, its slot, the fields of an entry and the
-counters are read; only the order changes. A fault code is `F<n>` or `W<n>`.
+Payload: `circuit`, an array `history` and an array `counters`.
+
+- `history`: one entry per non-empty slot, **most recent first** (ordered from the memory's pointer,
+  the ring wrapped round; in the order of the slots when the pointer is unread or off a slot
+  boundary). Each entry has `slot` (its physical slot), `code` (`F<n>` or `W<n>`), `number`, and the
+  values the automat stored with it (operating phase, load, …).
+- `counters`: one entry per fault number, with `number`, `count` (the times it occurred, `null` while
+  unread), `text` and `key`. The counts are also in `<circuit>/state`, as the fields of
+  `FaultCounters1` to `7`.
 
 The pointer and the slots are read at different ages (the pointer is also a value of
 `<circuit>/state`, read hourly; the slots are asked of the device about once a day). For up to a
@@ -575,6 +580,7 @@ intended interface; until one side is changed, clients should expect the followi
 ### Where 0.1.5 differs from this contract
 
 Found while the regulation descriptor was extended to the boilers (2026-12-01), on a simulated bus.
+Not corrected: the payload of a state topic would change.
 
 - **`<circuit>/state` of `ka`, `bc1`, `bc2`, `broadcast`:** the fields of a status are published
   by the ebusd name of their value (`"flame": "on"`, `"operatingphase": "BurnerInOperation"`), not

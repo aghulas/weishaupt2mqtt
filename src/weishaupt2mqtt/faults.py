@@ -98,12 +98,9 @@ def texts(model: Model, circuit: str) -> dict[int, dict[str, str]]:
     return found
 
 
-def _severity(code: str) -> str:
-    return "warning" if code.startswith("W") else "fault"
-
-
 def catalogue(model: Model, raw_metadata: dict[str, Any], circuits: list[str]) -> list[dict[str, Any]]:
-    """The fault catalogue the boilers share, one entry per code (`F11`, `W57`) with its label and severity.
+    """The fault catalogue the boilers share, one entry per code (`F11`, `W57`) with its label. No `severity`:
+    a boiler tells a warning from a fault in each entry of its history (the `W`/`F` of the code), not per code.
     Taken from the vendor code list `wtc-gb-faults` when the definitions carry it (2.0.0 and later), otherwise
     rebuilt from the descriptions of the fault counters, whose text names the codes of the history too."""
     out: dict[str, dict[str, Any]] = {}  # code -> entry, kept in the order first met
@@ -111,13 +108,13 @@ def catalogue(model: Model, raw_metadata: dict[str, Any], circuits: list[str]) -
     if vendor:
         for entry in vendor.get("entries", {}).values():
             for code in entry.get("codes", ()):
-                out.setdefault(code, {"code": code, "label": dict(entry["label"]), "severity": _severity(code)})
+                out.setdefault(code, {"code": code, "label": dict(entry["label"])})
     else:
         for circuit in circuits:
             for number, label in sorted(texts(model, circuit).items()):
                 head = (label.get("en") or next(iter(label.values()), "")).split(":", 1)[0]
                 for code in _HISTORY_CODE.findall(head):
-                    out.setdefault(code, {"code": code, "label": dict(label), "severity": _severity(code)})
+                    out.setdefault(code, {"code": code, "label": dict(label)})
     return list(out.values())
 
 

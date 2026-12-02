@@ -486,7 +486,7 @@ message of several values, the point is `null` and the message is in `watch`.
 | `groups[]` of family `program` | `programs[]` | `write_state`: `open` when the bridge accepts to write the 21 slots, `closed_here` when the definitions prove them and it does not, `read_only` for a program kept by another device; `stored_only` from the group. |
 | `groups[]` of family `fault_counter` | `parameters` of kind `counter`, and `fault_catalogues` when the vendor code list is absent | the counters are values of `<circuit>/state`, a field per fault number; their descriptions name the codes when the definitions carry no `wtc-gb-faults` list. |
 | `groups[]` of family `fault_history`, its `pointer` | a block of `faults` with `history` on `<circuit>/faults` | the reading loop orders the history from the pointer; the block names the catalogue by `catalogue_ref`. |
-| `vendor_code_lists["wtc-gb-faults"]` (definitions 2.0.0 and later) | `fault_catalogues["wtc-gb-faults"]` | one entry per code (`F<n>`, `W<n>`) with its label and severity. |
+| `vendor_code_lists["wtc-gb-faults"]` (definitions 2.0.0 and later) | `fault_catalogues["wtc-gb-faults"]` | one entry per code (`F<n>`, `W<n>`) with its label; no `severity`, the `W`/`F` of the code carries it. |
 
 **Level.** The document validates the schema and every reference in it leads somewhere, whatever devices answer.
 It holds every requirement of **level 2**, and one of level 1 fails on the boilers: six measured numbers have
@@ -583,7 +583,7 @@ of the test suite: the registers in `write.target` are made up, but those of the
       "watch": [],
       "parameters": ["bc1/SupplyTemp", "bc1/InstallerParameters3"],
       "programs": [],
-      "faults": ["boiler_1/faults"]
+      "faults": ["boiler1/faults"]
     },
     {
       "id": "cascade",
@@ -1095,7 +1095,7 @@ of the test suite: the registers in `write.target` are made up, but those of the
   ],
   "faults": [
     {
-      "id": "boiler_1/faults",
+      "id": "boiler1/faults",
       "device": "boiler1",
       "catalogue_ref": "wtc-gb-faults",
       "history": {"topic": "weishaupt/bc1/faults"}
@@ -1103,8 +1103,8 @@ of the test suite: the registers in `write.target` are made up, but those of the
   ],
   "fault_catalogues": {
     "wtc-gb-faults": [
-      {"code": "F11", "label": {"en": "F11: temperature at the safety limiter above 105 °C", "fr": "F11 : température au thermostat de sécurité supérieure à 105 °C"}, "severity": "fault"},
-      {"code": "W12", "label": {"en": "W12: temperature at the safety limiter, flow or return sensor above 95 °C", "fr": "W12 : température au thermostat de sécurité, à la sonde de départ ou de retour supérieure à 95 °C"}, "severity": "warning"}
+      {"code": "F11", "label": {"en": "F11: temperature at the safety limiter above 105 °C", "fr": "F11 : température au thermostat de sécurité supérieure à 105 °C"}},
+      {"code": "W12", "label": {"en": "W12: temperature at the safety limiter, flow or return sensor above 95 °C", "fr": "W12 : température au thermostat de sécurité, à la sonde de départ ou de retour supérieure à 95 °C"}}
     ]
   }
 }

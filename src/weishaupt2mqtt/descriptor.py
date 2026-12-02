@@ -512,11 +512,12 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
     def known(key: str | None) -> str | None:
         return key if key in parameters else None
 
-    # The fault memory of the boilers: a block per boiler present, all sharing one catalogue of codes. Built only
-    # when a catalogue could be read, so that `catalogue_ref` always leads somewhere.
-    boiler_circuits = [d.circuits[0].circuit for d in model.devices.values()
-                       if d.type == "boiler" and d.circuits[0].circuit in present]
-    fault_catalogue = faults.catalogue(model, raw_metadata, boiler_circuits) if boiler_circuits else []
+    # The fault memory: a block per present device whose circuit has a fault-history group (the boilers), all
+    # sharing one catalogue of codes. Built only when a catalogue could be read, so `catalogue_ref` leads
+    # somewhere. The reading loop publishes `<circuit>/faults` for these same circuits.
+    fault_history_circuits = {g.circuit for g in model.groups.values() if g.family == "fault_history"} & present
+    fault_catalogue = (faults.catalogue(model, raw_metadata, sorted(fault_history_circuits))
+                       if fault_history_circuits else [])
     fault_blocks: list[dict[str, Any]] = []
 
     regulations: list[dict[str, Any]] = []
@@ -541,13 +542,14 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
         entry["parameters"] = members
         entry["programs"] = followed
         entry["faults"] = []
-        if device.type == "boiler" and fault_catalogue:
-            block_id = f"{loop.id}/faults"
+        circuit = device.circuits[0].circuit
+        if fault_catalogue and circuit in fault_history_circuits:
+            block_id = f"{device.id}/faults"
             fault_blocks.append({
                 "id": block_id,
                 "device": device.id,
                 "catalogue_ref": faults.CATALOGUE_ID,
-                "history": {"topic": f"{base}/{device.circuits[0].circuit}/faults"},
+                "history": {"topic": f"{base}/{circuit}/faults"},
             })
             entry["faults"] = [block_id]
         regulations.append(entry)

@@ -30,7 +30,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "src"))
 
 from test_bridge import FakeEbusdClient, FakePublisher, _hc1_slot_defs, _slot_def, _wcrc_def  # noqa: E402
-from weishaupt2mqtt import __version__, descriptor  # noqa: E402
+from weishaupt2mqtt import __version__, descriptor, faults  # noqa: E402
 from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
 from weishaupt2mqtt.config import Config  # noqa: E402
 from weishaupt2mqtt.ebusd import BusAddress, EbusdInfo  # noqa: E402
@@ -449,10 +449,12 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(len(quoted["parameters"]), 8)
         for key, parameter in quoted["parameters"].items():
             self.assertEqual(parameter, built["parameters"][key], key)
-        for section in ("devices", "programs", "groups"):
+        for section in ("devices", "programs", "groups", "faults"):
             self.assertTrue(quoted[section], section)
             for entry in quoted[section]:
                 self.assertIn(entry, built[section], section)
+        for entry in quoted["fault_catalogues"]["wtc-gb-faults"]:  # the quoted catalogue is a trim of the built one
+            self.assertIn(entry, built["fault_catalogues"]["wtc-gb-faults"])
         # the other example shows what this bridge has no use for
         other = documents[1]
         self.assertEqual(other["bridge"]["access_levels"], "advisory")
@@ -596,7 +598,8 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(regulation["programs"], [])
         for key, regulation in regulations.items():
             self.assertEqual(len(set(regulation["parameters"])), len(regulation["parameters"]), key)
-            self.assertEqual(regulation["faults"], [f"{key}/faults"] if regulation["device"].startswith("boiler")
+            self.assertEqual(regulation["faults"],
+                             [f"{regulation['device']}/faults"] if regulation["device"].startswith("boiler")
                              else [], key)
             self.assertEqual("cadence_s" in regulation, regulation["loop"]["measured"] is not None, key)
             self.assertEqual({parameters[k]["device"] for k in regulation["parameters"]}, {regulation["device"]}, key)
@@ -604,9 +607,9 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         # each boiler names a block of faults; the block and its shared catalogue lead somewhere, and the bridge
         # publishes no active faults
         blocks = {b["id"]: b for b in document["faults"]}
-        self.assertEqual(set(blocks), {"boiler_1/faults", "boiler_2/faults"})
+        self.assertEqual(set(blocks), {"boiler1/faults", "boiler2/faults"})
         for number in ("1", "2"):
-            block = blocks[f"boiler_{number}/faults"]
+            block = blocks[f"boiler{number}/faults"]
             self.assertEqual((block["device"], block["catalogue_ref"]), (f"boiler{number}", "wtc-gb-faults"))
             self.assertEqual(block["history"], {"topic": f"{BASE}/bc{number}/faults"})
             self.assertNotIn("active", block)
@@ -1431,8 +1434,8 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
 
     def _load_fault_history(self, bus: Bus, engine: WeishauptEngine, entries: list[dict[str, Any]],
                             newest: int | None, pointer_value: str | None = None) -> None:
-        """Put `entries` (a `{code, severity}` each, or `{}` for an empty slot) in the slots of the memory of
-        `bc1`, and the pointer at slot `newest` (or at `pointer_value`, or leave it unread)."""
+        """Put `entries` (a `{code}` each, or `{}` for an empty slot) in the slots of the memory of `bc1`, and the
+        pointer at slot `newest` (or at `pointer_value`, or leave it unread). The code's `W`/`F` sets `kind`."""
         history = engine.model.groups["bc1/fault_history"]
         idx = {f.name: f.index for f in engine.model.messages[history.members[0]].fields}
         for position, key in enumerate(history.members, start=1):
@@ -1440,7 +1443,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
             answer = ["0"] * len(engine.model.messages[key].fields)
             if entry:
                 answer[idx["number"]] = re.sub(r"\D", "", entry["code"])
-                answer[idx["kind"]] = "warning" if entry["severity"] == "warning" else "fault"
+                answer[idx["kind"]] = "warning" if entry["code"].startswith("W") else "fault"
             bus.values[("bc1", key.split("/")[1])] = tuple(answer)
         if newest is not None:
             value = history.pointer.base + history.pointer.step * newest
@@ -1462,10 +1465,20 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
             references = [p for p in level_problems(document)[1] if "leads nowhere" in p or "used twice" in p]
             self.assertEqual(references, [], metadata)  # every reference of the faults leads somewhere
             catalogue = {e["code"]: e for e in document["fault_catalogues"]["wtc-gb-faults"]}
+            self.assertFalse([e for e in catalogue.values() if "severity" in e])  # the code's W/F carries it
+            # the codes are those of the vendor list (2.0.0) or those named by the counter descriptions (1.3.1)
+            raw = engine.raw_metadata
+            vendor = raw.get("vendor_code_lists", {}).get("wtc-gb-faults")
+            if vendor:
+                expected = {code for e in vendor["entries"].values() for code in e["codes"]}
+            else:
+                expected = {code for circuit in ("bc1", "bc2") for text in faults.texts(engine.model, circuit).values()
+                            for code in re.findall(r"[WF]\d+", text["en"].split(":", 1)[0])}
+            self.assertEqual(set(catalogue), expected, metadata)
             self.assertEqual({r["id"]: r["faults"] for r in document["regulations"] if r["device"].startswith("boiler")},
-                             {"boiler_1": ["boiler_1/faults"], "boiler_2": ["boiler_2/faults"]})
+                             {"boiler_1": ["boiler1/faults"], "boiler_2": ["boiler2/faults"]})
             for number in ("1", "2"):
-                block = next(b for b in document["faults"] if b["id"] == f"boiler_{number}/faults")
+                block = next(b for b in document["faults"] if b["id"] == f"boiler{number}/faults")
                 self.assertEqual((block["device"], block["catalogue_ref"], block.get("active")),
                                  (f"boiler{number}", "wtc-gb-faults", None))
                 self.assertEqual(block["history"], {"topic": f"{BASE}/bc{number}/faults"})
@@ -1479,14 +1492,14 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
             chosen = list(catalogue.values())[:6]
             self._load_fault_history(bus, engine, chosen, newest=3)
             await bridge.poll_pass()
-            faults = publisher.last(f"{BASE}/bc1/faults")
+            published = publisher.last(f"{BASE}/bc1/faults")
             order = [3, 2, 1, 6, 5, 4]  # the ring wrapped round from slot 3
-            self.assertEqual([entry["slot"] for entry in faults["history"]], order, metadata)
-            self.assertEqual([entry["code"] for entry in faults["history"]],
+            self.assertEqual([entry["slot"] for entry in published["history"]], order, metadata)
+            self.assertEqual([entry["code"] for entry in published["history"]],
                              [chosen[slot - 1]["code"] for slot in order], metadata)
-            for entry in faults["history"]:  # every code of the history is named by the catalogue
+            for entry in published["history"]:  # every code of the history is named by the catalogue
                 self.assertIn(entry["code"], catalogue, (metadata, entry["code"]))
-            self.assertNotIn(None, {counter["count"] for counter in faults["counters"]})  # real counts now
+            self.assertNotIn(None, {counter["count"] for counter in published["counters"]})  # real counts now
             self.assertIsInstance(self._value(publisher, document["parameters"]["bc1/FaultHistoryPointer"]), int)
 
         # with no boiler present, no block of faults, and the document still validates the schema
