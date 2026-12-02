@@ -53,11 +53,22 @@ INTERVAL = re.compile(r"^\d{2}:\d{2}-\d{2}:\d{2}$")
 UNUSED_SLOT = ("00:00", "Disabled", "00:00", "Disabled")
 TEXTS = {"TTQ": "08:30", "HEX:2": "01 02"}  # what ebusd answers for a value that is not a number
 MISSING = object()
-# The measured values the definitions give no unit, on the boilers only: the descriptor carries `unit: null`
-# ("unit unknown"), which passes level 1 and fails level 2 (decision Q5, fourth round).
+# The measured values the definitions give no unit, on the boilers only and up to definitions 2.1.1: the
+# descriptor carries `unit: null` ("unit unknown"), which passes level 1 and fails level 2 (decision Q5, fourth
+# round). Definitions 2.2.0 give the six fields their unit (decision D2, fifth round): nothing is then missing at
+# level 2. `no_unit(document)` is what a document must miss, by the definitions it was built from.
+BOILER_UNITS = {("Operation", "ionisation"): "µA", ("FanOperation", "fanspeedset"): "1/s",
+                ("FanOperation", "fanspeedactual"): "1/s"}
+BOILER_UNITS_SINCE = (2, 2, 0)
 NO_UNIT = [f"{circuit}/{message}: no unit on the measured value {field}" for circuit in ("bc1", "bc2")
-           for message, field in (("Operation", "ionisation"), ("FanOperation", "fanspeedset"),
-                                  ("FanOperation", "fanspeedactual"))]
+           for message, field in BOILER_UNITS]
+
+
+def no_unit(document: dict[str, Any]) -> list[str]:
+    """The level-2 problems expected of the boilers of `document`: the six of `NO_UNIT` while its definitions are
+    older than 2.2.0, none from 2.2.0 on."""
+    version = tuple(int(part) for part in document["bridge"]["content_version"].split("."))
+    return [] if version >= BOILER_UNITS_SINCE else list(NO_UNIT)
 
 
 def _validator() -> jsonschema.Draft202012Validator:
@@ -434,7 +445,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
                 document = json.loads(json.dumps(engine.descriptor()))  # as a client receives it
                 self.assertEqual(_schema_errors(document), [], (circuits, full))
                 self.assertEqual(level_problems(document)[1], [], (circuits, full))  # every reference leads somewhere
-                self.assertEqual(level_problems(document)[2], [p for p in NO_UNIT if p.split("/")[0] in circuits],
+                self.assertEqual(level_problems(document)[2], [p for p in no_unit(document) if p.split("/")[0] in circuits],
                                  (circuits, full))  # the boilers' unitless values fail level 2 only
                 engine.present_circuits.clear()  # and the document of a bus where nothing answers
                 empty = engine.descriptor()
@@ -763,7 +774,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(p["id"], "regulation" in p) for p in document["programs"]],
                          [("em1/circulation", False), ("em1/dhw", False)])
         self.assertEqual((_schema_errors(document), level_problems(document)[1], level_problems(document)[2]),
-                         ([], [], [p for p in NO_UNIT if p.startswith("bc2/")]))
+                         ([], [], [p for p in no_unit(document) if p.startswith("bc2/")]))
         # room unit 2 reads its programs from the store of room unit 1: named when it is there, not otherwise
         _, _, engine, _ = await self._bridge(("fs2", "em3"))
         document = engine.descriptor()
@@ -804,7 +815,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(regulations["heating_circuit_3"]["loop"]["actuators"], [])  # fs3 not mapped
         self.assertEqual(document["parameters"]["em2/HcMode"]["device"], "module2")  # of another device
         self.assertEqual(_schema_errors(document), [])
-        self.assertEqual((level_problems(document)[1], level_problems(document)[2]), ([], NO_UNIT))
+        self.assertEqual((level_problems(document)[1], level_problems(document)[2]), ([], no_unit(document)))
         # nothing else of a heating circuit changes: only its watch and its actuators
         for other in (plain, document):
             for regulation in other["regulations"]:
@@ -824,7 +835,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         for regulation in heating:
             self.assertEqual([a["role"] for a in regulation["loop"]["actuators"]], ["pump", "open", "close"])
         self.assertEqual((_schema_errors(document), level_problems(document)[1], level_problems(document)[2]),
-                         ([], [], NO_UNIT))
+                         ([], [], no_unit(document)))
         # the format cannot say two regulations are one circuit: the module and the room unit of fs2 both claim
         # the same em2/HcMode pump
         module2 = next(r for r in document["regulations"] if r["id"] == "module_circuit_2")
@@ -849,7 +860,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
             document = json.loads(json.dumps(engine.descriptor()))
             problems = level_problems(document)
             self.assertEqual(problems[1], [], full)
-            self.assertEqual(problems[2], NO_UNIT, full)
+            self.assertEqual(problems[2], no_unit(document), full)
             settings = [key for key, p in document["parameters"].items() if p["kind"] == "setting"]
             self.assertEqual(len(settings), 162)
             coded = [key for key in settings if key.split("/")[1].startswith("InstallerParameters")]
@@ -986,13 +997,54 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([c["code"] for c in load["vendor_codes"]], ["i11"])
         self.assertEqual(_schema_errors(document), [])
         problems = level_problems(document)
-        self.assertEqual((problems[1], problems[2]), ([], NO_UNIT))
+        self.assertEqual((problems[1], problems[2]), ([], no_unit(document)))
         values = setting_values(parameters)
         coded = [(key, name) for key, name in values if parameters[key]["vendor_codes"] or next(
             f for f in parameters[key]["fields"] if f["name"] == name).get("vendor_codes")]
         self.assertEqual((len(values), len(coded)), (200, 171))
         self.assertEqual(len(problems[3]), 23)
         self.assertTrue(all(problem.endswith(": no vendor_code") for problem in problems[3]))
+
+    def _metadata_with_boiler_units(self) -> Path:
+        """The 2.0.0 metadata carrying the six boiler units as the definitions 2.2.0 write them (`BOILER_UNITS`),
+        under the version 2.2.0. A stand-in for the metadata file of that release, which is not published yet:
+        nothing else of 2.1.x and 2.2.0 is in it. To replace by the file of the release once the bridge takes it."""
+        raw = json.loads(METADATA_2.read_text(encoding="utf-8"))
+        raw["definitions"]["version"] = ".".join(map(str, BOILER_UNITS_SINCE))
+        for circuit in ("bc1", "bc2"):
+            for (message, name), unit in BOILER_UNITS.items():
+                field = next(f for f in raw["messages"][f"{circuit}/{message}"]["fields"] if f["name"] == name)
+                self.assertNotIn("unit", field)  # the stand-in adds a unit, it replaces none
+                field["unit"] = unit
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "metadata-with-boiler-units.json"
+        path.write_text(json.dumps(raw), encoding="utf-8")
+        return path
+
+    async def test_the_boilers_reach_level_2_once_the_definitions_give_their_units(self) -> None:
+        """Definitions 2.2.0 give a unit to the ionisation signal (µA) and to the two fan speeds (1/s) of each
+        boiler. The descriptor has no table of units: it takes each one from the metadata, so `unit: null` becomes
+        the unit, the boilers miss nothing at level 2 any more, and nothing else of the document moves."""
+        _, _, engine, _ = await self._bridge(metadata_path=METADATA_2)
+        before = json.loads(json.dumps(engine.descriptor()))
+        _, _, engine, _ = await self._bridge(metadata_path=self._metadata_with_boiler_units())
+        after = json.loads(json.dumps(engine.descriptor()))
+        self.assertEqual((level_problems(before)[1], level_problems(before)[2]), ([], NO_UNIT))
+        self.assertEqual((no_unit(before), no_unit(after)), (NO_UNIT, []))
+        self.assertEqual((_schema_errors(after), level_problems(after)[1], level_problems(after)[2]), ([], [], []))
+        # level 3 misses what it missed before, and none of it is on a boiler
+        self.assertEqual(level_problems(after)[3], level_problems(before)[3])
+        self.assertFalse([problem for problem in level_problems(after)[3] if problem.startswith(("bc1/", "bc2/"))])
+        for document, units in ((before, dict.fromkeys(BOILER_UNITS)), (after, BOILER_UNITS)):
+            for circuit in ("bc1", "bc2"):
+                for (message, name), unit in units.items():
+                    field = next(f for f in document["parameters"][f"{circuit}/{message}"]["fields"]
+                                 if f["name"] == name)
+                    self.assertEqual(field["unit"], unit, (circuit, message, name))
+                    field["unit"] = None
+            document["bridge"]["content_version"] = None
+        self.assertEqual(before, after)  # the six units and the version of the definitions apart, the same document
 
     async def test_reading_period_and_age_are_those_of_the_reading_loop(self) -> None:
         for intervals in ({}, {"poll_passive_interval": 20.0, "poll_cyclic_interval": 50.0,
@@ -1243,7 +1295,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
                          ["fs1/dhw_stored", "fs1/circulation_stored", "fs3/dhw_stored", "fs3/circulation_stored"])
         self.assertEqual(_schema_errors(document), [])
         problems = level_problems(document)
-        self.assertEqual((problems[1], problems[2]), ([], NO_UNIT))
+        self.assertEqual((problems[1], problems[2]), ([], no_unit(document)))
         for group in engine.model.groups.values():
             if group.family == "program":
                 for slot in group.members:
@@ -1421,7 +1473,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(Counter(p["write_state"] for p in document["programs"]), {"closed_here": 12, "read_only": 5})
         self.assertEqual(_schema_errors(document), [])
         problems = level_problems(document)
-        self.assertEqual((problems[1], problems[2]), ([], NO_UNIT))
+        self.assertEqual((problems[1], problems[2]), ([], no_unit(document)))
         self._fill(bus, engine, document)
         setting = document["parameters"]["fs1/RoomNormalTemp"]
         result = await self._result(bridge, publisher, setting["write"]["topic"], place(setting["write"]["key"], 20.0))
@@ -1579,7 +1631,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self._value(publisher, parameter), 45)  # register value 3, published in minutes
         self.assertEqual(_schema_errors(document), [])
         problems = level_problems(document)
-        self.assertEqual((problems[1], problems[2]), ([], NO_UNIT))
+        self.assertEqual((problems[1], problems[2]), ([], no_unit(document)))
 
     # ---- the fault memory -----------------------------------------------------------------------------------
 
