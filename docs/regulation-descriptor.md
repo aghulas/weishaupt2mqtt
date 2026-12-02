@@ -360,6 +360,15 @@ A block of `faults` says, for **one device**, where its faults are read and whic
       "device": "boiler1",
       "catalogue": [{"code": "F11", "label": {"en": "<text of the manual>"}}],
       "history": {"topic": "<base>/bc1/faults"}
+    },
+    {
+      "id": "burner/faults",
+      "device": "burner",
+      "catalogue": [
+        {"code": "F15", "value": 15, "label": {"en": "<text of the manual>"}},
+        {"code": "A3", "value": 131, "label": {"en": "<text of the manual>"}}
+      ],
+      "active": {"topic": "<base>/burner", "key": "/fault", "no_fault_value": 0}
     }
   ],
   "fault_catalogues": {
@@ -373,7 +382,10 @@ A block of `faults` says, for **one device**, where its faults are read and whic
 - A block has **`active`, `history`, or both**.
   - `active`: `{topic, key}`; the value there is an array, **empty when no fault is active**, of codes or of
     objects with a `code`. An equipment that gives the pending fault as **one value**, not a list, adds
-    `no_fault_value`: the value is then a single code, equal to `no_fault_value` when no fault is active.
+    `no_fault_value`: the value is then a single one, equal to `no_fault_value` when no fault is active.
+    Otherwise it names an entry of the catalogue, **by its JSON type: a string is the `code` of an entry, a
+    number is the `value` of an entry.** A number is never held against a `code`: `15` is not `"15"`, and it is
+    `W15` or `F15` only if an entry says so.
   - `history`: `{topic}`; the payload has at least an array `history`, **most recent first**, whose entries have a
     `code`. Empty slots are left out.
 - The **catalogue** is either in the block (`catalogue`) or shared: `catalogue_ref` names an entry of
@@ -381,6 +393,11 @@ A block of `faults` says, for **one device**, where its faults are read and whic
 - A catalogue entry has a `code` and a `label`; **`severity`** (`fault`, `warning`, `info`) and **`action`** are
   optional. An equipment that tells a warning from a fault in each entry of its history, not per code, leaves
   `severity` out.
+- A catalogue entry may also have a **`value`**: the number the equipment gives for that fault, as the state
+  publishes it. `code` stays what the manuals and the display show; `value` is what is read at `active` while the
+  fault is pending, and the two need not look alike (`A3` and `131`). It is a number, and it is optional — but
+  for a catalogue that a block with a **numeric `no_fault_value`** reads: there every entry has one, and no two
+  entries the same ([level 1](#conformance-levels)), so that a client has nothing to guess.
 
 ### Groups (`groups`)
 
@@ -402,7 +419,7 @@ So that "a bridge is finished when its descriptor is complete" can be tested:
 
 | Level | Requirements | What it allows |
 |---|---|---|
-| **1 — Readable** | The document validates the JSON Schema: `schema`, `bridge` (`name`, `version`, `access_levels`), `languages`, `devices`, `regulations` (with `loop` filled where the loop exists), `parameters` with `name`, `label`, `kind`, `read` (`topic`, `key`), `fields`; a `key` on each field of a parameter of several fields; `write_state` on every setting and every program; `write` with `topic`, `key` and `mqtt_level` on every `open` setting, with `topic` and `mqtt_level` on every `open` program. **Every reference leads somewhere and no identifier is used twice** (a reference includes a field point: its parameter, and a field the parameter shows). A `unit` **key** on every field of kind `live` that is a number — a unit, the empty string (no dimension), or `null` (unknown). | Drawing the view, reading, writing under the guards of the bridge. |
+| **1 — Readable** | The document validates the JSON Schema: `schema`, `bridge` (`name`, `version`, `access_levels`), `languages`, `devices`, `regulations` (with `loop` filled where the loop exists), `parameters` with `name`, `label`, `kind`, `read` (`topic`, `key`), `fields`; a `key` on each field of a parameter of several fields; `write_state` on every setting and every program; `write` with `topic`, `key` and `mqtt_level` on every `open` setting, with `topic` and `mqtt_level` on every `open` program. **Every reference leads somewhere and no identifier is used twice** (a reference includes a field point: its parameter, and a field the parameter shows). A `unit` **key** on every field of kind `live` that is a number — a unit, the empty string (no dimension), or `null` (unknown). Where a block of faults gives the pending fault as a number (`active.no_fault_value` is a number), a **`value` on every entry of its catalogue, each number once**. | Drawing the view, reading, writing under the guards of the bridge. |
 | **2 — Complete** | Level 1 + bounds (`min`/`max`/`step`) on the settings **the bridge accepts to write** (`write_state: "open"`, value lists apart), a **known `unit`** on every live number (not `null`), `group` on every parameter **and `groups[]` with a `label` for every group named**, `programs` and `faults` filled where the equipment has them, `risk` on writes, `cadence_s` on every regulation that has a measured value, `write_limit` (regulation or bridge) as soon as something is writable. | A complete view; one knows whether the loop can be judged and how many writes are allowed. |
 | **3 — Traced** | Level 2 + `vendor_codes` (at least one code) on settings (on the parameter or on each of its fields), `factory_value` and its source where the manual gives it, provenance (`bridge.commit`, `bridge.sidecar_sha256`, the `source` of each group, `write.proof`), a dated `status`. `evidence`, and a `source` on each vendor code, are not required. | The heating engineer finds every setting in the manual. |
 
@@ -417,6 +434,21 @@ of a list is guaranteed cannot be read from a descriptor: a pointer that looks i
 **The group of a parameter is a label, not a reference.** A parameter whose `group` has no entry in `groups` is
 still readable: a level-1 client shows the identifier, and the missing entry fails level 2 only. The rule on
 references that lead nowhere holds for everything else.
+
+**A pending fault given as a number is a reference into its catalogue**, and is held to the same rule. For a
+block whose `active.no_fault_value` is a number, the catalogue it reads — its own `catalogue`, or the one
+`catalogue_ref` names — fails level 1:
+
+- when an entry has **no `value`**: a fault the link can never name, a reference that leads nowhere;
+- when **two entries have the same `value`**: an identifier used twice — the client could only guess which of
+  the two is pending, and the check names both codes;
+- when the `value` of an entry **is the `no_fault_value`** of the block: that fault could not be told from none.
+
+A shared catalogue is held to it as soon as one such block reads it, and is reported once, not per block. A
+catalogue no such block reads is asked nothing: it may carry `value` on some entries, on none, or the same on
+two, since nothing reads it by number (a history gives codes). With a `no_fault_value` that is not a number (a
+string, `null`), the descriptor does not say the value is a number and nothing is asked either: a bridge whose
+pending fault is a number says so by a numeric `no_fault_value`.
 
 The JSON Schema checks what a schema can; references, unique identifiers and levels 2 and 3 are checked beside it
 (`level_problems` in `tests/test_descriptor.py` does it for this bridge).
@@ -507,7 +539,7 @@ which point. A point is a parameter, or a field of a message of several values (
 | `messages[].write.source`, `.runtime_checksum`, `.open` | *(not carried)* | internal to the bridge. |
 | `groups[]` of family `program` | `programs[]` | `write_state`: `open` when the bridge accepts to write the 21 slots, `closed_here` when the definitions prove them and it does not, `read_only` for a program kept by another device; `stored_only` from the group. |
 | `groups[]` of family `fault_counter` | `parameters` of kind `counter` | the counters are values of `<circuit>/state`, a field per fault number. |
-| `groups[]` of family `fault_history` | `faults[]` + `fault_catalogues` | a block per boiler (`history` on `<circuit>/faults`), named by its regulation; the catalogue is `vendor_code_lists["wtc-gb-faults"]` when the definitions have it, else rebuilt from the counter descriptions (codes `F<n>`/`W<n>`). |
+| `groups[]` of family `fault_history` | `faults[]` + `fault_catalogues` | a block per boiler (`history` on `<circuit>/faults`), named by its regulation; the catalogue is `vendor_code_lists["wtc-gb-faults"]` when the definitions have it, else rebuilt from the counter descriptions (codes `F<n>`/`W<n>`). Its entries carry no `value`: no block of this bridge has an `active` link. |
 
 **Level.** The document validates the schema and every reference in it leads somewhere, whatever devices answer,
 so it holds **level 1** always. It holds every other requirement of **level 2**, but for six measured numbers of
@@ -1447,9 +1479,25 @@ and it is `advisory`.
 ## What changed in version 1 before any release
 
 The format was drafted before a bridge built it, then revised: once when `weishaupt2mqtt` built it for a heating
-circuit, once after it was held against a bridge of radiator valves read through a cloud, and once when it was
-extended to a whole heating installation (the fourth round below). `schema` stays 1: no released bridge carries
-the descriptor, so it is revised in place.
+circuit, once after it was held against a bridge of radiator valves read through a cloud, once when it was
+extended to a whole heating installation (the fourth round below), and once to say how a pending fault given as
+a number names its catalogue entry (the fifth). `schema` stays 1: no released bridge carries the descriptor, so
+it is revised in place.
+
+The fifth round (a pending fault given as a number):
+
+- **A catalogue entry may carry `value`**, the number the equipment gives for the fault as the state publishes
+  it, beside the `code` that is shown. A single value read at `active` names an entry by its type: a string by
+  `code`, a number by `value`. *The name:* it is the value read at `active`, as `no_fault_value` is the one read
+  there when there is no fault, and as the keys of `value_labels` are the values the state publishes. `number`
+  was not taken: the history of `weishaupt2mqtt` already has a `number` per entry, the code with its `W`/`F`
+  dropped — the very number two codes can share. Nor `raw_value` or `bus_value`: the state is already scaled, and
+  a client never sees a raw value.
+- **Level 1 asks for it** where `active.no_fault_value` is a number: a `value` on every entry of the catalogue
+  the block reads, each number once, none equal to the no-fault value.
+- **Why `schema` stays 1.** The field is optional and nothing changes shape: every document that validated the
+  schema still does. The level-1 rule is new only for a block with a numeric `no_fault_value`, which no bridge
+  publishes — and no released bridge publishes a descriptor at all.
 
 The fourth round (a whole installation: boilers, cascade, heating modules, the system manager's own circuit):
 
@@ -1507,6 +1555,12 @@ The fourth round solved eight points found on the whole installation; they are r
 what the bridge now fills. The rest are still open: the format, or this bridge, cannot yet say them, and each is
 left out, not worked around.
 
+Solved by the fifth round:
+
+- **How a fault given as one number names its catalogue entry**: by the `value` of an entry, never by its `code`
+  (a string names a `code`). Where `no_fault_value` is a number, a missing `value`, a number used twice, or the
+  no-fault value used by a fault fails level 1. What this bridge does with it is under "Still open".
+
 Solved by the fourth round:
 
 - **A loop point may now be a field.** The pump and the two mixer outputs of a heating circuit (`HcMode`), the
@@ -1515,11 +1569,8 @@ Solved by the fourth round:
   points. The module's actuators reach a room unit's circuit only when `room_unit_modules` maps the module.
 - **A control element may be two outputs.** `loop.actuators` is a list with roles: a mixer is `open` and `close`.
 - **`heat_generator`** is the kind of the boilers.
-- **A fault code as one value** is allowed by `active.no_fault_value`. **Still not published**: `ka/ErrorStatus`
-  (pending fault of the manager, `0` for none) could be an `active` block, but a block needs a catalogue, and how
-  a single number matches a catalogue `code` — `130` against the string `"130"`, and `15` against `W15` or `F15`
-  — is undecided; the definitions give the two code lists (`wtc-gb-faults`, `wcm-faults`) only from 2.0.0. So the
-  bridge keeps it a `state` the cascade follows, and names no `active` block until that rule is written.
+- **A fault code as one value** is allowed by `active.no_fault_value`; how a number matches the catalogue was
+  left open, and is solved by the fifth round above.
 - **A measured number of unknown unit** carries `unit: null`: the ionisation signal and the two fan speeds of a
   boiler (six fields the definitions give no unit). The document holds level 1 and fails level 2 by them; the
   fix is a unit in the definitions.
@@ -1533,6 +1584,15 @@ Solved by the fourth round:
 
 Still open:
 
+- **No `active` block for the pending fault of the manager — left to decide.** `ka/ErrorStatus` (`0` for none)
+  could now be one, with `no_fault_value: 0` and a catalogue whose entries carry `value`. The bridge does not
+  publish it, and keeps `ErrorStatus` a `state` the cascade follows, because **no pending-fault value has been
+  seen on a real bus**. The definitions name two code lists for that value, from 2.0.0 only: `wtc-gb-faults`,
+  where five numbers are a warning and a fault both (`W15`, `F15`), and `wcm-faults`, whose codes are the numbers
+  themselves. Which of them a number read there belongs to is not known, and filling `value` from a guess is what
+  the field is there to avoid. The rule already tells one thing: the catalogue the boilers share could not be
+  read by that link as it is, since `W15` and `F15` would carry the same number and fail level 1 — an `active`
+  block would need a catalogue of its own, one entry per number.
 - **Several settings behind one setpoint.** The setpoint in force of a heating circuit is the normal, the setback
   or the frost-protection temperature, after the program; that of hot water the normal, the reduced or the
   legionella one. `loop.setpoint_setting` names one of them, the normal one. The flow setpoint of a module and the

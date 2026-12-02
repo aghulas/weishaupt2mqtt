@@ -507,7 +507,11 @@
         "type": "object",
         "required": ["code", "label"],
         "properties": {
-          "code": { "type": "string" },
+          "code": { "description": "The code as the manuals and the display show it.", "type": "string" },
+          "value": {
+            "description": "The number the equipment gives for this fault, as the state publishes it: what is read at `active` while this fault is pending, for an equipment that gives the pending fault as one number. `code` stays what is shown; the two need not look alike. Asked of every entry of a catalogue read by a block whose active.no_fault_value is a number, each number once and none equal to that no-fault value (level 1, checked beside the schema).",
+            "type": "number"
+          },
           "label": { "$ref": "#/$defs/localized" },
           "severity": { "type": "string", "enum": ["fault", "warning", "info"] },
           "action": { "$ref": "#/$defs/localized" }
@@ -525,11 +529,11 @@
         "catalogue": { "$ref": "#/$defs/catalogue" },
         "catalogue_ref": { "description": "Identifier of a catalogue of the section fault_catalogues, shared by the devices of a model.", "type": "string" },
         "active": {
-          "description": "Where the faults active now are read. Without `no_fault_value`, the value at `key` is an array, empty when there is none, of codes or of objects with a `code`. With it, the value is one code, and equals `no_fault_value` when no fault is active.",
+          "description": "Where the faults active now are read. Without `no_fault_value`, the value at `key` is an array, empty when there is none, of codes or of objects with a `code`. With it, the value is a single one: `no_fault_value` when no fault is active, otherwise what names an entry of the catalogue, a string by its `code`, a number by its `value`.",
           "allOf": [{ "$ref": "#/$defs/binding" }],
           "properties": {
             "no_fault_value": {
-              "description": "The value that says no fault is active, for an equipment that gives the pending fault as one value and not as a list.",
+              "description": "The value that says no fault is active, for an equipment that gives the pending fault as one value and not as a list. A number says the pending fault is given as a number: every entry of the catalogue of the block then carries its `value`.",
               "type": ["number", "string", "boolean", "null"]
             }
           }
