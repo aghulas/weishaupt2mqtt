@@ -9,6 +9,7 @@ System manager: the fault log entry its operating unit has selected (`em1/Error*
 another entry is a write: the panel shows the selected one only."""
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -17,6 +18,8 @@ from .model import Group, Message, Model
 FAULT_SLOT_BASE, FAULT_SLOT_SIZE = 0x0201, 8
 NOT_AVAILABLE = "-"
 LOG_FIELDS = ("Id", "Code", "Type", "Device", "Minute", "Hour", "Day", "Month", "Year")
+CATALOGUE_ID = "wtc-gb-faults"  # the WTC-GB boiler warning and fault list, shared by the boilers
+_HISTORY_CODE = re.compile(r"[WF]\d+")  # a code the history uses, at the head of a counter description
 
 Reading = Callable[[str], tuple[str, ...] | None]  # key -> values of its last reading, None when unread
 
@@ -93,6 +96,26 @@ def texts(model: Model, circuit: str) -> dict[int, dict[str, str]]:
         if description:
             found[value] = description
     return found
+
+
+def catalogue(model: Model, raw_metadata: dict[str, Any], circuits: list[str]) -> list[dict[str, Any]]:
+    """The fault catalogue the boilers share, one entry per code (`F11`, `W57`) with its label. No `severity`:
+    a boiler tells a warning from a fault in each entry of its history (the `W`/`F` of the code), not per code.
+    Taken from the vendor code list `wtc-gb-faults` when the definitions carry it (2.0.0 and later), otherwise
+    rebuilt from the descriptions of the fault counters, whose text names the codes of the history too."""
+    out: dict[str, dict[str, Any]] = {}  # code -> entry, kept in the order first met
+    vendor = (raw_metadata.get("vendor_code_lists") or {}).get(CATALOGUE_ID)
+    if vendor:
+        for entry in vendor.get("entries", {}).values():
+            for code in entry.get("codes", ()):
+                out.setdefault(code, {"code": code, "label": dict(entry["label"])})
+    else:
+        for circuit in circuits:
+            for number, label in sorted(texts(model, circuit).items()):
+                head = (label.get("en") or next(iter(label.values()), "")).split(":", 1)[0]
+                for code in _HISTORY_CODE.findall(head):
+                    out.setdefault(code, {"code": code, "label": dict(label)})
+    return list(out.values())
 
 
 def counters(model: Model, reading: Reading, circuit: str) -> list[dict[str, Any]]:

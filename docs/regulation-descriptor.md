@@ -457,7 +457,8 @@ which point. A point is a parameter, or a field of a message of several values (
   `ka/Boiler<n>Power`: current, minimum and maximum load. From each boiler itself: flow, return, flue gas and hot
   water temperatures, burner load, ionisation and pump speed (`Operation`), the fan, the counters, the parameters
   of the heating engineer (`InstallerParameters1` to `5`, a code of the manual on each field).
-  Nothing of a boiler is written. **Not described:** its fault memory (see "Open points").
+  Nothing of a boiler is written. Its fault memory is a block of `faults` (`history` on
+  `<circuit>/faults`), with a catalogue shared by the boilers.
 - **Hot water is a loop of the manager**: the setpoint in force (`DHWSetValue`), the setpoint one changes
   (`DHWSetpoint`, user level), the sensor (`DHWTemp`), and the two programs the manager keeps on its own circuit
   (`em1/dhw`, `em1/circulation`). Its pump is a field of the status of each boiler.
@@ -506,7 +507,7 @@ which point. A point is a parameter, or a field of a message of several values (
 | `messages[].write.source`, `.runtime_checksum`, `.open` | *(not carried)* | internal to the bridge. |
 | `groups[]` of family `program` | `programs[]` | `write_state`: `open` when the bridge accepts to write the 21 slots, `closed_here` when the definitions prove them and it does not, `read_only` for a program kept by another device; `stored_only` from the group. |
 | `groups[]` of family `fault_counter` | `parameters` of kind `counter` | the counters are values of `<circuit>/state`, a field per fault number. |
-| `groups[]` of family `fault_history` | *(not carried)* | see "Open points": the history of `<circuit>/faults` is not most recent first. |
+| `groups[]` of family `fault_history` | `faults[]` + `fault_catalogues` | a block per boiler (`history` on `<circuit>/faults`), named by its regulation; the catalogue is `vendor_code_lists["wtc-gb-faults"]` when the definitions have it, else rebuilt from the counter descriptions (codes `F<n>`/`W<n>`). |
 
 **Level.** The document validates the schema and every reference in it leads somewhere, whatever devices answer,
 so it holds **level 1** always. It holds every other requirement of **level 2**, but for six measured numbers of
@@ -609,7 +610,7 @@ in `write.target` are made up, but those of the two room temperatures.
       "watch": ["bc1/PowerDemand", "bc1/Operation"],
       "parameters": ["bc1/PowerDemand", "bc1/SupplyTemp", "bc1/Operation", "bc1/InstallerParameters3"],
       "programs": [],
-      "faults": []
+      "faults": ["boiler1/faults"]
     },
     {
       "id": "cascade",
@@ -1178,7 +1179,16 @@ in `write.target` are made up, but those of the two room temperatures.
       "write_state": "open",
       "write": {"topic": "weishaupt/fs1/program/heating1/set", "mqtt_level": "user", "result_topic": "weishaupt/fs1/result"}
     }
-  ]
+  ],
+  "faults": [
+    {"id": "boiler1/faults", "device": "boiler1", "catalogue_ref": "wtc-gb-faults", "history": {"topic": "weishaupt/bc1/faults"}}
+  ],
+  "fault_catalogues": {
+    "wtc-gb-faults": [
+      {"code": "F11", "label": {"en": "F11: temperature at the safety limiter above 105 °C", "fr": "F11 : température au thermostat de sécurité supérieure à 105 °C"}},
+      {"code": "W15", "label": {"en": "W15/F15: difference between flow and return temperature too large", "fr": "W15/F15 : différence trop élevée entre les températures départ et retour"}}
+    ]
+  }
 }
 ```
 
@@ -1523,15 +1533,6 @@ Solved by the fourth round:
 
 Still open:
 
-- **No fault memory, though the boilers have one.** `<circuit>/faults` has an array `history` whose entries have a
-  `code` and where empty slots are left out, as the format wants; but it is in the order of the slots of the
-  memory, not most recent first: the reading loop never reads the pointer that tells the last slot written
-  (it asks for a message the definitions name otherwise), and for the same kind of reason every `count` of its
-  `counters` is `null`. Until the bridge orders that history, the descriptor names no block of faults, and
-  `regulations[].faults` is empty. The fault counters are described where they are read with their values,
-  as fields of the state of the boiler. The block to come: `history` on `<circuit>/faults`, and a catalogue shared
-  by the two boilers (`catalogue_ref`), from the list of codes of the definitions (2.0.0) or the texts of the
-  counters.
 - **Several settings behind one setpoint.** The setpoint in force of a heating circuit is the normal, the setback
   or the frost-protection temperature, after the program; that of hot water the normal, the reduced or the
   legionella one. `loop.setpoint_setting` names one of them, the normal one. The flow setpoint of a module and the

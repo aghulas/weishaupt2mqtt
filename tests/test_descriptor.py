@@ -30,7 +30,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "src"))
 
 from test_bridge import FakeEbusdClient, FakePublisher, _hc1_slot_defs, _slot_def, _wcrc_def  # noqa: E402
-from weishaupt2mqtt import __version__, descriptor  # noqa: E402
+from weishaupt2mqtt import __version__, descriptor, faults  # noqa: E402
 from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
 from weishaupt2mqtt.config import Config  # noqa: E402
 from weishaupt2mqtt.ebusd import BusAddress, EbusdInfo  # noqa: E402
@@ -501,10 +501,12 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(len(quoted["parameters"]), 8)
         for key, parameter in quoted["parameters"].items():
             self.assertEqual(parameter, built["parameters"][key], key)
-        for section in ("devices", "programs", "groups"):
+        for section in ("devices", "programs", "groups", "faults"):
             self.assertTrue(quoted[section], section)
             for entry in quoted[section]:
                 self.assertIn(entry, built[section], section)
+        for entry in quoted["fault_catalogues"]["wtc-gb-faults"]:  # the quoted catalogue is a trim of the built one
+            self.assertIn(entry, built["fault_catalogues"]["wtc-gb-faults"])
         # the other example shows what this bridge has no use for
         other = documents[1]
         self.assertEqual(other["bridge"]["access_levels"], "advisory")
@@ -667,11 +669,22 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("same_as", parameters["fs1/RoomTemp"])  # a value named nowhere else has no link
         for key, regulation in regulations.items():
             self.assertEqual(len(set(regulation["parameters"])), len(regulation["parameters"]), key)
-            self.assertEqual(regulation["faults"], [], key)
+            self.assertEqual(regulation["faults"],
+                             [f"{regulation['device']}/faults"] if regulation["device"].startswith("boiler")
+                             else [], key)
             self.assertEqual("cadence_s" in regulation, regulation["loop"]["measured"] is not None, key)
             self.assertEqual({parameters[k]["device"] for k in regulation["parameters"]}, {regulation["device"]}, key)
             self.assertEqual(set(regulation["label"]), {"en", "fr"}, key)
-        self.assertNotIn("faults", document)
+        # each boiler names a block of faults; the block and its shared catalogue lead somewhere, and the bridge
+        # publishes no active faults
+        blocks = {b["id"]: b for b in document["faults"]}
+        self.assertEqual(set(blocks), {"boiler1/faults", "boiler2/faults"})
+        for number in ("1", "2"):
+            block = blocks[f"boiler{number}/faults"]
+            self.assertEqual((block["device"], block["catalogue_ref"]), (f"boiler{number}", "wtc-gb-faults"))
+            self.assertEqual(block["history"], {"topic": f"{BASE}/bc{number}/faults"})
+            self.assertNotIn("active", block)
+        self.assertIn("wtc-gb-faults", document["fault_catalogues"])
         for key, parameter in parameters.items():
             self.assertEqual(set(groups[parameter["group"]]["label"]), set(document["languages"]), key)
             self.assertEqual(set(parameter["label"]), set(document["languages"]), key)
@@ -1528,46 +1541,98 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         problems = level_problems(document)
         self.assertEqual((problems[1], problems[2]), ([], NO_UNIT))
 
-    # ---- what is not described ------------------------------------------------------------------------------
+    # ---- the fault memory -----------------------------------------------------------------------------------
 
-    async def test_fault_memory_of_the_boilers_is_not_described(self) -> None:
-        """The format wants the history of a block of faults most recent first. The reading loop publishes the
-        fault memory of a boiler in the order of its slots: it never reads the pointer that tells the last slot
-        written. So the descriptor names no block of faults. The fault counters are values of the state of the
-        boiler, and are described as such.
-
-        When this test fails on the order, the bridge orders its history: the descriptor can then describe it."""
-        bus, publisher, engine, bridge = await self._bridge(("bc1",))
-        document = engine.descriptor()
-        self._fill(bus, engine, document)
+    def _load_fault_history(self, bus: Bus, engine: WeishauptEngine, entries: list[dict[str, Any]],
+                            newest: int | None, pointer_value: str | None = None) -> None:
+        """Put `entries` (a `{code}` each, or `{}` for an empty slot) in the slots of the memory of `bc1`, and the
+        pointer at slot `newest` (or at `pointer_value`, or leave it unread). The code's `W`/`F` sets `kind`."""
         history = engine.model.groups["bc1/fault_history"]
-        number = next(f.index for f in engine.model.messages[history.members[0]].fields if f.name == "number")
-        for position, key in enumerate(history.members, start=1):  # slots 1 to 3 used, the others empty
+        idx = {f.name: f.index for f in engine.model.messages[history.members[0]].fields}
+        for position, key in enumerate(history.members, start=1):
+            entry = entries[position - 1]
             answer = ["0"] * len(engine.model.messages[key].fields)
-            answer[number] = str(10 + position) if position <= 3 else "0"
+            if entry:
+                answer[idx["number"]] = re.sub(r"\D", "", entry["code"])
+                answer[idx["kind"]] = "warning" if entry["code"].startswith("W") else "fault"
             bus.values[("bc1", key.split("/")[1])] = tuple(answer)
-        pointer = history.pointer
-        bus.values[("bc1", pointer.message)] = ("0", str(pointer.base + pointer.step * 2))  # the last written: slot 2
-        await bridge.poll_pass()
-        faults = publisher.last(f"{BASE}/bc1/faults")
-        self.assertEqual([entry["slot"] for entry in faults["history"]], [1, 2, 3])  # not 2, 1, 3
-        self.assertEqual({entry["count"] for entry in faults["counters"]}, {None})  # and no count there
-        self.assertNotIn("faults", document)
-        self.assertNotIn("fault_catalogues", document)
-        self.assertEqual({tuple(r["faults"]) for r in document["regulations"]}, {()})
-        self.assertFalse([p for p in document["parameters"].values() if "/faults" in p["read"]["topic"]])
-        # the counters, and the pointer, at their place in the state
-        counters = document["parameters"]["bc1/FaultCounters1"]
-        self.assertEqual((counters["kind"], counters["read"]["topic"], counters["read"]["key"]),
-                         ("counter", f"{BASE}/bc1/state", "/FaultCounters1"))
-        self.assertEqual(counters["fields"][0], {"name": "code57", "key": "/FaultCounters1/code57",
-                                                 "label": {"en": "Fault 57 counter", "fr": "Compteur du défaut 57"},
-                                                 "type": "UIN", "step": 1})
-        state = publisher.last(f"{BASE}/bc1/state")
-        self.assertIsInstance(resolve(state, counters["fields"][0]["key"]), (int, float))
-        self.assertEqual(self._value(publisher, document["parameters"][f"bc1/{pointer.message}"]),
-                         pointer.base + pointer.step * 2)
-        self.assertFalse([key for key in document["parameters"] if "FaultHistorySlot" in key])
+        if newest is not None:
+            value = history.pointer.base + history.pointer.step * newest
+            bus.values[("bc1", history.pointer.message)] = ("0", str(value))
+        elif pointer_value is not None:
+            bus.values[("bc1", history.pointer.message)] = ("0", pointer_value)
+
+    async def test_boiler_faults_are_described_and_the_history_is_ordered(self) -> None:
+        """Each boiler present is a block of `faults`: its history on `<circuit>/faults`, and a catalogue of codes
+        shared by the boilers (`fault_catalogues`), from the vendor code list `wtc-gb-faults` when the definitions
+        carry it, else from the descriptions of the fault counters. The reading loop reads the memory's pointer and
+        publishes the history most recent first, the ring wrapped round; the counts of the counters are real. Built
+        from the 1.3.1 definitions (counter texts) and from the 2.0.0 ones (the vendor code list)."""
+        for metadata in (None, METADATA_2):
+            more = {"metadata_path": metadata} if metadata else {}
+            bus, publisher, engine, bridge = await self._bridge(("bc1", "bc2"), **more)
+            document = engine.descriptor()
+            self.assertEqual(_schema_errors(document), [], metadata)
+            references = [p for p in level_problems(document)[1] if "leads nowhere" in p or "used twice" in p]
+            self.assertEqual(references, [], metadata)  # every reference of the faults leads somewhere
+            catalogue = {e["code"]: e for e in document["fault_catalogues"]["wtc-gb-faults"]}
+            self.assertFalse([e for e in catalogue.values() if "severity" in e])  # the code's W/F carries it
+            # the codes are those of the vendor list (2.0.0) or those named by the counter descriptions (1.3.1)
+            raw = engine.raw_metadata
+            vendor = raw.get("vendor_code_lists", {}).get("wtc-gb-faults")
+            if vendor:
+                expected = {code for e in vendor["entries"].values() for code in e["codes"]}
+            else:
+                expected = {code for circuit in ("bc1", "bc2") for text in faults.texts(engine.model, circuit).values()
+                            for code in re.findall(r"[WF]\d+", text["en"].split(":", 1)[0])}
+            self.assertEqual(set(catalogue), expected, metadata)
+            self.assertEqual({r["id"]: r["faults"] for r in document["regulations"] if r["device"].startswith("boiler")},
+                             {"boiler_1": ["boiler1/faults"], "boiler_2": ["boiler2/faults"]})
+            for number in ("1", "2"):
+                block = next(b for b in document["faults"] if b["id"] == f"boiler{number}/faults")
+                self.assertEqual((block["device"], block["catalogue_ref"], block.get("active")),
+                                 (f"boiler{number}", "wtc-gb-faults", None))
+                self.assertEqual(block["history"], {"topic": f"{BASE}/bc{number}/faults"})
+            # the slots of the memory are not parameters; the counters and the pointer are, in the state
+            self.assertFalse([key for key in document["parameters"] if "FaultHistorySlot" in key])
+            self.assertEqual(document["parameters"]["bc1/FaultCounters1"]["read"]["topic"], f"{BASE}/bc1/state")
+            self.assertIn("bc1/FaultHistoryPointer", document["parameters"])
+
+            # six real codes, warnings and faults as the catalogue has them, newest at slot 3: most recent first
+            self._fill(bus, engine, document)
+            chosen = list(catalogue.values())[:6]
+            self._load_fault_history(bus, engine, chosen, newest=3)
+            await bridge.poll_pass()
+            published = publisher.last(f"{BASE}/bc1/faults")
+            order = [3, 2, 1, 6, 5, 4]  # the ring wrapped round from slot 3
+            self.assertEqual([entry["slot"] for entry in published["history"]], order, metadata)
+            self.assertEqual([entry["code"] for entry in published["history"]],
+                             [chosen[slot - 1]["code"] for slot in order], metadata)
+            for entry in published["history"]:  # every code of the history is named by the catalogue
+                self.assertIn(entry["code"], catalogue, (metadata, entry["code"]))
+            self.assertNotIn(None, {counter["count"] for counter in published["counters"]})  # real counts now
+            self.assertIsInstance(self._value(publisher, document["parameters"]["bc1/FaultHistoryPointer"]), int)
+
+        # with no boiler present, no block of faults, and the document still validates the schema
+        _, _, engine, _ = await self._bridge(("fs1",))
+        without = engine.descriptor()
+        self.assertEqual(_schema_errors(without), [])
+        self.assertNotIn("faults", without)
+        self.assertNotIn("fault_catalogues", without)
+        self.assertEqual({tuple(r["faults"]) for r in without["regulations"]}, {()})
+
+    async def test_fault_history_keeps_slot_order_without_a_usable_pointer(self) -> None:
+        """When the pointer is unread, or does not point at a slot boundary, the history stays in slot order."""
+        numbers = (11, 12, 14, 15, 16, 18)
+        for newest, pointer_value in ((None, None), (None, "500")):  # unread, then not on a boundary
+            bus, publisher, engine, bridge = await self._bridge(("bc1",))
+            document = engine.descriptor()
+            self._fill(bus, engine, document)
+            entries = [{"code": f"F{n}", "severity": "fault"} for n in numbers]
+            self._load_fault_history(bus, engine, entries, newest=newest, pointer_value=pointer_value)
+            await bridge.poll_pass()
+            faults = publisher.last(f"{BASE}/bc1/faults")
+            self.assertEqual([entry["slot"] for entry in faults["history"]], [1, 2, 3, 4, 5, 6], pointer_value)
 
     # ---- publication ----------------------------------------------------------------------------------------
 
