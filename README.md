@@ -81,6 +81,7 @@ published add-on.
 | `allow_stock_ebusd` | `false` | Only for `ebusd_external` with an official ebusd, which does not compute the write checksum: allow writes to the system manager, heating modules and room units with the placeholder checksum of the definitions. No effect with the bundled ebusd. |
 | `max_writes_per_hour` | `30` | Hourly write budget, 1 to 200. |
 | `clock_sync_enabled` | `false` | `true`: the bridge sets the date and time of the installation from its own clock every 30 minutes (first time 30 minutes after the start). It is a write: it also needs `writes_enabled`. See [Set the date and time](#set-the-date-and-time) before switching it on. |
+| `room_unit_modules` | *(empty)* | For the regulation descriptor only: which heating module drives the circuit of each room unit, by ebusd circuit, `fs2=em2,fs3=em3`. Empty: each device is described on its own. It changes neither reads nor writes. |
 | `log_level` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`, for the bridge (ebusd logs at `notice`). |
 
 The two write switches can also be changed while the bridge runs (see [Writing](#writing)); the
@@ -102,7 +103,7 @@ Each add-on option is an environment variable here: `EBUS_DEVICE`, `EBUSD_ADDRES
 `EBUSD_EXTERNAL`, `EBUSD_HOST`, `EBUSD_PORT`, `MQTT_HOST` (default `127.0.0.1`), `MQTT_PORT`,
 `MQTT_USERNAME`, `MQTT_PASSWORD`, `WEISHAUPT_BASE_TOPIC`, `WRITES_ENABLED`,
 `INSTALLER_WRITES_ENABLED`, `ALLOW_STOCK_EBUSD`, `MAX_WRITES_PER_HOUR`, `CLOCK_SYNC_ENABLED`,
-`LOG_LEVEL`. Only as environment variables, in seconds: `POLL_PASSIVE_INTERVAL` (15),
+`ROOM_UNIT_MODULES`, `LOG_LEVEL`. Only as environment variables, in seconds: `POLL_PASSIVE_INTERVAL` (15),
 `POLL_CYCLIC_INTERVAL` (60), `POLL_PROGRAM_INTERVAL` (3600: settings, counters and programs),
 `POLL_FAULTS_INTERVAL` (3600: fault memory), `CLOCK_SYNC_INTERVAL` (1800). Give `-e MQTT_USERNAME=… -e MQTT_PASSWORD=…` where the broker asks for a login. Two
 differences from the add-on:
@@ -171,7 +172,7 @@ What must appear, all retained (they are there at once for a new subscriber):
 | `weishaupt/bridge/state` | `online` while values are being read, `offline` otherwise |
 | `weishaupt/bridge/info` | versions, `"bus_signal"`, `"health"`, `"circuits"`, the write switches and the budget |
 | `weishaupt/bridge/metadata` | the metadata of the definitions (large) |
-| `weishaupt/bridge/descriptor` | the regulation descriptor of one heating circuit (`fs1`): its loop, and where each value is read and written (first version, see the contract) |
+| `weishaupt/bridge/descriptor` | the regulation descriptor: the control loops of every device on the bus (heating circuits, cascade, hot water, boilers), and where each value is read and written (first version, see the contract) |
 | `weishaupt/<circuit>/state` | one JSON object per device code, keyed by message name, with `"_updated"` |
 | `weishaupt/<circuit>/program/<id>` | one per weekly program, by day |
 | `weishaupt/bc1/faults`, `weishaupt/bc2/faults` | fault memory and fault counters of the boilers |

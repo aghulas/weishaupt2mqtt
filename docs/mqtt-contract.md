@@ -30,7 +30,7 @@ supervision tools — operates the heating installation exclusively through this
 | `weishaupt/bridge/state` | pub | yes | Availability: `online` while values are being read, `offline` otherwise (also the LWT) |
 | `weishaupt/bridge/info` | pub | yes | Bridge health, bus signal, write budget, versions |
 | `weishaupt/bridge/metadata` | pub | yes | Schema-1 metadata for the scanned devices (ranges, units, menus, risk classes) |
-| `weishaupt/bridge/descriptor` | pub | yes | Regulation descriptor: the control loop of one heating circuit (`fs1`), with where each value is read and written |
+| `weishaupt/bridge/descriptor` | pub | yes | Regulation descriptor: the control loops of every device on the bus, with where each value is read and written |
 | `weishaupt/bridge/config/set` | sub | no | Runtime bridge controls (`writes_enabled`, `sync_clock`, `refresh`) |
 | `weishaupt/bridge/result` | pub | no | Result of a `bridge/config/set` command |
 | `weishaupt/bridge/journal` | pub | no | Audit event for every write attempt (success, refused, failed) |
@@ -129,28 +129,55 @@ The format is specified in [`regulation-descriptor.md`](regulation-descriptor.md
 Schema [`regulation-descriptor.schema.json`](regulation-descriptor.schema.json) and a trimmed
 example of what this bridge builds. This section says what this bridge puts in it.
 
-**Status: first version, one circuit.** The descriptor covers the heating circuit of room unit 1
-(`fs1`) only, to prove the format before the other circuits follow. No client reads it yet, and its
-fields may still change; `bridge/metadata` is unchanged and stays the reference for the
-integration. The two documents have separate numbering: `"schema": 1` here is version 1 of the
-descriptor format, unrelated to schema 1 of the metadata.
+**Status: first version.** The descriptor covers every device whose circuit answers on the bus: room
+units, heating modules, system manager, boilers. Nothing of it is proven on a live installation, no
+client reads it yet, and its fields may still change; `bridge/metadata` is unchanged and stays the
+reference for the integration. The two documents have separate numbering: `"schema": 1` here is
+version 1 of the descriptor format, unrelated to schema 1 of the metadata.
 
 The descriptor informs clients, it is not a safety control: ranges, steps and levels are checked by
 the bridge at every write, whatever the document says.
 
-**Regulation.** `loop.setpoint` is the setpoint in force (`fs1/RoomSetpointTemp`: normal, setback
-or frost protection, after the program), `loop.setpoint_setting` the setting one changes
-(`fs1/RoomNormalTemp`), `loop.measured` the room temperature. `actuator` is `null`: the room unit
-reports no control element, and the pump and mixer outputs of the modules are not read by the
-bridge. `parameters` are the live values and settings of the circuit; its diagnostics (software
-version, selected entry of the fault log) are in the document's `parameters` but in no regulation.
-Which message is a setpoint or a measured value is not in the definitions: the bridge holds that
-table itself.
+**Devices and parameters.** A device is described when one of its circuits answers; its parameters
+are the messages the reading loop publishes in `<circuit>/state`, and no other. The slots of the
+programs and of the fault memories are not parameters, and neither is the date and time broadcast,
+which is written only. The values ebusd hears broadcast are those of the device `system`.
+
+**Regulations.** One per control loop, from a table the bridge holds per type of device (which
+value is a setpoint, a measured value or an actuator is not in the definitions). A loop point is a
+parameter, or `<Message>#<field>` for one field of a message of several values; `actuators` is a
+list of `{role, <point>}`, roles `open`/`close`/`pump`/`modulation`:
+
+| Regulation | `kind` | `setpoint` (in force) | `setpoint_setting` | `measured` | `actuators` |
+|---|---|---|---|---|---|
+| `heating_circuit_<n>` | `heating_circuit` | `fs<n>/RoomSetpointTemp` | `fs<n>/RoomNormalTemp` | `fs<n>/RoomTemp` | from its module when `room_unit_modules` maps it; else `[]` |
+| `module_circuit_<n>` | `heating_circuit` | `em<n>/SupplyHCSetTemp` | `null` | `em<n>/SupplyHCTemp` | pump/open/close → `em<n>/HcMode#…` |
+| `manager_circuit` | `heating_circuit` | `em1/HcMode#supplyhcsettemp` | `null` | `em1/HcMode#supplyhctemp` | pump/open/close → `em1/HcMode#…` |
+| `cascade` | `cascade` | `ka/HeatDemandTemp` | `null` | `ka/DeCoupleTemp` | modulation → `ka/ModulationStatus` |
+| `dhw` | `dhw` | `ka/DHWSetValue` | `ka/DHWSetpoint` | `ka/DHWTemp` | pump → `ka/Boiler<n>Status#dhwpump` |
+| `boiler_<n>` | `heat_generator` | `bc<n>/PowerDemand#heatdemandtemp` | `null` | `bc<n>/SupplyTemp` | modulation → `bc<n>/Operation#load` |
+
+The pump and the two mixer outputs of a circuit, the burner load of a boiler, the flow temperature a
+boiler is asked for and the hot water pump are each one field of a message of several values, so they
+are field points (`em<n>/HcMode`, `bc<n>/Operation`, `bc<n>/PowerDemand`, `ka/Boiler<n>Status`). On a
+room unit's circuit the pump and mixer come from its heating module, filled only when
+`room_unit_modules` names it. The cascade follows the status and the load of each boiler and their
+flow and return temperatures. `parameters` of a regulation are the live values, states and settings
+of its loop; counters and diagnostics are in the document's `parameters` but in no regulation. A
+value shown under two circuits carries `same_as` (`em1/RoomNormalTemp` ↔ `ka/RoomNormalTemp`); a
+setting kept by another device carries `shared_with` and is `read_only` here.
+
+Which heating module drives the circuit of a room unit is a fact of the installation, not of the
+definitions: the bridge takes it from its option `room_unit_modules` (`fs2=em2,fs3=em3`; empty by
+default). The heating circuit of that room unit then also follows the flow temperature and the
+exchange of the module. The option changes the descriptor only.
 
 **Reading a value.** Every `key` is a JSON Pointer (RFC 6901) into the payload of its topic.
 `read.topic` is the retained state topic of the circuit and `read.key` is `/<MessageName>`. With
-one entry in `fields` the value there is the value itself; with several (`fs1/PowerDemand`) each
-field has its own `key`, `/PowerDemand/status`. `null` means no value: a sensor that is not fitted,
+one entry in `fields` the value there is the value itself; with several (`ka/Boiler1Status`) each
+field has its own `key`, `/Boiler1Status/load`, its label and its kind. A client that flattens a
+state into dotted keys finds the same value at `Boiler1Status.load`: the pointer without its leading
+`/`, the others turned into dots (no message or field name has a dot). `null` means no value: a sensor that is not fitted,
 or the replacement value of the bus. A pointer that leads nowhere means the message was never read.
 Numbers are already scaled: `step`, where given, is their resolution, and there is no divisor to
 apply. `fields[].value_labels` is keyed by the value as the state publishes it — the ebusd name of
@@ -173,7 +200,8 @@ installation:
 |---|---|
 | `open` | The definitions prove the write and ebusd loaded its write definition: the bridge accepts it on `write.topic`. |
 | `closed_here` | The definitions prove the write, but the bridge refuses it on this installation: ebusd did not load its write definition, the setting has no range (`read_only`), or ebusd does not compute the run-time checksum and `allow_stock_ebusd` is off (`stock_ebusd_not_allowed`). `write` is the binding it would take. |
-| `unknown` | A setting without write conditions in the definitions: read-only by nature or never proven, they do not say. No `write`. |
+| `unknown` | A setting without write conditions in the definitions: read-only by nature or never proven, they do not say. No `write`. Every setting of a boiler is one. |
+| `read_only` | A setting the device reads from the store of another one (`shared_with` in the metadata): it is changed there. No `write`. |
 
 A value that is not a setting has no `write_state`. An open setting is written by publishing an
 object with the value at `write.key` (`{"RoomNormalTemp": 20.5}` for `/RoomNormalTemp`) to
@@ -200,13 +228,20 @@ the slots and the bridge refuses the write all the same, `read_only` for a progr
 device (`shared_with`). The descriptor has no `writable`: that boolean stays in the payload of the
 program topic, unchanged. A program with `stored_only: true` is kept by the device but not followed
 by the installation; it belongs to no regulation, and the bridge accepts to write it when its
-slots are open.
+slots are open. The heating programs of a room unit are those of its heating circuit; the hot water
+and circulation programs the manager keeps (`em1/dhw`, `em1/circulation`) are those of `dhw`.
+
+**Faults.** The descriptor names no block of faults. The fault counters of a boiler are parameters,
+read in `<circuit>/state`. The fault memory of `<circuit>/faults` is not described: the format wants
+a history most recent first, and this version publishes it in the order of the slots (see "Where
+0.1.5 differs from this contract").
 
 **Groups and codes.** `parameters[].group` names an entry of `groups`: a menu of the manual, with
-its label and the page it comes from. `vendor_code` is the code of the manual for one parameter or
-one field (`i35`, `P31`), taken out of the label when the definitions carry it there; it is `null`
-for every parameter of `fs1`, where the definitions give the range of codes of a menu
-(`groups[].source`) but not the code of each setting.
+its label and the page it comes from. `vendor_codes` is a list of the codes of the manuals for one
+parameter or one field (`i35`, `P31`), each `{code, source}`: those the metadata lists (definitions
+1.4.1 and later), else the one written at the end of a label, which is taken out of it and has no
+source. It is `[]` where the definitions give none: with the definitions 1.3.1, everywhere but on the
+boilers.
 
 **Publication.** Published at startup and again when its structure changes, which happens when a
 circuit answers the scan after the start (a regulation is described only once its circuit is
@@ -533,6 +568,23 @@ intended interface; until one side is changed, clients should expect the followi
   Settings and counters: every hour. Programs and the fault memory: from the devices once a day.
   A setting changed on a controller itself therefore shows up to an hour later; `refresh` reads
   it at once.
+
+### Where 0.1.5 differs from this contract
+
+Found while the regulation descriptor was extended to the boilers (2026-12-01), on a simulated bus.
+Not corrected: the payload of a state topic would change.
+
+- **`<circuit>/faults`: the history is in the order of the slots, not most recent first.** The
+  reading loop asks for a message `FaultPointer`; the definitions name the pointer of the fault
+  memory `FaultHistoryPointer`, so the pointer is never read and the slots are not put in order.
+  The entry last written is the one whose `slot` the pointer gives (`FaultHistoryPointer` in
+  `<circuit>/state`: slot = (value − 513) / 8).
+- **`<circuit>/faults`: every `count` of `counters` is `null`.** The reading loop reads the
+  messages of a family `fault_counters` for that topic; the definitions name the family
+  `fault_counter`. The counts are in `<circuit>/state`, as the fields of `FaultCounters1` to `7`.
+- **`<circuit>/state` of `ka`, `bc1`, `bc2`, `broadcast`:** the fields of a status are published
+  by the ebusd name of their value (`"flame": "on"`, `"operatingphase": "BurnerInOperation"`), not
+  as booleans, and by the field names of the definitions (`operatingphase`, not `phase`).
 
 Up to 0.1.3: `bridge/state` only followed the connection to the broker, `bridge/info` was not
 republished when `bus_signal` changed and had no `health`, `sync_clock` failed inside the bridge,

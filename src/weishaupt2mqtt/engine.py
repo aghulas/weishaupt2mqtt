@@ -362,9 +362,9 @@ class WeishauptEngine:
         return self.checksum_capability == "absent" and self.config.allow_stock_ebusd
 
     def descriptor(self) -> dict[str, Any]:
-        """Payload for `weishaupt/bridge/descriptor`: the regulation descriptor of the circuits present, with what
-        this bridge accepts to write on this installation, the write switches and the hourly budget apart (see
-        `descriptor.build`). A setting `write_setting` refuses for good is left out of the write specs given: one
+        """Payload for `weishaupt/bridge/descriptor`: the regulation descriptor of the devices whose circuits are
+        present, with what this bridge accepts to write on this installation, the write switches and the hourly
+        budget apart (see `descriptor.build`). A setting `write_setting` refuses for good is left out of the write specs given: one
         ebusd cannot send (`_can_send`), one that needs ebusd's own address 31 when it has another."""
         specs = {
             key: spec for key, spec in self.specs.items()
