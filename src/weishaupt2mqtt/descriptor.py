@@ -25,9 +25,10 @@ What is built from what:
   loaded);
 - the reading period and the age of what is read: the intervals of the configuration, as the reading loop uses them.
 
-Not described: the fault memory of the boilers (`<circuit>/faults`). The format wants a history most recent first,
-and the reading loop gives it in the order of the slots (see `docs/regulation-descriptor.md`, "Open points"). The
-fault counters are values of `<circuit>/state` and are described as such.
+The fault memory of a boiler is a block of `faults`: a `history` read on `<circuit>/faults` (most recent first,
+the reading loop puts it in order from the memory's pointer), and a catalogue of the codes shared by the boilers
+(`fault_catalogues`, from the vendor code list `wtc-gb-faults` or the descriptions of the fault counters). The fault
+counters are also values of `<circuit>/state`, and are described there as well.
 """
 from __future__ import annotations
 
@@ -36,7 +37,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from typing import Any
 
-from . import __version__
+from . import __version__, faults
 from .config import Config
 from .guard import MIN_INTERVAL
 from .model import Device, Field, Group, Message, Model, single_setting
@@ -511,6 +512,13 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
     def known(key: str | None) -> str | None:
         return key if key in parameters else None
 
+    # The fault memory of the boilers: a block per boiler present, all sharing one catalogue of codes. Built only
+    # when a catalogue could be read, so that `catalogue_ref` always leads somewhere.
+    boiler_circuits = [d.circuits[0].circuit for d in model.devices.values()
+                       if d.type == "boiler" and d.circuits[0].circuit in present]
+    fault_catalogue = faults.catalogue(model, raw_metadata, boiler_circuits) if boiler_circuits else []
+    fault_blocks: list[dict[str, Any]] = []
+
     regulations: list[dict[str, Any]] = []
     for device, loop, members, followed in loops:
         if not members:  # none of its circuits answers
@@ -532,7 +540,16 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
         entry["watch"] = [key for key in loop.watch if key in parameters]  # those of a device that is there
         entry["parameters"] = members
         entry["programs"] = followed
-        entry["faults"] = []  # the fault memory of the boilers is not described: see the module documentation
+        entry["faults"] = []
+        if device.type == "boiler" and fault_catalogue:
+            block_id = f"{loop.id}/faults"
+            fault_blocks.append({
+                "id": block_id,
+                "device": device.id,
+                "catalogue_ref": faults.CATALOGUE_ID,
+                "history": {"topic": f"{base}/{device.circuits[0].circuit}/faults"},
+            })
+            entry["faults"] = [block_id]
         regulations.append(entry)
 
     cited = {p["group"] for p in parameters.values()}
@@ -562,4 +579,7 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
     out.update(devices=devices, regulations=regulations, groups=groups, parameters=parameters)
     if program_list:
         out["programs"] = program_list
+    if fault_blocks:
+        out["faults"] = fault_blocks
+        out["fault_catalogues"] = {faults.CATALOGUE_ID: fault_catalogue}
     return out

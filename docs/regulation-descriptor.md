@@ -437,7 +437,8 @@ message of several values, the point is `null` and the message is in `watch`.
   `ka/Boiler<n>Power`: current, minimum and maximum load. From each boiler itself: flow, return, flue gas and hot
   water temperatures, burner load, ionisation and pump speed (`Operation`), the fan, the counters, the parameters
   of the heating engineer (`InstallerParameters1` to `5`, a code of the manual on each field).
-  Nothing of a boiler is written. **Not described:** its fault memory (see "Open points").
+  Nothing of a boiler is written. **Its fault memory is a block of `faults`:** the history on `<circuit>/faults`,
+  and a catalogue of codes shared by the boilers (`fault_catalogues`, keyed `wtc-gb-faults`).
 - **Hot water is a loop of the manager**: the setpoint in force (`DHWSetValue`), the setpoint one changes
   (`DHWSetpoint`, user level), the sensor (`DHWTemp`), and the two programs the manager keeps on its own circuit
   (`em1/dhw`, `em1/circulation`). Its pump is a field of the status of each boiler.
@@ -483,8 +484,9 @@ message of several values, the point is `null` and the message is in `watch`.
 | `messages[].write.above` / `.below` | `write.linked_bounds` | as full keys; only the links the bridge holds the write to. |
 | `messages[].write.source`, `.runtime_checksum`, `.open` | *(not carried)* | internal to the bridge. |
 | `groups[]` of family `program` | `programs[]` | `write_state`: `open` when the bridge accepts to write the 21 slots, `closed_here` when the definitions prove them and it does not, `read_only` for a program kept by another device; `stored_only` from the group. |
-| `groups[]` of family `fault_counter` | `parameters` of kind `counter` | the counters are values of `<circuit>/state`, a field per fault number. |
-| `groups[]` of family `fault_history` | *(not carried)* | see "Open points": the history of `<circuit>/faults` is not most recent first. |
+| `groups[]` of family `fault_counter` | `parameters` of kind `counter`, and `fault_catalogues` when the vendor code list is absent | the counters are values of `<circuit>/state`, a field per fault number; their descriptions name the codes when the definitions carry no `wtc-gb-faults` list. |
+| `groups[]` of family `fault_history`, its `pointer` | a block of `faults` with `history` on `<circuit>/faults` | the reading loop orders the history from the pointer; the block names the catalogue by `catalogue_ref`. |
+| `vendor_code_lists["wtc-gb-faults"]` (definitions 2.0.0 and later) | `fault_catalogues["wtc-gb-faults"]` | one entry per code (`F<n>`, `W<n>`) with its label and severity. |
 
 **Level.** The document validates the schema and every reference in it leads somewhere, whatever devices answer.
 It holds every requirement of **level 2**, and one of level 1 fails on the boilers: six measured numbers have
@@ -523,8 +525,9 @@ Both documents below validate the schema, and every reference in them leads some
 Five of the ten regulations, four of the nine devices, 18 of the 311 parameters and two of the 17 programs;
 `watch`, `parameters` and `programs` of each regulation are cut down to them. It shows a heating circuit by its
 room unit, the circuit of a heating module, the cascade, hot water and a boiler; values of several fields with a
-pointer each, and a code of the manual on a field. It comes from the simulated bus of the test suite: the registers
-in `write.target` are made up, but those of the two room temperatures.
+pointer each, and a code of the manual on a field. The boiler names its block of `faults`; the catalogue, shared by
+the two boilers, is cut down to two codes (the whole has one per code of the manual). It comes from the simulated bus
+of the test suite: the registers in `write.target` are made up, but those of the two room temperatures.
 
 ```json
 {
@@ -580,7 +583,7 @@ in `write.target` are made up, but those of the two room temperatures.
       "watch": [],
       "parameters": ["bc1/SupplyTemp", "bc1/InstallerParameters3"],
       "programs": [],
-      "faults": []
+      "faults": ["boiler_1/faults"]
     },
     {
       "id": "cascade",
@@ -1089,7 +1092,21 @@ in `write.target` are made up, but those of the two room temperatures.
       "write_state": "open",
       "write": {"topic": "weishaupt/fs1/program/heating1/set", "mqtt_level": "user", "result_topic": "weishaupt/fs1/result"}
     }
-  ]
+  ],
+  "faults": [
+    {
+      "id": "boiler_1/faults",
+      "device": "boiler1",
+      "catalogue_ref": "wtc-gb-faults",
+      "history": {"topic": "weishaupt/bc1/faults"}
+    }
+  ],
+  "fault_catalogues": {
+    "wtc-gb-faults": [
+      {"code": "F11", "label": {"en": "F11: temperature at the safety limiter above 105 °C", "fr": "F11 : température au thermostat de sécurité supérieure à 105 °C"}, "severity": "fault"},
+      {"code": "W12", "label": {"en": "W12: temperature at the safety limiter, flow or return sensor above 95 °C", "fr": "W12 : température au thermostat de sécurité, à la sonde de départ ou de retour supérieure à 95 °C"}, "severity": "warning"}
+    ]
+  }
 }
 ```
 
@@ -1396,15 +1413,6 @@ worked around.
   not one value to draw against a setpoint.
 - **No type of loop for a heat generator.** The closed list of `kind` has `cascade` and no boiler: a boiler is of
   kind `other`.
-- **No fault memory, though the boilers have one.** `<circuit>/faults` has an array `history` whose entries have a
-  `code` and where empty slots are left out, as the format wants; but it is in the order of the slots of the
-  memory, not most recent first: the reading loop never reads the pointer that tells the last slot written
-  (it asks for a message the definitions name otherwise), and for the same kind of reason every `count` of its
-  `counters` is `null`. Until the bridge orders that history, the descriptor names no block of faults, and
-  `regulations[].faults` is empty. The fault counters are described where they are read with their values,
-  as fields of the state of the boiler. The block to come: `history` on `<circuit>/faults`, and a catalogue shared
-  by the two boilers (`catalogue_ref`), from the list of codes of the definitions (2.0.0) or the texts of the
-  counters.
 - **A fault code that is a number, not a list.** `ka/ErrorStatus` is the fault pending on the manager, `0` when
   there is none; the format wants an array for `active`. It is a parameter of kind `state`, followed by the
   cascade.

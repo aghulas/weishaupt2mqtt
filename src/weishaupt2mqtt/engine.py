@@ -494,25 +494,35 @@ class WeishauptEngine:
         for circuit in self.present_circuits:
             if circuit not in BOILER_CIRCUITS:
                 continue
-            raw_map: dict[str, tuple[str, ...]] = {}
-            for msg in self.model.messages.values():
-                if msg.circuit != circuit:
-                    continue
-                if msg.family in ("fault_history", "fault_counters") or msg.name == "FaultPointer":
-                    try:
-                        raw_map[msg.key] = await self._poll_read(circuit, msg.name, self.config.faults_cache_age)
-                    except EbusdConnectionError:
-                        raise
-                    except EbusdError:
-                        continue
-
             hist_group = next(
                 (g for g in self.model.groups.values() if g.circuit == circuit and g.family == "fault_history"),
                 None,
             )
-            pointer_vals = raw_map.get(f"{circuit}/FaultPointer")
-            pointer = pointer_vals[0] if pointer_vals else None
-            history_list = faults.history(self.model, raw_map.get, hist_group, pointer) if hist_group else []
+            # The pointer that says the last slot written is a message of its own (`FaultHistoryPointer` in these
+            # definitions), named by the group; its key, not its value, is what `faults.history` reads.
+            pointer_name = hist_group.pointer.message if hist_group and hist_group.pointer else None
+            raw_map: dict[str, tuple[str, ...]] = {}
+            for msg in self.model.messages.values():
+                if msg.circuit != circuit:
+                    continue
+                if msg.family == "fault_history":  # the slots of the memory: asked of the device only now and then
+                    max_age = int(self.config.faults_cache_age)
+                elif msg.family == "fault_counter" or msg.name == pointer_name:
+                    # the counters and the pointer are also values of `<circuit>/state`; read them at the age the
+                    # reading loop uses, so ebusd answers from the same cache and the descriptor stays truthful
+                    max_age = (3600 if msg.passive else int(self.config.poll_cyclic_interval)
+                               if msg.poll == "cyclic" else int(self.config.poll_program_interval))
+                else:
+                    continue
+                try:
+                    raw_map[msg.key] = await self._poll_read(circuit, msg.name, max_age)
+                except EbusdConnectionError:
+                    raise
+                except EbusdError:
+                    continue
+
+            pointer_key = f"{circuit}/{pointer_name}" if pointer_name else None
+            history_list = faults.history(self.model, raw_map.get, hist_group, pointer_key) if hist_group else []
             counters_list = faults.counters(self.model, raw_map.get, circuit)
 
             payload = {

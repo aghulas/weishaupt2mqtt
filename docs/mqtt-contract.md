@@ -228,10 +228,9 @@ by the installation; it belongs to no regulation, and the bridge accepts to writ
 slots are open. The heating programs of a room unit are those of its heating circuit; the hot water
 and circulation programs the manager keeps (`em1/dhw`, `em1/circulation`) are those of `dhw`.
 
-**Faults.** The descriptor names no block of faults. The fault counters of a boiler are parameters,
-read in `<circuit>/state`. The fault memory of `<circuit>/faults` is not described: the format wants
-a history most recent first, and this version publishes it in the order of the slots (see "Where
-0.1.5 differs from this contract").
+**Faults.** Each boiler present is a block of `faults`: its `history`, read on `<circuit>/faults`
+(most recent first), and a `catalogue_ref` to a catalogue shared by the boilers in
+`fault_catalogues`. The fault counters of a boiler are also parameters, read in `<circuit>/state`.
 
 **Groups and codes.** `parameters[].group` names an entry of `groups`: a menu of the manual, with
 its label and the page it comes from. `vendor_code` is the code of the manual for one parameter or
@@ -390,8 +389,16 @@ For a shared store (e.g. `weishaupt/fs2/program/heating1`), `"writable": false` 
 
 ### `weishaupt/<circuit>/faults` (retained, `bc1` / `bc2`)
 
-Resolved fault history (ordered most-recent first using the boiler's fault pointer) and fault
-counters, omitting empty slots.
+Resolved fault history (ordered most-recent first using the boiler's fault pointer, the ring
+wrapped round; in the order of the slots when the pointer is unread or off a slot boundary) and
+fault counters, omitting empty slots. The pointer, its slot, the fields of an entry and the
+counters are read; only the order changes. A fault code is `F<n>` or `W<n>`.
+
+The pointer and the slots are read at different ages (the pointer is also a value of
+`<circuit>/state`, read hourly; the slots are asked of the device about once a day). For up to a
+day after a new fault the pointer can name a slot whose cached content predates it, which would put
+an older entry first. Not yet checked on a real bus; re-reading the slots when the pointer moves
+would close the window.
 
 ---
 
@@ -568,16 +575,7 @@ intended interface; until one side is changed, clients should expect the followi
 ### Where 0.1.5 differs from this contract
 
 Found while the regulation descriptor was extended to the boilers (2026-12-01), on a simulated bus.
-Not corrected: the payload of a state topic would change.
 
-- **`<circuit>/faults`: the history is in the order of the slots, not most recent first.** The
-  reading loop asks for a message `FaultPointer`; the definitions name the pointer of the fault
-  memory `FaultHistoryPointer`, so the pointer is never read and the slots are not put in order.
-  The entry last written is the one whose `slot` the pointer gives (`FaultHistoryPointer` in
-  `<circuit>/state`: slot = (value − 513) / 8).
-- **`<circuit>/faults`: every `count` of `counters` is `null`.** The reading loop reads the
-  messages of a family `fault_counters` for that topic; the definitions name the family
-  `fault_counter`. The counts are in `<circuit>/state`, as the fields of `FaultCounters1` to `7`.
 - **`<circuit>/state` of `ka`, `bc1`, `bc2`, `broadcast`:** the fields of a status are published
   by the ebusd name of their value (`"flame": "on"`, `"operatingphase": "BurnerInOperation"`), not
   as booleans, and by the field names of the definitions (`operatingphase`, not `phase`).
