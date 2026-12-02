@@ -114,7 +114,7 @@ boilers, a radiator valve, an air handling unit. It is the unit a view shows.
     "setpoint": "fs1/RoomSetpointTemp",
     "setpoint_setting": "fs1/RoomNormalTemp",
     "measured": "fs1/RoomTemp",
-    "actuator": null
+    "actuators": [{"role": "pump", "parameter": "em1/HcMode", "field": "pump"}]
   },
   "cadence_s": 60,
   "watch": ["fs1/SupplyHCSetTemp", "fs1/HeatDemandTemp", "fs1/OutsideTemp"],
@@ -124,6 +124,9 @@ boilers, a radiator valve, an air handling unit. It is the unit a view shows.
 }
 ```
 
+(The actuator above is shown as `weishaupt2mqtt` fills it only once its `room_unit_modules` names the module of
+room unit 1; with no mapping, `actuators` is `[]`.)
+
 - `device`: **one device per regulation**. The parameters its `loop` and `watch` name may belong to other devices
   (each parameter has its own `device`): the mixer of a circuit may sit on another module than its setpoint. A room
   heated by several valves is several regulations, one per valve; that a write on one reaches the others is said by
@@ -131,38 +134,48 @@ boilers, a radiator valve, an air handling unit. It is the unit a view shows.
   **A device may have no regulation at all** and still carry parameters: the room those valves share is a device
   of `devices`, with its label and its own values (its temperature, its name), no loop of its own, and the valves
   name it as the target of their writes (`write.target`).
-- `kind`: the **type of loop**, from a closed list: `heating_circuit`, `cascade`, `room`, `ventilation`, `dhw`,
-  `other`. The label of a type is the client's; the regulation has its own `label`. The list grows with a new
-  version of the format.
-- `loop`: the parameters that draw and steer the loop. Each **may be `null`**.
+- `kind`: the **type of loop**, from a closed list: `heating_circuit`, `cascade`, `heat_generator`, `room`,
+  `ventilation`, `dhw`, `other`. `heat_generator` is a boiler or a heat pump. The label of a type is the client's;
+  the regulation has its own `label`. The list grows with a new version of the format.
+- `loop`: the values that draw and steer the loop. A **point** is one value: a key of `parameters` for a parameter
+  of one field, or `{"parameter": "<key>", "field": "<name>"}` for one field of a parameter of several (the mixer
+  of a circuit, the burner load, are fields of a message of several values). `setpoint`, `measured` and each
+  actuator are points, and `setpoint`/`measured` **may be `null`**.
   - `setpoint`: the **setpoint in force**, the one the loop follows now and the one to draw against the measured
     value.
-  - `setpoint_setting`: the **setting one changes** to move the setpoint. It may be the same parameter as
-    `setpoint`; it differs when a program or a mode chooses between several settings.
-  - `measured`: the measured value. `actuator`: the control element (a valve opening, a burner load).
+  - `setpoint_setting`: the **setting one changes** to move the setpoint, **a key of `parameters`, never a field**
+    (a field of a parameter of another kind is read-only, see "Writing"). It may be the same parameter as
+    `setpoint`; it differs when a program or a mode chooses between several settings. `null` when the setpoint is
+    computed and no setting moves it (a flow setpoint sent by another device).
+  - `measured`: the measured value.
+  - `actuators`: the **control elements** of the loop, a list, each `{role, <point>}`. `role` is from a closed
+    list: `open` and `close` (the two outputs of a mixer), `pump`, `modulation` (a continuous control value: a
+    burner load, a valve opening, a fan speed). One element is a list of one; `[]` says the bridge reads none.
 - `cadence_s`: the **reading period of the measured value** of the loop, in seconds (see `read.cadence_s`). It
   tells whether the loop can be judged: seeing a hunting loop takes a period not every path gives.
 - `write_limit`: the **write limit** the bridge applies, `{max_per_hour, min_interval_s}`, on the regulation, or on
   `bridge` when it holds for the whole bridge. It is the limit **in force** (it may be an option of the bridge).
   `max_per_hour` counts every write of its scope together. `min_interval_s` is the least time between two writes of
   the same **write target** (a register, a room: see `write.target`).
-- `watch`: the **other parameters to follow** to judge the regulation: the flow setpoint and the outside
-  temperature of a circuit, the flow and return temperatures of a cascade.
+- `watch`: the **other values to follow** to judge the regulation, each a point (a parameter or a field): the flow
+  setpoint and the outside temperature of a circuit, the status of each boiler of a cascade.
 - `parameters`: keys of the section `parameters`. `programs` and `faults`: identifiers of entries of the sections
   of those names.
 
-Which parameters belong to a regulation, and which is its setpoint, is the bridge's to say. A bridge may hold that
-in a table of its own when the definitions of the equipment do not carry it.
+Which values belong to a regulation, and which is its setpoint or its actuator, is the bridge's to say. A bridge
+may hold that in a table of its own when the definitions of the equipment do not carry it.
 
 ### The parameter (`parameters`)
 
 | Field | Meaning | Required |
 |---|---|---|
 | `name` | the bridge's own name of the parameter. | yes |
-| `vendor_code` | **code of the vendor's manual** (`P35`, `i35`) or the vendor's variable name; a field of its own, not part of the label. `null` when unknown. | level 3 |
+| `vendor_codes` | **codes of the vendor's manuals** (`P35`, `i35`) or the vendor's variable name, a list, one entry `{code, source}` per manual that names the value; a field of its own, not part of the label. Absent or `[]` when none is known. | level 3 |
 | `address` | bus addressing of this parameter, proper to the protocol (`{table, register}` for Modbus), when the bridge knows one per parameter. | optional |
 | `device` | the device the parameter belongs to. | yes |
 | `regulation` | the regulation it belongs to; absent for a parameter of no regulation (a counter, a software version). | optional |
+| `same_as` | a **point** (a parameter, or a field) that is the **same value** of the equipment under another name — one register reached through two devices or circuits. The link holds both ways. | optional |
+| `shared_with` | a **point** where this value is **kept and changed**: the device reads it from there, and the parameter is then `read_only`. | optional |
 | `group` | display group: an `id` of `groups`. | level 2 |
 | `label`, `description` | by language. | `label`: yes |
 | `kind` | `live`, `setting`, `diagnostic`, `counter`, `state`, `program_slot`. | yes |
@@ -204,10 +217,11 @@ A **field** (`fields[]`) describes one value **as the state publishes it**:
 |---|---|
 | `name` | name of the field; `value` by convention when the parameter has one. |
 | `key` | where the value of the field is, as a JSON Pointer into the payload of `read.topic`. Required with several fields. |
-| `label`, `kind` | label of the field, and its kind when it differs from that of the parameter, for a parameter of several fields. |
-| `vendor_code` | code of the manual for this field, when each field of a parameter has its own (`P30`, `P31`…). |
+| `label`, `kind` | label of the field, and its kind when it differs from that of the parameter, for a parameter of several fields. A field of kind `setting` in a parameter of another kind is **only read** here; no write is offered on it (a module reports its own flow limits this way). |
+| `vendor_codes` | codes of the manuals for this field, a list `{code, source}`, when each field of a parameter has its own (`P30`, `P31`…). |
 | `type` | data type of the bridge (`UIN`, `SIN`, `uint16`, `boolean`…); informative. |
-| `unit` | unit (`°C`, `%`, `min`…). **The empty string says a number has no dimension** (a count, a ratio): it is not the same as no `unit`. |
+| `unit` | unit, **three cases**: a unit (`°C`, `%`, `min`…); **the empty string**, a number with **no dimension** (a count, a ratio); **`null`**, a number whose unit the bridge **does not know**. No `unit` key at all says nothing. |
+| `same_as`, `shared_with` | as on a parameter, when it is one field of a message that is the same value, or kept, elsewhere. |
 | `min` / `max` | bounds. For a setting the bridge accepts to write, **those the bridge enforces**. They depend on the bridge that describes the device: two bridges may hold the same setting to different ranges. |
 | `step` | step of a setting; resolution of a value that is only read. |
 | `value_labels` | value list: `{"<value>": {"<lang>": "<label>"}}`. **The keys are the values as the state publishes them**, a code or a name; a JSON boolean is keyed `"true"` and `"false"`. A write takes the same values. |
@@ -227,7 +241,7 @@ then no write is offered.
 | `open` | the bridge accepts the write. | required |
 | `closed_here` | the write is proven for this equipment, but **this bridge refuses it**: on this installation (a definition is not loaded, an option is off) or on all of them (the bridge has no command for it). | kept when the bridge has a topic to give, as the binding the write would take; absent when it has none |
 | `unproven` | the value could be written; no one proved that it is safe, so the bridge offers nothing. | absent |
-| `read_only` | read-only by nature. | absent |
+| `read_only` | read-only by nature, or a value this device reads from the store of another one (`shared_with`), where it is changed. | absent |
 | `unknown` | the bridge cannot tell `unproven` from `read_only`. | absent |
 
 Neither the presence of `write` nor `mqtt_level` tells whether a write is open: only `write_state` does. And
@@ -272,12 +286,15 @@ bridge holds the write to it.
 (`min`, `max`) and the linked one: a setback temperature with `max` 21.5 and `below` a normal temperature that
 reads 18 is held to 18.
 
-#### Vendor code and address
+#### Vendor codes and address
 
-- `vendor_code` is **what the heating engineer reads in the manual**: a parameter code (`P35`, `i35`) or, failing
-  that, the vendor's variable name. It is for display and search, not a technical address. It sits on the
-  parameter, or on each field when the fields of one parameter have a code each.
-- `address` is the **bus addressing** of one parameter. A bare register number is not a `vendor_code`: without its
+- `vendor_codes` is **what the heating engineer reads in the manual**: a list, one entry `{code, source}` per
+  manual that names the value, the code a parameter code (`P35`, `i35`) or the vendor's variable name, the
+  `source` the manual and page or the display it was read on. A value named in two manuals carries both codes,
+  the device's own manual first. It is for display and search, not a technical address. It sits on the parameter,
+  or on each field when the fields of one parameter have codes each. `source` is not required at level 3: a code
+  taken from a label carries none.
+- `address` is the **bus addressing** of one parameter. A bare register number is not a vendor code: without its
   table it is ambiguous, and it points to nothing in the manual. The address of the device itself is in
   `devices[].bus`.
 
@@ -355,7 +372,8 @@ A block of `faults` says, for **one device**, where its faults are read and whic
 
 - A block has **`active`, `history`, or both**.
   - `active`: `{topic, key}`; the value there is an array, **empty when no fault is active**, of codes or of
-    objects with a `code`.
+    objects with a `code`. An equipment that gives the pending fault as **one value**, not a list, adds
+    `no_fault_value`: the value is then a single code, equal to `no_fault_value` when no fault is active.
   - `history`: `{topic}`; the payload has at least an array `history`, **most recent first**, whose entries have a
     `code`. Empty slots are left out.
 - The **catalogue** is either in the block (`catalogue`) or shared: `catalogue_ref` names an entry of
@@ -384,16 +402,17 @@ So that "a bridge is finished when its descriptor is complete" can be tested:
 
 | Level | Requirements | What it allows |
 |---|---|---|
-| **1 — Readable** | The document validates the JSON Schema: `schema`, `bridge` (`name`, `version`, `access_levels`), `languages`, `devices`, `regulations` (with `loop` filled where the loop exists), `parameters` with `name`, `label`, `kind`, `read` (`topic`, `key`), `fields`; a `key` on each field of a parameter of several fields; `write_state` on every setting and every program; `write` with `topic`, `key` and `mqtt_level` on every `open` setting, with `topic` and `mqtt_level` on every `open` program. **Every reference leads somewhere and no identifier is used twice.** `unit` on every field of kind `live` that is a number; the empty string says it has no dimension. | Drawing the view, reading, writing under the guards of the bridge. |
-| **2 — Complete** | Level 1 + bounds (`min`/`max`/`step`) on the settings **the bridge accepts to write** (`write_state: "open"`, value lists apart), `group` on every parameter **and `groups[]` with a `label` for every group named**, `programs` and `faults` filled where the equipment has them, `risk` on writes, `cadence_s` on every regulation that has a measured value, `write_limit` (regulation or bridge) as soon as something is writable. | A complete view; one knows whether the loop can be judged and how many writes are allowed. |
-| **3 — Traced** | Level 2 + `vendor_code` on settings (on the parameter or on each of its fields), `factory_value` and its source where the manual gives it, provenance (`bridge.commit`, `bridge.sidecar_sha256`, the `source` of each group, `write.proof`), a dated `status`. `evidence` is not required. | The heating engineer finds every setting in the manual. |
+| **1 — Readable** | The document validates the JSON Schema: `schema`, `bridge` (`name`, `version`, `access_levels`), `languages`, `devices`, `regulations` (with `loop` filled where the loop exists), `parameters` with `name`, `label`, `kind`, `read` (`topic`, `key`), `fields`; a `key` on each field of a parameter of several fields; `write_state` on every setting and every program; `write` with `topic`, `key` and `mqtt_level` on every `open` setting, with `topic` and `mqtt_level` on every `open` program. **Every reference leads somewhere and no identifier is used twice** (a reference includes a field point: its parameter, and a field the parameter shows). A `unit` **key** on every field of kind `live` that is a number — a unit, the empty string (no dimension), or `null` (unknown). | Drawing the view, reading, writing under the guards of the bridge. |
+| **2 — Complete** | Level 1 + bounds (`min`/`max`/`step`) on the settings **the bridge accepts to write** (`write_state: "open"`, value lists apart), a **known `unit`** on every live number (not `null`), `group` on every parameter **and `groups[]` with a `label` for every group named**, `programs` and `faults` filled where the equipment has them, `risk` on writes, `cadence_s` on every regulation that has a measured value, `write_limit` (regulation or bridge) as soon as something is writable. | A complete view; one knows whether the loop can be judged and how many writes are allowed. |
+| **3 — Traced** | Level 2 + `vendor_codes` (at least one code) on settings (on the parameter or on each of its fields), `factory_value` and its source where the manual gives it, provenance (`bridge.commit`, `bridge.sidecar_sha256`, the `source` of each group, `write.proof`), a dated `status`. `evidence`, and a `source` on each vendor code, are not required. | The heating engineer finds every setting in the manual. |
 
 The references of level 1: `device` and `regulation` of a parameter, of a program, of a block of faults;
-everything a regulation names (`device`, `loop`, `watch`, `parameters`, `programs`, `faults`); `linked_bounds`
-and `siblings` of a write, of a setting or of a program; `parent` of a group; `shared_with` of a program;
-`catalogue_ref`. `write.target` is opaque and is not one of them, even when it is the `id` of a device. Whether
-the order of a list is guaranteed cannot be read from a descriptor: a pointer that looks indexed is at most a
-remark.
+`same_as` and `shared_with` of a parameter or of a field; everything a regulation names (`device`, `loop` —
+`setpoint`, `setpoint_setting`, `measured`, each `actuators[]` —, `watch`, `parameters`, `programs`, `faults`);
+`linked_bounds` and `siblings` of a write, of a setting or of a program; `parent` of a group; `shared_with` of a
+program; `catalogue_ref`. **A point references both its parameter and, for a field point, a field that parameter
+shows.** `write.target` is opaque and is not one of them, even when it is the `id` of a device. Whether the order
+of a list is guaranteed cannot be read from a descriptor: a pointer that looks indexed is at most a remark.
 
 **The group of a parameter is a label, not a reference.** A parameter whose `group` has no entry in `groups` is
 still readable: a level-1 client shows the identifier, and the missing entry fails level 2 only. The rule on
@@ -411,34 +430,35 @@ reading loop publishes in a `<circuit>/state` topic. With the two boilers, the s
 and three room units of the definitions: 9 devices, 10 regulations, 311 parameters (519 values), 17 programs, 27
 groups.
 
-**The regulations.** A table of the bridge, per type of device, says which loops a device has and which message is
-which point. A loop point is a parameter, never a field: where the device gives a point only as a field of a
-message of several values, the point is `null` and the message is in `watch`.
+**The regulations.** A table of the bridge, per type of device, says which loops a device has and which value is
+which point. A point is a parameter, or a field of a message of several values (`<Message>#<field>` below).
 
-| Device (circuit) | Regulation, `kind` | `setpoint` | `setpoint_setting` | `measured` | `actuator` | `watch` |
+| Device (circuit) | Regulation, `kind` | `setpoint` | `setpoint_setting` | `measured` | `actuators` (role → point) | `watch` |
 |---|---|---|---|---|---|---|
-| room unit *n* (`fs<n>`) | `heating_circuit_<n>`, `heating_circuit` | `RoomSetpointTemp` | `RoomNormalTemp` | `RoomTemp` | — | `SupplyHCSetTemp`, `HeatDemandTemp`, `OutsideTemp` |
-| heating module *n* (`em<n>`) | `module_circuit_<n>`, `heating_circuit` | `SupplyHCSetTemp` | — | `SupplyHCTemp` | — (fields) | `HcMode` |
-| system manager (`em1`, its own circuit) | `manager_circuit`, `heating_circuit` | — (field) | — | — (field) | — (fields) | `em1/HcMode` |
-| system manager (`ka`) | `cascade`, `cascade` | `HeatDemandTemp` | — | `DeCoupleTemp` | `ModulationStatus` | `Boiler<n>Status`, `Boiler<n>Power`, `ErrorStatus`, `OutsideTemp`, `bc<n>/SupplyTemp`, `bc<n>/ReturnTemp` |
-| system manager (`ka`) | `dhw`, `dhw` | `DHWSetValue` | `DHWSetpoint` | `DHWTemp` | — (field) | `Boiler<n>Status` |
-| boiler *n* (`bc<n>`) | `boiler_<n>`, `other` | — (field) | — | `SupplyTemp` | — (field) | `ReturnTemp`, `PowerDemand`, `Operation` |
+| room unit *n* (`fs<n>`) | `heating_circuit_<n>`, `heating_circuit` | `RoomSetpointTemp` | `RoomNormalTemp` | `RoomTemp` | from its module when mapped: pump/open/close → `em<m>/HcMode#…` | `SupplyHCSetTemp`, `HeatDemandTemp`, `OutsideTemp` |
+| heating module *n* (`em<n>`) | `module_circuit_<n>`, `heating_circuit` | `SupplyHCSetTemp` | — | `SupplyHCTemp` | pump/open/close → `HcMode#pump`/`valveopening`/`valveclosing` | `HcMode` |
+| system manager (`em1`, its own circuit) | `manager_circuit`, `heating_circuit` | `em1/HcMode#supplyhcsettemp` | — | `em1/HcMode#supplyhctemp` | pump/open/close → `em1/HcMode#…` | `em1/HcMode` |
+| system manager (`ka`) | `cascade`, `cascade` | `HeatDemandTemp` | — | `DeCoupleTemp` | modulation → `ModulationStatus` | `Boiler<n>Status`, `Boiler<n>Power`, `ErrorStatus`, `OutsideTemp`, `bc<n>/SupplyTemp`, `bc<n>/ReturnTemp` |
+| system manager (`ka`) | `dhw`, `dhw` | `DHWSetValue` | `DHWSetpoint` | `DHWTemp` | pump → `Boiler<n>Status#dhwpump` (per boiler) | `Boiler<n>Status` |
+| boiler *n* (`bc<n>`) | `boiler_<n>`, `heat_generator` | `PowerDemand#heatdemandtemp` | — | `SupplyTemp` | modulation → `Operation#load` | `ReturnTemp`, `PowerDemand`, `Operation` |
 
 - **What the bridge reads of a heating circuit.** The pump and the two mixer outputs (opening, closing), the flow
   temperature and the flow setpoint of a circuit are fields of `HcMode`, the exchange between a room unit and its
   module that ebusd hears: `/HcMode/pump`, `/HcMode/valveopening`, `/HcMode/valveclosing`, `/HcMode/supplyhctemp`,
   `/HcMode/supplyhcsettemp`, on `<base>/em<n>/state`. Heating modules 2 and 3 also answer a read of the flow
   temperature and of the flow setpoint (`SupplyHCTemp`, `SupplyHCSetTemp`); the manager's own circuit does not.
-  **Not read:** the registers `MixerPump` and `H1Status` of a module, whose reading class is open in the
-  definitions; a mixer position (the device gives two on/off outputs, no opening).
+  The pump and the two mixer outputs are the loop's `actuators` (roles `pump`, `open`, `close`); on a room unit's
+  circuit they are filled only when `room_unit_modules` names its module. **Not read:** the registers `MixerPump`
+  and `H1Status` of a module, whose reading class is open in the definitions; a mixer position (the device gives
+  two on/off outputs, no opening).
 - **What it reads of the cascade and of the boilers.** `ka/Boiler<n>Status`, heard from each boiler: operating
   phase, flame, pump, fault, circulation pump, hot water pump (`on` / `off`), burner load, boiler flow temperature
   and setpoint, each a field with its pointer (`/Boiler1Status/load`, `/Boiler1Status/dhwpump`).
   `ka/Boiler<n>Power`: current, minimum and maximum load. From each boiler itself: flow, return, flue gas and hot
   water temperatures, burner load, ionisation and pump speed (`Operation`), the fan, the counters, the parameters
   of the heating engineer (`InstallerParameters1` to `5`, a code of the manual on each field).
-  Nothing of a boiler is written. **Its fault memory is a block of `faults`:** the history on `<circuit>/faults`,
-  and a catalogue of codes shared by the boilers (`fault_catalogues`, keyed `wtc-gb-faults`).
+  Nothing of a boiler is written. Its fault memory is a block of `faults` (`history` on
+  `<circuit>/faults`), with a catalogue shared by the boilers.
 - **Hot water is a loop of the manager**: the setpoint in force (`DHWSetValue`), the setpoint one changes
   (`DHWSetpoint`, user level), the sensor (`DHWTemp`), and the two programs the manager keeps on its own circuit
   (`em1/dhw`, `em1/circulation`). Its pump is a field of the status of each boiler.
@@ -468,7 +488,9 @@ message of several values, the point is `null` and the message is in `watch`.
 | messages with a reading class that ebusd reads or hears, but program and fault slots | `parameters` | the live values, states and settings are those of a regulation; counters and diagnostics belong to none. |
 | the name of the message, of its fields | `read.key` (`/RoomTemp`), `fields[].key` (`/PowerDemand/status`), `write.key` | the state is one object per circuit, keyed by message name. |
 | `messages[].menu` + `menus[<device type>]` | `parameters[].group` + `groups[]` | group `id` is `<device type>/<menu>`: two types of device use the same menu names. |
-| `messages[].vendor_codes`, `fields[].vendor_codes` (definitions 1.4.1 and later); else a manual's code at the end of a label, `(i35)` | `vendor_code` of the parameter, or of the field | the first code listed, the one of the device's own manual; a code written in a label is taken out of it. |
+| *(a table of the bridge, per type of device)* | `regulations[].loop.setpoint`/`measured`/`actuators`, `.watch` | a point is a message, or `message#field` for a value given only as a field (pump, mixer, burner load, hot water pump). |
+| `messages[].vendor_codes`, `fields[].vendor_codes` (definitions 1.4.1 and later); else a manual's code at the end of a label, `(i35)` | `vendor_codes` of the parameter, or of the field | a list `{code, source}`, every code the metadata lists; a code written in a label is taken out of it, with no source. |
+| `messages[].same_as`, `.shared_with` | `same_as`, `shared_with` of the parameter | named when the target is a described parameter. |
 | `messages[].poll` (`passive`, `cyclic`, `on_demand`) | `read.cadence_s` | 15 s, 60 s, 3600 s by default; a whole number of reading passes. |
 | the age the reading loop gives ebusd (`read -m`) | `read.max_age_s` | ebusd keeps what it read: 3600 s for what it heard, 60 s for live values, 3600 s for settings; 86400 s for programs. |
 | `fields[].values` (raw → name) + `fields[].value_labels` (raw → labels) | `fields[].value_labels` (name → labels) | the state publishes the ebusd name of an entry. |
@@ -484,18 +506,17 @@ message of several values, the point is `null` and the message is in `watch`.
 | `messages[].write.above` / `.below` | `write.linked_bounds` | as full keys; only the links the bridge holds the write to. |
 | `messages[].write.source`, `.runtime_checksum`, `.open` | *(not carried)* | internal to the bridge. |
 | `groups[]` of family `program` | `programs[]` | `write_state`: `open` when the bridge accepts to write the 21 slots, `closed_here` when the definitions prove them and it does not, `read_only` for a program kept by another device; `stored_only` from the group. |
-| `groups[]` of family `fault_counter` | `parameters` of kind `counter`, and `fault_catalogues` when the vendor code list is absent | the counters are values of `<circuit>/state`, a field per fault number; their descriptions name the codes when the definitions carry no `wtc-gb-faults` list. |
-| `groups[]` of family `fault_history`, its `pointer` | a block of `faults` with `history` on `<circuit>/faults` | the reading loop orders the history from the pointer; the block names the catalogue by `catalogue_ref`. |
-| `vendor_code_lists["wtc-gb-faults"]` (definitions 2.0.0 and later) | `fault_catalogues["wtc-gb-faults"]` | one entry per code (`F<n>`, `W<n>`) with its label; no `severity`, the `W`/`F` of the code carries it. |
+| `groups[]` of family `fault_counter` | `parameters` of kind `counter` | the counters are values of `<circuit>/state`, a field per fault number. |
+| `groups[]` of family `fault_history` | `faults[]` + `fault_catalogues` | a block per boiler (`history` on `<circuit>/faults`), named by its regulation; the catalogue is `vendor_code_lists["wtc-gb-faults"]` when the definitions have it, else rebuilt from the counter descriptions (codes `F<n>`/`W<n>`). |
 
-**Level.** The document validates the schema and every reference in it leads somewhere, whatever devices answer.
-It holds every requirement of **level 2**, and one of level 1 fails on the boilers: six measured numbers have
-no `unit`, because the definitions give them none (`Operation.ionisation`, `FanOperation.fanspeedset` and
-`.fanspeedactual` of each boiler). The bridge does not make one up, and `""` would say they have no dimension.
-Without the boilers the document reaches level 2. Level 3 lacks `vendor_code` on the settings the definitions
-give no code: 155 parameters with the definitions 1.3.1, where only the parameters of the boilers carry theirs
-(152 of the 162 of kind `setting`, and the three `HcMode`, for the limits a module reports); 23 with the
-definitions 2.0.0. `factory_value` is given nowhere.
+**Level.** The document validates the schema and every reference in it leads somewhere, whatever devices answer,
+so it holds **level 1** always. It holds every other requirement of **level 2**, but for six measured numbers of
+the boilers the definitions give no unit (`Operation.ionisation`, `FanOperation.fanspeedset` and `.fanspeedactual`
+of each boiler): the bridge carries `unit: null` (unknown) rather than make one up or claim `""` (no dimension),
+and `null` fails level 2. Without the boilers the document reaches level 2. Level 3 lacks `vendor_codes` on the
+settings the definitions give no code: 155 parameters with the definitions 1.3.1, where only the parameters of the
+boilers carry theirs (152 of the 162 of kind `setting`, and the three `HcMode`, for the limits a module reports);
+23 with the definitions 2.0.0. `factory_value` is given nowhere.
 
 **Settings.** The descriptor carries 195 values of kind `setting` (162 parameters, and the fields of kind
 `setting` of the parameters of several values). `bridge/metadata` has 198: the three more are the fields of the
@@ -522,12 +543,13 @@ Both documents below validate the schema, and every reference in them leads some
 
 ### A heating installation, as `weishaupt2mqtt` builds it (trimmed)
 
-Five of the ten regulations, four of the nine devices, 18 of the 311 parameters and two of the 17 programs;
+Four of the ten regulations, four of the nine devices, 16 of the 311 parameters and one of the 17 programs;
 `watch`, `parameters` and `programs` of each regulation are cut down to them. It shows a heating circuit by its
-room unit, the circuit of a heating module, the cascade, hot water and a boiler; values of several fields with a
-pointer each, and a code of the manual on a field. The boiler names its block of `faults`; the catalogue, shared by
-the two boilers, is cut down to two codes (the whole has one per code of the manual). It comes from the simulated bus
-of the test suite: the registers in `write.target` are made up, but those of the two room temperatures.
+room unit, the circuit of a heating module (its pump and mixer actuators are fields of the module exchange),
+the cascade and a boiler (`heat_generator`, its setpoint and burner-load actuator fields); values of several
+fields with a
+pointer each, and a code of the manual on a field. It comes from the simulated bus of the test suite: the registers
+in `write.target` are made up, but those of the two room temperatures.
 
 ```json
 {
@@ -576,12 +598,17 @@ of the test suite: the registers in `write.target` are made up, but those of the
     {
       "id": "boiler_1",
       "device": "boiler1",
-      "kind": "other",
+      "kind": "heat_generator",
       "label": {"en": "Boiler 1", "fr": "Chaudière 1"},
-      "loop": {"setpoint": null, "setpoint_setting": null, "measured": "bc1/SupplyTemp", "actuator": null},
+      "loop": {
+        "setpoint": {"parameter": "bc1/PowerDemand", "field": "heatdemandtemp"},
+        "setpoint_setting": null,
+        "measured": "bc1/SupplyTemp",
+        "actuators": [{"role": "modulation", "parameter": "bc1/Operation", "field": "load"}]
+      },
       "cadence_s": 60,
-      "watch": [],
-      "parameters": ["bc1/SupplyTemp", "bc1/InstallerParameters3"],
+      "watch": ["bc1/PowerDemand", "bc1/Operation"],
+      "parameters": ["bc1/PowerDemand", "bc1/SupplyTemp", "bc1/Operation", "bc1/InstallerParameters3"],
       "programs": [],
       "faults": ["boiler1/faults"]
     },
@@ -594,29 +621,12 @@ of the test suite: the registers in `write.target` are made up, but those of the
         "setpoint": "ka/HeatDemandTemp",
         "setpoint_setting": null,
         "measured": "ka/DeCoupleTemp",
-        "actuator": "ka/ModulationStatus"
+        "actuators": [{"role": "modulation", "parameter": "ka/ModulationStatus"}]
       },
       "cadence_s": 60,
-      "watch": ["ka/Boiler1Power", "bc1/SupplyTemp"],
-      "parameters": ["ka/Boiler1Power", "ka/HeatDemandTemp", "ka/DeCoupleTemp", "ka/ModulationStatus"],
+      "watch": ["bc1/SupplyTemp"],
+      "parameters": ["ka/HeatDemandTemp", "ka/DeCoupleTemp", "ka/ModulationStatus"],
       "programs": [],
-      "faults": []
-    },
-    {
-      "id": "dhw",
-      "device": "manager",
-      "kind": "dhw",
-      "label": {"en": "Domestic hot water", "fr": "Eau chaude sanitaire"},
-      "loop": {
-        "setpoint": "ka/DHWSetValue",
-        "setpoint_setting": "ka/DHWSetpoint",
-        "measured": "ka/DHWTemp",
-        "actuator": null
-      },
-      "cadence_s": 60,
-      "watch": [],
-      "parameters": ["ka/DHWSetValue", "ka/DHWTemp", "ka/DHWSetpoint"],
-      "programs": ["em1/dhw"],
       "faults": []
     },
     {
@@ -628,11 +638,15 @@ of the test suite: the registers in `write.target` are made up, but those of the
         "setpoint": "em2/SupplyHCSetTemp",
         "setpoint_setting": null,
         "measured": "em2/SupplyHCTemp",
-        "actuator": null
+        "actuators": [
+          {"role": "pump", "parameter": "em2/HcMode", "field": "pump"},
+          {"role": "open", "parameter": "em2/HcMode", "field": "valveopening"},
+          {"role": "close", "parameter": "em2/HcMode", "field": "valveclosing"}
+        ]
       },
       "cadence_s": 60,
-      "watch": [],
-      "parameters": ["em2/SupplyHCSetTemp", "em2/SupplyHCTemp"],
+      "watch": ["em2/HcMode"],
+      "parameters": ["em2/HcMode", "em2/SupplyHCSetTemp", "em2/SupplyHCTemp"],
       "programs": [],
       "faults": []
     },
@@ -645,12 +659,11 @@ of the test suite: the registers in `write.target` are made up, but those of the
         "setpoint": "fs1/RoomSetpointTemp",
         "setpoint_setting": "fs1/RoomNormalTemp",
         "measured": "fs1/RoomTemp",
-        "actuator": null
+        "actuators": []
       },
       "cadence_s": 60,
       "watch": [],
       "parameters": [
-        "fs1/PowerDemand",
         "fs1/RoomTemp",
         "fs1/RoomSetpointTemp",
         "fs1/RoomNormalTemp",
@@ -675,6 +688,11 @@ of the test suite: the registers in `write.target` are made up, but those of the
       "source": "boiler manual 83251704, Info menu, values i30 to i39, p. 46-47"
     },
     {
+      "id": "boiler/process",
+      "label": {"en": "Process values", "fr": "Valeurs instantanées"},
+      "source": "service tool, tab 'Process values WTC' and data logger"
+    },
+    {
       "id": "boiler/specialist",
       "label": {"en": "Heating specialist parameters", "fr": "Paramètres chauffagiste"},
       "source": "boiler manual 83251704, parameter list P10 to P71, p. 48-51; service tool, tab 'Heating specialist'"
@@ -683,17 +701,6 @@ of the test suite: the registers in `write.target` are made up, but those of the
       "id": "manager/process",
       "label": {"en": "Process values", "fr": "Valeurs instantanées"},
       "source": "service tool, tab 'Process values' of the system manager"
-    },
-    {
-      "id": "manager/boilers",
-      "label": {"en": "Boilers of the cascade", "fr": "Chaudières de la cascade"},
-      "parent": "manager/process",
-      "source": "service tool, cascade block of the tab 'Process values'"
-    },
-    {
-      "id": "manager/dhw",
-      "label": {"en": "Hot water", "fr": "ECS"},
-      "source": "system manager manual 83258404, menu of parameters 571 to 583, p. 66"
     },
     {
       "id": "module/info",
@@ -712,19 +719,19 @@ of the test suite: the registers in `write.target` are made up, but those of the
     }
   ],
   "parameters": {
-    "fs1/PowerDemand": {
+    "bc1/PowerDemand": {
       "name": "PowerDemand",
-      "vendor_code": null,
-      "device": "room1",
-      "regulation": "heating_circuit_1",
-      "group": "room/info",
-      "label": {"en": "Heat demand to the cascade manager", "fr": "Demande de chaleur au manager de cascade"},
+      "vendor_codes": [],
+      "device": "boiler1",
+      "regulation": "boiler_1",
+      "group": "boiler/process",
+      "label": {"en": "Heat demand of the cascade manager", "fr": "Demande de chaleur du manager de cascade"},
       "description": {
-        "en": "heat demand of the room unit to the cascade manager",
-        "fr": "demande de chaleur de la commande à distance au manager de cascade"
+        "en": "heat demand of the cascade manager to the first boiler",
+        "fr": "demande de chaleur du manager de cascade à la première chaudière"
       },
       "kind": "live",
-      "read": {"topic": "weishaupt/fs1/state", "key": "/PowerDemand", "cadence_s": 15, "max_age_s": 3600},
+      "read": {"topic": "weishaupt/bc1/state", "key": "/PowerDemand", "cadence_s": 15, "max_age_s": 3600},
       "fields": [
         {
           "name": "status",
@@ -736,15 +743,307 @@ of the test suite: the registers in `write.target` are made up, but those of the
         {
           "name": "heatdemandtemp",
           "key": "/PowerDemand/heatdemandtemp",
-          "label": {"en": "Requested flow temperature (sent)", "fr": "Température de départ demandée (envoyée)"},
+          "label": {"en": "Requested flow temperature", "fr": "Température de départ demandée"},
           "type": "D2C",
+          "unit": "°C"
+        },
+        {
+          "name": "modulation",
+          "key": "/PowerDemand/modulation",
+          "label": {"en": "Modulation demand", "fr": "Demande de modulation"},
+          "type": "D1C",
+          "unit": "%"
+        },
+        {
+          "name": "dhwsettemp",
+          "key": "/PowerDemand/dhwsettemp",
+          "label": {"en": "Hot water setpoint", "fr": "Consigne de température ECS"},
+          "type": "D1C",
           "unit": "°C"
         }
       ]
     },
+    "bc1/SupplyTemp": {
+      "name": "SupplyTemp",
+      "vendor_codes": [{"code": "i35"}],
+      "device": "boiler1",
+      "regulation": "boiler_1",
+      "group": "boiler/info_sensors",
+      "label": {"en": "Flow temperature", "fr": "Température de départ"},
+      "description": {"en": "flow temperature (info value i35)", "fr": "température de départ (valeur d'information i35)"},
+      "kind": "live",
+      "read": {"topic": "weishaupt/bc1/state", "key": "/SupplyTemp", "cadence_s": 60, "max_age_s": 60},
+      "fields": [{"name": "value", "type": "SIN", "unit": "°C", "step": 0.1}]
+    },
+    "bc1/Operation": {
+      "name": "Operation",
+      "vendor_codes": [],
+      "device": "boiler1",
+      "regulation": "boiler_1",
+      "group": "boiler/process",
+      "label": {"en": "Burner operation", "fr": "Fonctionnement du brûleur"},
+      "description": {
+        "en": "burner load, ionisation signal and pump speed",
+        "fr": "puissance du brûleur, signal d'ionisation et vitesse du circulateur"
+      },
+      "kind": "live",
+      "read": {"topic": "weishaupt/bc1/state", "key": "/Operation", "cadence_s": 60, "max_age_s": 60},
+      "fields": [
+        {
+          "name": "load",
+          "key": "/Operation/load",
+          "label": {"en": "Burner load", "fr": "Puissance du brûleur"},
+          "type": "UCH",
+          "unit": "%"
+        },
+        {
+          "name": "ionisation",
+          "key": "/Operation/ionisation",
+          "label": {"en": "Ionisation signal", "fr": "Signal d'ionisation"},
+          "type": "UCH",
+          "unit": null
+        },
+        {
+          "name": "pumpspeed",
+          "key": "/Operation/pumpspeed",
+          "label": {"en": "Pump speed", "fr": "Vitesse du circulateur"},
+          "type": "UCH",
+          "unit": "%"
+        }
+      ]
+    },
+    "bc1/InstallerParameters3": {
+      "name": "InstallerParameters3",
+      "vendor_codes": [],
+      "device": "boiler1",
+      "regulation": "boiler_1",
+      "group": "boiler/specialist",
+      "label": {
+        "en": "Flow to return difference, run-on, hot-water excess",
+        "fr": "Écart départ-retour, post-fonctionnement, surélévation ECS"
+      },
+      "description": {
+        "en": "heating-specialist parameters: flow to return difference, pump run-on after heating, hot-water excess",
+        "fr": "paramètres du niveau chauffagiste : écart départ-retour, post-fonctionnement du circulateur après chauffage, surélévation ECS"
+      },
+      "kind": "setting",
+      "read": {"topic": "weishaupt/bc1/state", "key": "/InstallerParameters3", "cadence_s": 3600, "max_age_s": 3600},
+      "write_state": "unknown",
+      "fields": [
+        {
+          "name": "flowreturndifftemp",
+          "key": "/InstallerParameters3/flowreturndifftemp",
+          "label": {"en": "Flow to return difference", "fr": "Écart départ-retour"},
+          "vendor_codes": [{"code": "P48"}],
+          "type": "UCH",
+          "unit": "K"
+        },
+        {
+          "name": "pumprunonheating",
+          "key": "/InstallerParameters3/pumprunonheating",
+          "label": {"en": "Pump run-on, heating", "fr": "Post-fonctionnement circulateur, chauffage"},
+          "vendor_codes": [{"code": "P41"}],
+          "type": "UCH",
+          "unit": "min"
+        },
+        {
+          "name": "dhwboosttemp",
+          "key": "/InstallerParameters3/dhwboosttemp",
+          "label": {"en": "Hot-water excess", "fr": "Surélévation ECS"},
+          "vendor_codes": [{"code": "P50"}],
+          "type": "UCH",
+          "unit": "K"
+        }
+      ]
+    },
+    "ka/HeatDemandTemp": {
+      "name": "HeatDemandTemp",
+      "vendor_codes": [],
+      "device": "manager",
+      "regulation": "cascade",
+      "group": "manager/process",
+      "label": {"en": "Heat demand", "fr": "Demande de chaleur"},
+      "description": {"en": "heat demand of the heating circuit", "fr": "demande de chaleur du circuit de chauffage"},
+      "kind": "live",
+      "read": {"topic": "weishaupt/ka/state", "key": "/HeatDemandTemp", "cadence_s": 60, "max_age_s": 60},
+      "fields": [{"name": "value", "type": "UIN", "unit": "°C", "step": 0.1}]
+    },
+    "ka/DeCoupleTemp": {
+      "name": "DeCoupleTemp",
+      "vendor_codes": [],
+      "device": "manager",
+      "regulation": "cascade",
+      "group": "manager/process",
+      "label": {"en": "De-couple sensor B22", "fr": "Sonde de bouteille casse-pression B22"},
+      "description": {
+        "en": "de-couple sensor B22 (hydraulic separator or plate exchanger, secondary side)",
+        "fr": "sonde B22 (bouteille casse-pression ou échangeur à plaques, côté secondaire)"
+      },
+      "kind": "live",
+      "read": {"topic": "weishaupt/ka/state", "key": "/DeCoupleTemp", "cadence_s": 60, "max_age_s": 60},
+      "fields": [{"name": "value", "type": "SIN", "unit": "°C", "step": 0.1}]
+    },
+    "ka/ModulationStatus": {
+      "name": "ModulationStatus",
+      "vendor_codes": [],
+      "device": "manager",
+      "regulation": "cascade",
+      "group": "manager/process",
+      "label": {"en": "Burner modulation", "fr": "Degré de modulation"},
+      "description": {"en": "current burner modulation", "fr": "degré de modulation instantané du brûleur"},
+      "kind": "live",
+      "read": {"topic": "weishaupt/ka/state", "key": "/ModulationStatus", "cadence_s": 60, "max_age_s": 60},
+      "fields": [{"name": "value", "type": "UIN", "unit": "%", "step": 1}]
+    },
+    "em2/HcMode": {
+      "name": "HcMode",
+      "vendor_codes": [],
+      "device": "module2",
+      "regulation": "module_circuit_2",
+      "group": "module/info",
+      "label": {"en": "Room unit / module exchange", "fr": "Échange commande à distance / module d'extension"},
+      "description": {
+        "en": "room-controller / heating-module exchange",
+        "fr": "échange entre commande à distance et module d'extension"
+      },
+      "kind": "state",
+      "read": {"topic": "weishaupt/em2/state", "key": "/HcMode", "cadence_s": 15, "max_age_s": 3600},
+      "fields": [
+        {
+          "name": "heating",
+          "key": "/HcMode/heating",
+          "label": {"en": "Heating", "fr": "Chauffage"},
+          "type": "BI1",
+          "value_labels": {"off": {"en": "Off", "fr": "Arrêt"}, "on": {"en": "On", "fr": "Marche"}}
+        },
+        {
+          "name": "supplyhcsettemp",
+          "key": "/HcMode/supplyhcsettemp",
+          "label": {"en": "Requested flow setpoint", "fr": "Consigne de température départ demandée"},
+          "kind": "live",
+          "type": "D2B",
+          "unit": "°C",
+          "min": -50,
+          "max": 127,
+          "step": 0.5
+        },
+        {
+          "name": "roomtemp",
+          "key": "/HcMode/roomtemp",
+          "label": {"en": "Room temperature", "fr": "Température ambiante"},
+          "kind": "live",
+          "type": "D2B",
+          "unit": "°C",
+          "min": -50,
+          "max": 127,
+          "step": 0.5
+        },
+        {
+          "name": "dhw",
+          "key": "/HcMode/dhw",
+          "label": {"en": "Hot water", "fr": "ECS"},
+          "type": "BI3",
+          "value_labels": {"off": {"en": "Off", "fr": "Arrêt"}, "on": {"en": "On", "fr": "Marche"}}
+        },
+        {
+          "name": "opmode",
+          "key": "/HcMode/opmode",
+          "label": {"en": "Operating mode", "fr": "Mode de fonctionnement"},
+          "type": "UCH"
+        },
+        {
+          "name": "pump",
+          "key": "/HcMode/pump",
+          "label": {"en": "Pump", "fr": "Pompe"},
+          "type": "BI0",
+          "value_labels": {"off": {"en": "Off", "fr": "Arrêt"}, "on": {"en": "On", "fr": "Marche"}}
+        },
+        {
+          "name": "valveclosing",
+          "key": "/HcMode/valveclosing",
+          "label": {"en": "Mixer closing", "fr": "Vanne mélangeuse, fermeture"},
+          "type": "BI1",
+          "value_labels": {"off": {"en": "Off", "fr": "Arrêt"}, "on": {"en": "On", "fr": "Marche"}}
+        },
+        {
+          "name": "valveopening",
+          "key": "/HcMode/valveopening",
+          "label": {"en": "Mixer opening", "fr": "Vanne mélangeuse, ouverture"},
+          "type": "BI2",
+          "value_labels": {"off": {"en": "Off", "fr": "Arrêt"}, "on": {"en": "On", "fr": "Marche"}}
+        },
+        {
+          "name": "supplyhctemp",
+          "key": "/HcMode/supplyhctemp",
+          "label": {"en": "Flow temperature", "fr": "Température de départ"},
+          "kind": "live",
+          "type": "D2B",
+          "unit": "°C",
+          "min": -50,
+          "max": 127,
+          "step": 0.5
+        },
+        {
+          "name": "outsidetemp",
+          "key": "/HcMode/outsidetemp",
+          "label": {"en": "Outside temperature", "fr": "Température extérieure"},
+          "kind": "live",
+          "type": "D2B",
+          "unit": "°C"
+        },
+        {
+          "name": "boilermcboosttemp",
+          "key": "/HcMode/boilermcboosttemp",
+          "label": {"en": "Boiler boost offset", "fr": "Surélévation de température chaudière"},
+          "kind": "setting",
+          "type": "D1C",
+          "unit": "K"
+        },
+        {
+          "name": "supplyhcmaxtemp",
+          "key": "/HcMode/supplyhcmaxtemp",
+          "label": {"en": "Maximum flow temperature", "fr": "Température de départ maximale"},
+          "kind": "setting",
+          "type": "D1C",
+          "unit": "°C"
+        },
+        {
+          "name": "supplyhcmintemp",
+          "key": "/HcMode/supplyhcmintemp",
+          "label": {"en": "Minimum flow temperature", "fr": "Température de départ minimale"},
+          "kind": "setting",
+          "type": "D1C",
+          "unit": "°C"
+        }
+      ]
+    },
+    "em2/SupplyHCSetTemp": {
+      "name": "SupplyHCSetTemp",
+      "vendor_codes": [],
+      "device": "module2",
+      "regulation": "module_circuit_2",
+      "group": "module/info",
+      "label": {"en": "Flow setpoint", "fr": "Consigne de température départ"},
+      "description": {"en": "flow setpoint of the heating circuit", "fr": "consigne de température départ du circuit de chauffage"},
+      "kind": "live",
+      "read": {"topic": "weishaupt/em2/state", "key": "/SupplyHCSetTemp", "cadence_s": 60, "max_age_s": 60},
+      "fields": [{"name": "value", "type": "SIN", "unit": "°C", "step": 0.1}]
+    },
+    "em2/SupplyHCTemp": {
+      "name": "SupplyHCTemp",
+      "vendor_codes": [],
+      "device": "module2",
+      "regulation": "module_circuit_2",
+      "group": "module/info",
+      "label": {"en": "Flow temperature", "fr": "Température de départ"},
+      "description": {"en": "flow temperature of the heating circuit", "fr": "température de départ du circuit de chauffage"},
+      "kind": "live",
+      "read": {"topic": "weishaupt/em2/state", "key": "/SupplyHCTemp", "cadence_s": 60, "max_age_s": 60},
+      "fields": [{"name": "value", "type": "SIN", "unit": "°C", "step": 0.1}]
+    },
     "fs1/RoomTemp": {
       "name": "RoomTemp",
-      "vendor_code": null,
+      "vendor_codes": [],
       "device": "room1",
       "regulation": "heating_circuit_1",
       "group": "room/info",
@@ -756,7 +1055,7 @@ of the test suite: the registers in `write.target` are made up, but those of the
     },
     "fs1/RoomSetpointTemp": {
       "name": "RoomSetpointTemp",
-      "vendor_code": null,
+      "vendor_codes": [],
       "device": "room1",
       "regulation": "heating_circuit_1",
       "group": "room/info",
@@ -768,7 +1067,7 @@ of the test suite: the registers in `write.target` are made up, but those of the
     },
     "fs1/RoomNormalTemp": {
       "name": "RoomNormalTemp",
-      "vendor_code": null,
+      "vendor_codes": [],
       "device": "room1",
       "regulation": "heating_circuit_1",
       "group": "room/settings",
@@ -792,7 +1091,7 @@ of the test suite: the registers in `write.target` are made up, but those of the
     },
     "fs1/RoomSetbackTemp": {
       "name": "RoomSetbackTemp",
-      "vendor_code": null,
+      "vendor_codes": [],
       "device": "room1",
       "regulation": "heating_circuit_1",
       "group": "room/settings",
@@ -816,7 +1115,7 @@ of the test suite: the registers in `write.target` are made up, but those of the
     },
     "fs1/GradientCurve": {
       "name": "GradientCurve",
-      "vendor_code": null,
+      "vendor_codes": [],
       "device": "room1",
       "regulation": "heating_circuit_1",
       "group": "room/settings",
@@ -839,7 +1138,7 @@ of the test suite: the registers in `write.target` are made up, but those of the
     },
     "fs1/HolidayTempLevel": {
       "name": "HolidayTempLevel",
-      "vendor_code": null,
+      "vendor_codes": [],
       "device": "room1",
       "regulation": "heating_circuit_1",
       "group": "room/settings",
@@ -865,221 +1164,9 @@ of the test suite: the registers in `write.target` are made up, but those of the
           "value_labels": {"Antifreeze": {"en": "Antifreeze", "fr": "Hors-gel"}, "Setback": {"en": "Setback", "fr": "Réduit"}}
         }
       ]
-    },
-    "em2/SupplyHCSetTemp": {
-      "name": "SupplyHCSetTemp",
-      "vendor_code": null,
-      "device": "module2",
-      "regulation": "module_circuit_2",
-      "group": "module/info",
-      "label": {"en": "Flow setpoint", "fr": "Consigne de température départ"},
-      "description": {"en": "flow setpoint of the heating circuit", "fr": "consigne de température départ du circuit de chauffage"},
-      "kind": "live",
-      "read": {"topic": "weishaupt/em2/state", "key": "/SupplyHCSetTemp", "cadence_s": 60, "max_age_s": 60},
-      "fields": [{"name": "value", "type": "SIN", "unit": "°C", "step": 0.1}]
-    },
-    "em2/SupplyHCTemp": {
-      "name": "SupplyHCTemp",
-      "vendor_code": null,
-      "device": "module2",
-      "regulation": "module_circuit_2",
-      "group": "module/info",
-      "label": {"en": "Flow temperature", "fr": "Température de départ"},
-      "description": {"en": "flow temperature of the heating circuit", "fr": "température de départ du circuit de chauffage"},
-      "kind": "live",
-      "read": {"topic": "weishaupt/em2/state", "key": "/SupplyHCTemp", "cadence_s": 60, "max_age_s": 60},
-      "fields": [{"name": "value", "type": "SIN", "unit": "°C", "step": 0.1}]
-    },
-    "ka/HeatDemandTemp": {
-      "name": "HeatDemandTemp",
-      "vendor_code": null,
-      "device": "manager",
-      "regulation": "cascade",
-      "group": "manager/process",
-      "label": {"en": "Heat demand", "fr": "Demande de chaleur"},
-      "description": {"en": "heat demand of the heating circuit", "fr": "demande de chaleur du circuit de chauffage"},
-      "kind": "live",
-      "read": {"topic": "weishaupt/ka/state", "key": "/HeatDemandTemp", "cadence_s": 60, "max_age_s": 60},
-      "fields": [{"name": "value", "type": "UIN", "unit": "°C", "step": 0.1}]
-    },
-    "ka/DeCoupleTemp": {
-      "name": "DeCoupleTemp",
-      "vendor_code": null,
-      "device": "manager",
-      "regulation": "cascade",
-      "group": "manager/process",
-      "label": {"en": "De-couple sensor B22", "fr": "Sonde de bouteille casse-pression B22"},
-      "description": {
-        "en": "de-couple sensor B22 (hydraulic separator or plate exchanger, secondary side)",
-        "fr": "sonde B22 (bouteille casse-pression ou échangeur à plaques, côté secondaire)"
-      },
-      "kind": "live",
-      "read": {"topic": "weishaupt/ka/state", "key": "/DeCoupleTemp", "cadence_s": 60, "max_age_s": 60},
-      "fields": [{"name": "value", "type": "SIN", "unit": "°C", "step": 0.1}]
-    },
-    "ka/ModulationStatus": {
-      "name": "ModulationStatus",
-      "vendor_code": null,
-      "device": "manager",
-      "regulation": "cascade",
-      "group": "manager/process",
-      "label": {"en": "Burner modulation", "fr": "Degré de modulation"},
-      "description": {"en": "current burner modulation", "fr": "degré de modulation instantané du brûleur"},
-      "kind": "live",
-      "read": {"topic": "weishaupt/ka/state", "key": "/ModulationStatus", "cadence_s": 60, "max_age_s": 60},
-      "fields": [{"name": "value", "type": "UIN", "unit": "%", "step": 1}]
-    },
-    "ka/Boiler1Power": {
-      "name": "Boiler1Power",
-      "vendor_code": null,
-      "device": "manager",
-      "regulation": "cascade",
-      "group": "manager/boilers",
-      "label": {"en": "Boiler 1 load", "fr": "Puissance de la chaudière 1"},
-      "description": {"en": "burner load of the first boiler", "fr": "puissance du brûleur de la première chaudière"},
-      "kind": "live",
-      "read": {"topic": "weishaupt/ka/state", "key": "/Boiler1Power", "cadence_s": 15, "max_age_s": 3600},
-      "fields": [
-        {
-          "name": "currentload",
-          "key": "/Boiler1Power/currentload",
-          "label": {"en": "Current burner load", "fr": "Puissance actuelle du brûleur"},
-          "type": "UCH",
-          "unit": "%"
-        },
-        {
-          "name": "minload",
-          "key": "/Boiler1Power/minload",
-          "label": {"en": "Minimum burner load", "fr": "Puissance minimale du brûleur"},
-          "type": "UCH",
-          "unit": "%"
-        },
-        {
-          "name": "maxload",
-          "key": "/Boiler1Power/maxload",
-          "label": {"en": "Maximum burner load", "fr": "Puissance maximale du brûleur"},
-          "type": "UCH",
-          "unit": "%"
-        }
-      ]
-    },
-    "ka/DHWSetValue": {
-      "name": "DHWSetValue",
-      "vendor_code": null,
-      "device": "manager",
-      "regulation": "dhw",
-      "group": "manager/process",
-      "label": {"en": "Current hot water setpoint", "fr": "Consigne de température ECS actuelle"},
-      "description": {"en": "domestic hot water setpoint", "fr": "consigne de température ECS"},
-      "kind": "live",
-      "read": {"topic": "weishaupt/ka/state", "key": "/DHWSetValue", "cadence_s": 60, "max_age_s": 60},
-      "fields": [{"name": "value", "type": "SIN", "unit": "°C", "step": 0.1}]
-    },
-    "ka/DHWSetpoint": {
-      "name": "DHWSetpoint",
-      "vendor_code": null,
-      "device": "manager",
-      "regulation": "dhw",
-      "group": "manager/dhw",
-      "label": {"en": "Hot water setpoint", "fr": "Consigne de température ECS"},
-      "description": {"en": "configured hot water setpoint", "fr": "consigne de température ECS réglée"},
-      "kind": "setting",
-      "read": {"topic": "weishaupt/ka/state", "key": "/DHWSetpoint", "cadence_s": 3600, "max_age_s": 3600},
-      "write_state": "open",
-      "write": {
-        "topic": "weishaupt/ka/set",
-        "key": "/DHWSetpoint",
-        "mqtt_level": "user",
-        "risk": "comfort",
-        "confirm_required": false,
-        "result_topic": "weishaupt/ka/result",
-        "proof": "change-observed",
-        "target": "15:5720"
-      },
-      "fields": [{"name": "value", "type": "UIN", "unit": "°C", "min": 40, "max": 60, "step": 0.5}]
-    },
-    "ka/DHWTemp": {
-      "name": "DHWTemp",
-      "vendor_code": null,
-      "device": "manager",
-      "regulation": "dhw",
-      "group": "manager/process",
-      "label": {"en": "Hot water temperature", "fr": "Température ECS"},
-      "description": {"en": "domestic hot water sensor B3", "fr": "sonde ECS B3"},
-      "kind": "live",
-      "read": {"topic": "weishaupt/ka/state", "key": "/DHWTemp", "cadence_s": 60, "max_age_s": 60},
-      "fields": [{"name": "value", "type": "SIN", "unit": "°C", "step": 0.1}]
-    },
-    "bc1/SupplyTemp": {
-      "name": "SupplyTemp",
-      "vendor_code": "i35",
-      "device": "boiler1",
-      "regulation": "boiler_1",
-      "group": "boiler/info_sensors",
-      "label": {"en": "Flow temperature", "fr": "Température de départ"},
-      "description": {"en": "flow temperature (info value i35)", "fr": "température de départ (valeur d'information i35)"},
-      "kind": "live",
-      "read": {"topic": "weishaupt/bc1/state", "key": "/SupplyTemp", "cadence_s": 60, "max_age_s": 60},
-      "fields": [{"name": "value", "type": "SIN", "unit": "°C", "step": 0.1}]
-    },
-    "bc1/InstallerParameters3": {
-      "name": "InstallerParameters3",
-      "vendor_code": null,
-      "device": "boiler1",
-      "regulation": "boiler_1",
-      "group": "boiler/specialist",
-      "label": {
-        "en": "Flow to return difference, run-on, hot-water excess",
-        "fr": "Écart départ-retour, post-fonctionnement, surélévation ECS"
-      },
-      "description": {
-        "en": "heating-specialist parameters: flow to return difference, pump run-on after heating, hot-water excess",
-        "fr": "paramètres du niveau chauffagiste : écart départ-retour, post-fonctionnement du circulateur après chauffage, surélévation ECS"
-      },
-      "kind": "setting",
-      "read": {"topic": "weishaupt/bc1/state", "key": "/InstallerParameters3", "cadence_s": 3600, "max_age_s": 3600},
-      "write_state": "unknown",
-      "fields": [
-        {
-          "name": "flowreturndifftemp",
-          "key": "/InstallerParameters3/flowreturndifftemp",
-          "label": {"en": "Flow to return difference", "fr": "Écart départ-retour"},
-          "vendor_code": "P48",
-          "type": "UCH",
-          "unit": "K"
-        },
-        {
-          "name": "pumprunonheating",
-          "key": "/InstallerParameters3/pumprunonheating",
-          "label": {"en": "Pump run-on, heating", "fr": "Post-fonctionnement circulateur, chauffage"},
-          "vendor_code": "P41",
-          "type": "UCH",
-          "unit": "min"
-        },
-        {
-          "name": "dhwboosttemp",
-          "key": "/InstallerParameters3/dhwboosttemp",
-          "label": {"en": "Hot-water excess", "fr": "Surélévation ECS"},
-          "vendor_code": "P50",
-          "type": "UCH",
-          "unit": "K"
-        }
-      ]
     }
   },
   "programs": [
-    {
-      "id": "em1/dhw",
-      "regulation": "dhw",
-      "label": {"en": "Hot water program", "fr": "Programme ECS"},
-      "format": "weekly_intervals",
-      "shared_with": null,
-      "stored_only": false,
-      "constraints": {"step_minutes": 15, "max_intervals_per_day": 3},
-      "read": {"topic": "weishaupt/em1/program/dhw", "cadence_s": 3600, "max_age_s": 86400},
-      "write_state": "closed_here",
-      "write": {"topic": "weishaupt/em1/program/dhw/set", "mqtt_level": "user", "result_topic": "weishaupt/em1/result"}
-    },
     {
       "id": "fs1/heating1",
       "regulation": "heating_circuit_1",
@@ -1094,17 +1181,12 @@ of the test suite: the registers in `write.target` are made up, but those of the
     }
   ],
   "faults": [
-    {
-      "id": "boiler1/faults",
-      "device": "boiler1",
-      "catalogue_ref": "wtc-gb-faults",
-      "history": {"topic": "weishaupt/bc1/faults"}
-    }
+    {"id": "boiler1/faults", "device": "boiler1", "catalogue_ref": "wtc-gb-faults", "history": {"topic": "weishaupt/bc1/faults"}}
   ],
   "fault_catalogues": {
     "wtc-gb-faults": [
       {"code": "F11", "label": {"en": "F11: temperature at the safety limiter above 105 °C", "fr": "F11 : température au thermostat de sécurité supérieure à 105 °C"}},
-      {"code": "W12", "label": {"en": "W12: temperature at the safety limiter, flow or return sensor above 95 °C", "fr": "W12 : température au thermostat de sécurité, à la sonde de départ ou de retour supérieure à 95 °C"}}
+      {"code": "W15", "label": {"en": "W15/F15: difference between flow and return temperature too large", "fr": "W15/F15 : différence trop élevée entre les températures départ et retour"}}
     ]
   }
 }
@@ -1145,7 +1227,7 @@ a catalogue shared by a model.
         "setpoint": "valve_1/setpoint",
         "setpoint_setting": "valve_1/setpoint",
         "measured": "valve_1/temperature",
-        "actuator": "valve_1/opening"
+        "actuators": [{"role": "modulation", "parameter": "valve_1/opening"}]
       },
       "cadence_s": 60,
       "watch": ["valve_1/window_open", "office/temperature"],
@@ -1168,7 +1250,7 @@ a catalogue shared by a model.
         "setpoint": "valve_2/setpoint",
         "setpoint_setting": "valve_2/setpoint",
         "measured": null,
-        "actuator": null
+        "actuators": []
       },
       "parameters": ["valve_2/setpoint"],
       "programs": ["office/schedule"],
@@ -1364,8 +1446,30 @@ and it is `advisory`.
 
 ## What changed in version 1 before any release
 
-The format was drafted before a bridge built it, then revised twice: once when `weishaupt2mqtt` built it for a
-heating circuit, once after it was held against a bridge of radiator valves read through a cloud.
+The format was drafted before a bridge built it, then revised: once when `weishaupt2mqtt` built it for a heating
+circuit, once after it was held against a bridge of radiator valves read through a cloud, and once when it was
+extended to a whole heating installation (the fourth round below). `schema` stays 1: no released bridge carries
+the descriptor, so it is revised in place.
+
+The fourth round (a whole installation: boilers, cascade, heating modules, the system manager's own circuit):
+
+- **A loop point may be a field.** `loop.setpoint`, `loop.measured`, each `watch` entry and each actuator is a
+  **point**: a parameter key, or `{parameter, field}` for one field of a message of several values (the mixer of
+  a circuit, the burner load). `loop.setpoint_setting` stays a parameter key (a field of another kind is
+  read-only).
+- **`loop.actuator` became `loop.actuators`**, a list of `{role, <point>}`; `role` is `open`, `close`, `pump` or
+  `modulation`. One element is a list of one, `[]` none. *(Breaks the shape of `loop.actuator`.)*
+- **`heat_generator`** was added to the closed list of `kind` (a boiler, a heat pump).
+- **A fault's `active` link may carry `no_fault_value`**, for an equipment that gives the pending fault as one
+  value, not a list.
+- **`unit` has three cases**: a unit, `""` (no dimension), `null` (unknown). `null` passes level 1 and fails
+  level 2; a live number with no `unit` key fails level 1.
+- **`vendor_code` became `vendor_codes`**, a list of `{code, source}`, on a parameter as on a field. *(Breaks the
+  shape of `vendor_code`.)*
+- **`same_as` and `shared_with` on a parameter or a field**: the same value under another name, and where a value
+  is kept and changed.
+
+Before that, from the first three rounds:
 
 - **`read.key`, `write.key` and `fields[].key` are JSON Pointers.** A field of a parameter of several fields has
   its own.
@@ -1392,41 +1496,43 @@ heating circuit, once after it was held against a bridge of radiator valves read
 - **Faults**: `history` optional, `active`, `catalogue_ref` and `fault_catalogues`, `severity` and `action`
   optional.
 - **Fields**: `divisor` and `absent` left (the state is scaled and gives `null`); `label`, `kind` and
-  `vendor_code` on a field.
+  vendor codes on a field.
 - **`devices[].label`** and **`groups[].parent`** were added; the address of a device moved to `devices[].bus`.
 - **Levels**: a reference that leads nowhere and an identifier used twice fail level 1; bounds are asked of the
   settings the bridge writes only; `evidence` is not asked.
 
 ## Open points
 
-Found on the first bridge, and not solved by version 1. Each is left out of the descriptor this bridge builds, not
-worked around.
+The fourth round solved eight points found on the whole installation; they are recorded here as **solved**, with
+what the bridge now fills. The rest are still open: the format, or this bridge, cannot yet say them, and each is
+left out, not worked around.
 
-- **A loop point cannot be a field.** `loop` and `watch` name parameters. This equipment gives most control
-  elements as one field among others of a message: the pump and the two mixer outputs of a heating circuit
-  (`HcMode`), the burner load of a boiler (`Operation`), the flow temperature the manager asks of a boiler
-  (`PowerDemand`), the hot water pump (`Boiler<n>Status`), and every point of the loop of the manager's own
-  circuit. Those points are `null`, and the message that holds them is in `watch`: a client cannot tell from the
-  descriptor which field of it is the control element. Naming a field would take a pair (parameter, field) where
-  the format has a key.
-- **A control element may be two outputs.** A mixer is driven by an opening and a closing output, both on/off:
-  not one value to draw against a setpoint.
-- **No type of loop for a heat generator.** The closed list of `kind` has `cascade` and no boiler: a boiler is of
-  kind `other`.
-- **A fault code that is a number, not a list.** `ka/ErrorStatus` is the fault pending on the manager, `0` when
-  there is none; the format wants an array for `active`. It is a parameter of kind `state`, followed by the
-  cascade.
-- **A measured number of unknown unit.** Level 1 asks a `unit` of every measured number, and `""` says it has no
-  dimension. The definitions give no unit to the ionisation signal and to the two fan speeds of a boiler: the
-  bridge publishes them without one, and the document misses level 1 by those six fields.
-- **One code of the manual per value.** A value named in two manuals has two codes (`ka/HeatDemandTemp`: one in
-  the manual of the manager, one on the display of a room unit); `vendor_code` carries the first.
-- **Two parameters, one register.** The manager shows three settings of its own circuit under two circuits
-  (`ka/RoomNormalTemp` and `em1/RoomNormalTemp`); both are in a state, both are parameters, and nothing says they
-  are one value. In the same way a setting kept by another device (`write_state: "read_only"`) cannot name the
-  parameter it is changed at, as a program does with `shared_with`.
-- **A setting inside another value.** `write_state` is of a parameter. A field of kind `setting` in a parameter
-  of another kind says nothing of writing.
+Solved by the fourth round:
+
+- **A loop point may now be a field.** The pump and the two mixer outputs of a heating circuit (`HcMode`), the
+  burner load of a boiler (`Operation`), the flow temperature the manager asks of a boiler (`PowerDemand`), the
+  hot water pump (`Boiler<n>Status`), and every point of the manager's own circuit are `{parameter, field}`
+  points. The module's actuators reach a room unit's circuit only when `room_unit_modules` maps the module.
+- **A control element may be two outputs.** `loop.actuators` is a list with roles: a mixer is `open` and `close`.
+- **`heat_generator`** is the kind of the boilers.
+- **A fault code as one value** is allowed by `active.no_fault_value`. **Still not published**: `ka/ErrorStatus`
+  (pending fault of the manager, `0` for none) could be an `active` block, but a block needs a catalogue, and how
+  a single number matches a catalogue `code` — `130` against the string `"130"`, and `15` against `W15` or `F15`
+  — is undecided; the definitions give the two code lists (`wtc-gb-faults`, `wcm-faults`) only from 2.0.0. So the
+  bridge keeps it a `state` the cascade follows, and names no `active` block until that rule is written.
+- **A measured number of unknown unit** carries `unit: null`: the ionisation signal and the two fan speeds of a
+  boiler (six fields the definitions give no unit). The document holds level 1 and fails level 2 by them; the
+  fix is a unit in the definitions.
+- **Two codes of the manual per value** fit in `vendor_codes` (`ka/HeatDemandTemp`: `602` in the manager's
+  manual, `P337` on a room unit's display).
+- **Two parameters, one register, and a value kept elsewhere** use `same_as` and `shared_with` on the parameter:
+  `em1/RoomNormalTemp` `same_as` `ka/RoomNormalTemp`; `fs2/RoomSetbackTemp` `shared_with` `fs1/RoomSetbackTemp`.
+- **A setting inside another value**: a field of kind `setting` in a parameter of another kind (the flow limits a
+  module reports in `HcMode`) is read-only, by the rule; if it is set elsewhere, `shared_with` on the field says
+  where.
+
+Still open:
+
 - **Several settings behind one setpoint.** The setpoint in force of a heating circuit is the normal, the setback
   or the frost-protection temperature, after the program; that of hot water the normal, the reduced or the
   legionella one. `loop.setpoint_setting` names one of them, the normal one. The flow setpoint of a module and the

@@ -144,25 +144,28 @@ programs and of the fault memories are not parameters, and neither is the date a
 which is written only. The values ebusd hears broadcast are those of the device `system`.
 
 **Regulations.** One per control loop, from a table the bridge holds per type of device (which
-message is a setpoint or a measured value is not in the definitions):
+value is a setpoint, a measured value or an actuator is not in the definitions). A loop point is a
+parameter, or `<Message>#<field>` for one field of a message of several values; `actuators` is a
+list of `{role, <point>}`, roles `open`/`close`/`pump`/`modulation`:
 
-| Regulation | Device | `setpoint` (in force) | `setpoint_setting` | `measured` | `actuator` |
+| Regulation | `kind` | `setpoint` (in force) | `setpoint_setting` | `measured` | `actuators` |
 |---|---|---|---|---|---|
-| `heating_circuit_<n>` | room unit *n* | `fs<n>/RoomSetpointTemp` | `fs<n>/RoomNormalTemp` | `fs<n>/RoomTemp` | `null` |
-| `module_circuit_<n>` | heating module *n* | `em<n>/SupplyHCSetTemp` | `null` | `em<n>/SupplyHCTemp` | `null` |
-| `manager_circuit` | system manager | `null` | `null` | `null` | `null` |
-| `cascade` | system manager | `ka/HeatDemandTemp` | `null` | `ka/DeCoupleTemp` | `ka/ModulationStatus` |
-| `dhw` | system manager | `ka/DHWSetValue` | `ka/DHWSetpoint` | `ka/DHWTemp` | `null` |
-| `boiler_<n>` | boiler *n* | `null` | `null` | `bc<n>/SupplyTemp` | `null` |
+| `heating_circuit_<n>` | `heating_circuit` | `fs<n>/RoomSetpointTemp` | `fs<n>/RoomNormalTemp` | `fs<n>/RoomTemp` | from its module when `room_unit_modules` maps it; else `[]` |
+| `module_circuit_<n>` | `heating_circuit` | `em<n>/SupplyHCSetTemp` | `null` | `em<n>/SupplyHCTemp` | pump/open/close → `em<n>/HcMode#…` |
+| `manager_circuit` | `heating_circuit` | `em1/HcMode#supplyhcsettemp` | `null` | `em1/HcMode#supplyhctemp` | pump/open/close → `em1/HcMode#…` |
+| `cascade` | `cascade` | `ka/HeatDemandTemp` | `null` | `ka/DeCoupleTemp` | modulation → `ka/ModulationStatus` |
+| `dhw` | `dhw` | `ka/DHWSetValue` | `ka/DHWSetpoint` | `ka/DHWTemp` | pump → `ka/Boiler<n>Status#dhwpump` |
+| `boiler_<n>` | `heat_generator` | `bc<n>/PowerDemand#heatdemandtemp` | `null` | `bc<n>/SupplyTemp` | modulation → `bc<n>/Operation#load` |
 
-A loop point is a message, never a field of one. Where the device gives a point only as a field of a
-message of several values, the point is `null` and the message is in `watch`: the pump and the two
-mixer outputs of a circuit, its flow temperature and flow setpoint for the manager's own circuit
-(`em<n>/HcMode`, the exchange between a room unit and its module); the burner load of a boiler
-(`bc<n>/Operation`) and the flow temperature asked of it (`bc<n>/PowerDemand`); the hot water pump
-(`ka/Boiler<n>Status`). The cascade follows the status and the load of each boiler and their flow
-and return temperatures. `parameters` of a regulation are the live values, states and settings of
-its loop; counters and diagnostics are in the document's `parameters` but in no regulation.
+The pump and the two mixer outputs of a circuit, the burner load of a boiler, the flow temperature a
+boiler is asked for and the hot water pump are each one field of a message of several values, so they
+are field points (`em<n>/HcMode`, `bc<n>/Operation`, `bc<n>/PowerDemand`, `ka/Boiler<n>Status`). On a
+room unit's circuit the pump and mixer come from its heating module, filled only when
+`room_unit_modules` names it. The cascade follows the status and the load of each boiler and their
+flow and return temperatures. `parameters` of a regulation are the live values, states and settings
+of its loop; counters and diagnostics are in the document's `parameters` but in no regulation. A
+value shown under two circuits carries `same_as` (`em1/RoomNormalTemp` ↔ `ka/RoomNormalTemp`); a
+setting kept by another device carries `shared_with` and is `read_only` here.
 
 Which heating module drives the circuit of a room unit is a fact of the installation, not of the
 definitions: the bridge takes it from its option `room_unit_modules` (`fs2=em2,fs3=em3`; empty by
@@ -228,15 +231,18 @@ by the installation; it belongs to no regulation, and the bridge accepts to writ
 slots are open. The heating programs of a room unit are those of its heating circuit; the hot water
 and circulation programs the manager keeps (`em1/dhw`, `em1/circulation`) are those of `dhw`.
 
-**Faults.** Each boiler present is a block of `faults`: its `history`, read on `<circuit>/faults`
-(most recent first), and a `catalogue_ref` to a catalogue shared by the boilers in
-`fault_catalogues`. The fault counters of a boiler are also parameters, read in `<circuit>/state`.
+**Faults.** Each boiler has a block of `faults`, named by its regulation's `faults`:
+`{id, device, catalogue_ref, history}`. `history.topic` is the boiler's `<circuit>/faults`, whose
+entries carry a code (`F<n>` / `W<n>`); `catalogue_ref` names an entry of `fault_catalogues`, a list
+of `{code, label}` shared by the boilers. There is no `active` block: the bridge publishes no live
+fault state. The fault counters of a boiler stay parameters, read in `<circuit>/state`.
 
 **Groups and codes.** `parameters[].group` names an entry of `groups`: a menu of the manual, with
-its label and the page it comes from. `vendor_code` is the code of the manual for one parameter or
-one field (`i35`, `P31`): the one the metadata lists (definitions 1.4.1 and later), else the one
-written at the end of a label, which is taken out of it. It is `null` where the definitions give
-none: with the definitions 1.3.1, everywhere but on the boilers.
+its label and the page it comes from. `vendor_codes` is a list of the codes of the manuals for one
+parameter or one field (`i35`, `P31`), each `{code, source}`: those the metadata lists (definitions
+1.4.1 and later), else the one written at the end of a label, which is taken out of it and has no
+source. It is `[]` where the definitions give none: with the definitions 1.3.1, everywhere but on the
+boilers.
 
 **Publication.** Published at startup and again when its structure changes, which happens when a
 circuit answers the scan after the start (a regulation is described only once its circuit is
@@ -389,21 +395,12 @@ For a shared store (e.g. `weishaupt/fs2/program/heating1`), `"writable": false` 
 
 ### `weishaupt/<circuit>/faults` (retained, `bc1` / `bc2`)
 
-Payload: `circuit`, an array `history` and an array `counters`.
-
-- `history`: one entry per non-empty slot, **most recent first** (ordered from the memory's pointer,
-  the ring wrapped round; in the order of the slots when the pointer is unread or off a slot
-  boundary). Each entry has `slot` (its physical slot), `code` (`F<n>` or `W<n>`), `number`, and the
-  values the automat stored with it (operating phase, load, …).
-- `counters`: one entry per fault number, with `number`, `count` (the times it occurred, `null` while
-  unread), `text` and `key`. The counts are also in `<circuit>/state`, as the fields of
-  `FaultCounters1` to `7`.
-
-The pointer and the slots are read at different ages (the pointer is also a value of
-`<circuit>/state`, read hourly; the slots are asked of the device about once a day). For up to a
-day after a new fault the pointer can name a slot whose cached content predates it, which would put
-an older entry first. Not yet checked on a real bus; re-reading the slots when the pointer moves
-would close the window.
+Resolved fault history (ordered most-recent first using the boiler's fault pointer) and fault
+counters, omitting empty slots. Each entry keeps its physical `slot`; a client that re-sorts by
+`slot` sees the slot order unchanged. The pointer (`FaultHistoryPointer`) is read with the other
+`<circuit>/state` values, the slots once a day (`faults_cache_age`): for up to that cache age after
+a new fault, the pointer can name a slot whose cached contents are older, which would put a stale
+entry first — to validate on the real bus.
 
 ---
 

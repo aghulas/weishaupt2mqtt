@@ -53,7 +53,8 @@ INTERVAL = re.compile(r"^\d{2}:\d{2}-\d{2}:\d{2}$")
 UNUSED_SLOT = ("00:00", "Disabled", "00:00", "Disabled")
 TEXTS = {"TTQ": "08:30", "HEX:2": "01 02"}  # what ebusd answers for a value that is not a number
 MISSING = object()
-# The values the definitions give no unit: a level-1 lack of the descriptor, on the boilers only.
+# The measured values the definitions give no unit, on the boilers only: the descriptor carries `unit: null`
+# ("unit unknown"), which passes level 1 and fails level 2 (decision Q5, fourth round).
 NO_UNIT = [f"{circuit}/{message}: no unit on the measured value {field}" for circuit in ("bc1", "bc2")
            for message, field in (("Operation", "ionisation"), ("FanOperation", "fanspeedset"),
                                   ("FanOperation", "fanspeedactual"))]
@@ -127,12 +128,31 @@ def level_problems(document: dict[str, Any]) -> dict[int, list[str]]:
         if value is not None and value not in known:
             out[1].append(f"{where}: {value} leads nowhere")
 
+    def refer_point(where: str, value: Any) -> None:
+        """A point: a key of parameters, or {parameter, field} with a field the parameter shows."""
+        if value is None:
+            return
+        if isinstance(value, dict):
+            parameter = parameters.get(value["parameter"])
+            if parameter is None:
+                out[1].append(f"{where}: {value['parameter']} leads nowhere")
+            elif not any(f["name"] == value["field"] for f in parameter["fields"]):
+                out[1].append(f"{where}: field {value['parameter']}#{value['field']} leads nowhere")
+        elif value not in parameters:
+            out[1].append(f"{where}: {value} leads nowhere")
+
     for regulation in document["regulations"]:
         where = f"regulation {regulation['id']}"
         refer(where, regulation["device"], sections["devices"])
         loop = regulation.get("loop", {})
-        for key in [*loop.values(), *regulation.get("watch", []), *regulation["parameters"]]:
-            refer(where, key, parameters)
+        refer_point(where, loop.get("setpoint"))
+        refer(where, loop.get("setpoint_setting"), parameters)  # a whole parameter, never a field
+        refer_point(where, loop.get("measured"))
+        for actuator in loop.get("actuators", []):
+            refer_point(where, {k: actuator[k] for k in ("parameter", "field") if k in actuator}
+                        if "field" in actuator else actuator["parameter"])
+        for value in [*regulation.get("watch", []), *regulation["parameters"]]:
+            refer_point(where, value)
         for key in regulation.get("programs", []):
             refer(where, key, sections["programs"])
         for key in regulation.get("faults", []):
@@ -143,6 +163,8 @@ def level_problems(document: dict[str, Any]) -> dict[int, list[str]]:
     for key, parameter in parameters.items():
         refer(key, parameter["device"], sections["devices"])
         refer(key, parameter.get("regulation"), sections["regulations"])
+        refer_point(key, parameter.get("same_as"))
+        refer_point(key, parameter.get("shared_with"))
         write, state = parameter.get("write"), parameter.get("write_state")
         if write:
             for other in write.get("linked_bounds", {}).values():
@@ -160,14 +182,19 @@ def level_problems(document: dict[str, Any]) -> dict[int, list[str]]:
             out[2].append(f"{key}: group {parameter['group']} has no label")
         setting = parameter["kind"] == "setting"
         for field in parameter["fields"]:
+            refer_point(key, field.get("same_as"))
+            refer_point(key, field.get("shared_with"))
             numeric = "value_labels" not in field
             if field.get("kind", parameter["kind"]) == "live" and numeric and "unit" not in field:
                 out[1].append(f"{key}: no unit on the measured value {field['name']}")
+            if field.get("kind", parameter["kind"]) == "live" and numeric and field.get("unit") is None \
+                    and "unit" in field:
+                out[2].append(f"{key}: no unit on the measured value {field['name']}")  # null: unit unknown
             if setting and state == "open" and numeric and not {"min", "max", "step"} <= set(field):
                 out[2].append(f"{key}: no bounds on a setting the bridge writes")
         # a setting: a parameter of that kind, or one that has a field of that kind (the limits a module reports)
         settings = [f for f in parameter["fields"] if f.get("kind", parameter["kind"]) == "setting"]
-        if settings and not parameter.get("vendor_code") and not all(f.get("vendor_code") for f in settings):
+        if settings and not parameter.get("vendor_codes") and not all(f.get("vendor_codes") for f in settings):
             out[3].append(f"{key}: no vendor_code")
     for group in document.get("groups", []):
         refer(f"group {group['id']}", group.get("parent"), sections["groups"])
@@ -373,8 +400,9 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
                 _, _, engine, _ = await self._bridge(circuits, full=full)
                 document = json.loads(json.dumps(engine.descriptor()))  # as a client receives it
                 self.assertEqual(_schema_errors(document), [], (circuits, full))
-                self.assertEqual(level_problems(document)[1], [p for p in NO_UNIT if p.split("/")[0] in circuits],
-                                 (circuits, full))  # every reference leads somewhere
+                self.assertEqual(level_problems(document)[1], [], (circuits, full))  # every reference leads somewhere
+                self.assertEqual(level_problems(document)[2], [p for p in NO_UNIT if p.split("/")[0] in circuits],
+                                 (circuits, full))  # the boilers' unitless values fail level 2 only
                 engine.present_circuits.clear()  # and the document of a bus where nothing answers
                 empty = engine.descriptor()
                 self.assertEqual(_schema_errors(empty), [])
@@ -420,6 +448,30 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         # closed here without a command: no write binding to give
         self.assertFalse(broken(lambda d: d["parameters"]["fs1/ControlVariation"].pop("write")))
         self.assertFalse(broken(lambda d: d["parameters"]["fs1/RoomTemp"]["fields"][0].update(unit="")))
+        # the shapes of the fourth round of decisions
+        cascade = next(i for i, r in enumerate(document["regulations"]) if r["id"] == "cascade")
+        manager = next(i for i, r in enumerate(document["regulations"]) if r["id"] == "manager_circuit")
+        self.assertFalse(broken(lambda d: d["parameters"][several]["fields"][0].update(unit=None)))  # unit unknown
+        self.assertTrue(broken(lambda d: d["parameters"][several]["fields"][0].update(unit=1)))  # a number is not
+        # a point is a key or {parameter, field}; a bare string that is not a key is still allowed (a reference,
+        # checked beside the schema), but an actuator needs a role, and setpoint_setting is never a field
+        self.assertTrue(broken(lambda d: d["regulations"][manager]["loop"]["actuators"][0].pop("role")))
+        self.assertFalse(broken(lambda d: d["regulations"][cascade]["loop"].update(
+            setpoint={"parameter": "ka/HeatDemandTemp", "field": "value"})))
+        self.assertTrue(broken(lambda d: d["regulations"][cascade]["loop"].update(
+            setpoint_setting={"parameter": "ka/DHWSetpoint", "field": "value"})))  # Q8: a setting is a parameter
+        # vendor_codes is a list of objects with a code; a bare string is refused
+        self.assertTrue(broken(lambda d: d["parameters"][setting].update(vendor_codes="P112")))
+        self.assertFalse(broken(lambda d: d["parameters"][setting].update(vendor_codes=[{"code": "P112"}])))
+        # same_as and shared_with are points; heat_generator is a kind
+        self.assertFalse(broken(lambda d: d["parameters"][setting].update(same_as="ka/RoomNormalTemp")))
+        self.assertFalse(broken(lambda d: d["regulations"][0].update(kind="heat_generator")))
+        self.assertTrue(broken(lambda d: d["regulations"][cascade]["loop"]["actuators"][0].update(role="valve")))
+        # a fault block's active link may carry a no-fault value
+        catalogue = [{"code": "F11", "label": {"en": "x"}}]
+        active = {"topic": "t", "key": "/ErrorStatus", "no_fault_value": 0}
+        self.assertFalse(broken(lambda d: d.update(
+            faults=[{"id": "b", "device": "boiler1", "catalogue": catalogue, "active": active}])))
 
     async def test_examples_of_the_specification_are_valid_and_current(self) -> None:
         """Every whole document quoted in the specification validates the schema and names nothing it does not
@@ -534,68 +586,87 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         groups = {g["id"]: g for g in document["groups"]}
         regulations = {r["id"]: r for r in document["regulations"]}
         self.assertEqual({key: (r["kind"], r["device"]) for key, r in regulations.items()}, {
-            "boiler_1": ("other", "boiler1"), "boiler_2": ("other", "boiler2"),
+            "boiler_1": ("heat_generator", "boiler1"), "boiler_2": ("heat_generator", "boiler2"),
             "cascade": ("cascade", "manager"), "dhw": ("dhw", "manager"),
             "manager_circuit": ("heating_circuit", "manager"),
             "module_circuit_2": ("heating_circuit", "module2"), "module_circuit_3": ("heating_circuit", "module3"),
             "heating_circuit_1": ("heating_circuit", "room1"), "heating_circuit_2": ("heating_circuit", "room2"),
             "heating_circuit_3": ("heating_circuit", "room3")})
         # a heating circuit, by its room unit: the setpoint in force is drawn, the normal room temperature is the
-        # setting one changes; it has no control element of its own
+        # setting one changes; no module is mapped, so it steers nothing of its own
         for number in ("1", "2", "3"):
             regulation, fs = regulations[f"heating_circuit_{number}"], f"fs{number}"
             self.assertEqual(regulation["label"], {"en": f"Heating circuit {number}",
                                                    "fr": f"Circuit de chauffage {number}"})
             self.assertEqual(regulation["loop"], {"setpoint": f"{fs}/RoomSetpointTemp",
                                                   "setpoint_setting": f"{fs}/RoomNormalTemp",
-                                                  "measured": f"{fs}/RoomTemp", "actuator": None})
+                                                  "measured": f"{fs}/RoomTemp", "actuators": []})
             self.assertEqual(regulation["watch"], [f"{fs}/SupplyHCSetTemp", f"{fs}/HeatDemandTemp", f"{fs}/OutsideTemp"])
             self.assertEqual(regulation["programs"], [f"{fs}/heating1", f"{fs}/heating2", f"{fs}/heating3"])
             self.assertEqual(parameters[f"{fs}/RoomSetpointTemp"]["kind"], "live")
             self.assertEqual(len(regulation["parameters"]), 40 if number == "1" else 38)
         self.assertEqual(parameters["fs1/RoomNormalTemp"]["write_state"], "open")
-        # the circuit a heating module drives: flow setpoint against flow temperature; its pump and its mixer are
-        # fields of the exchange with the room unit, which it follows
+        # the circuit a heating module drives: flow setpoint against flow temperature, both fields of the exchange
+        # with the room unit; the pump and the two mixer outputs are its actuators, fields of the same exchange
         for number in ("2", "3"):
             regulation, em = regulations[f"module_circuit_{number}"], f"em{number}"
-            self.assertEqual(regulation["loop"], {"setpoint": f"{em}/SupplyHCSetTemp", "setpoint_setting": None,
-                                                  "measured": f"{em}/SupplyHCTemp", "actuator": None})
+            self.assertEqual(regulation["loop"], {
+                "setpoint": f"{em}/SupplyHCSetTemp", "setpoint_setting": None,  # direct reads of the module (cyclic)
+                "measured": f"{em}/SupplyHCTemp",
+                "actuators": [{"role": "pump", "parameter": f"{em}/HcMode", "field": "pump"},
+                              {"role": "open", "parameter": f"{em}/HcMode", "field": "valveopening"},
+                              {"role": "close", "parameter": f"{em}/HcMode", "field": "valveclosing"}]})
             self.assertEqual(regulation["watch"], [f"{em}/HcMode"])
-            names = [f["name"] for f in parameters[f"{em}/HcMode"]["fields"]]
-            self.assertLessEqual({"pump", "valveopening", "valveclosing", "supplyhctemp", "supplyhcsettemp"}, set(names))
-        # the manager's own circuit gives every point of its loop as a field of that exchange only
+            self.assertEqual(parameters[f"{em}/SupplyHCTemp"]["read"]["max_age_s"], 60)  # fresh, not the passive 3600
+        # the manager's own circuit gives every point of its loop as a field of that exchange too
         own = regulations["manager_circuit"]
-        self.assertEqual(own["loop"], {"setpoint": None, "setpoint_setting": None, "measured": None, "actuator": None})
+        self.assertEqual(own["loop"]["measured"], {"parameter": "em1/HcMode", "field": "supplyhctemp"})
+        self.assertEqual(own["loop"]["setpoint"], {"parameter": "em1/HcMode", "field": "supplyhcsettemp"})
+        self.assertEqual([a["role"] for a in own["loop"]["actuators"]], ["pump", "open", "close"])
         self.assertEqual(own["watch"], ["em1/HcMode"])
-        self.assertNotIn("cadence_s", own)
+        self.assertIn("cadence_s", own)  # its measured value is a field of a message that is read
         self.assertEqual({key.split("/")[0] for key in own["parameters"]}, {"em1", "ka"})
         self.assertIn("ka/SupplyMaxTemp", own["parameters"])
         # the cascade: system setpoint against the de-couple sensor, by the modulation it asks of the burners;
         # it follows the status and the load of each boiler, and their flow and return temperatures
         cascade = regulations["cascade"]
         self.assertEqual(cascade["loop"], {"setpoint": "ka/HeatDemandTemp", "setpoint_setting": None,
-                                           "measured": "ka/DeCoupleTemp", "actuator": "ka/ModulationStatus"})
+                                           "measured": "ka/DeCoupleTemp",
+                                           "actuators": [{"role": "modulation", "parameter": "ka/ModulationStatus"}]})
         self.assertEqual(cascade["watch"], ["ka/Boiler1Status", "ka/Boiler1Power", "ka/Boiler2Status",
                                             "ka/Boiler2Power", "ka/ErrorStatus", "ka/OutsideTemp", "bc1/SupplyTemp",
                                             "bc1/ReturnTemp", "bc2/SupplyTemp", "bc2/ReturnTemp"])
         self.assertEqual(parameters["bc1/SupplyTemp"]["device"], "boiler1")  # a value of another device
         self.assertIn("ka/BlockingTime", cascade["parameters"])
-        # hot water is a loop: the setpoint in force, the setpoint one changes, the sensor; its two programs
+        # hot water is a loop: the setpoint in force, the setpoint one changes, the sensor; the pump of each
+        # boiler is an actuator (its field `dhwpump`); its two programs
         dhw = regulations["dhw"]
         self.assertEqual(dhw["loop"], {"setpoint": "ka/DHWSetValue", "setpoint_setting": "ka/DHWSetpoint",
-                                       "measured": "ka/DHWTemp", "actuator": None})
-        self.assertEqual(dhw["watch"], ["ka/Boiler1Status", "ka/Boiler2Status"])  # their field `dhwpump`
+                                       "measured": "ka/DHWTemp",
+                                       "actuators": [{"role": "pump", "parameter": "ka/Boiler1Status", "field": "dhwpump"},
+                                                     {"role": "pump", "parameter": "ka/Boiler2Status", "field": "dhwpump"}]})
+        self.assertEqual(dhw["watch"], ["ka/Boiler1Status", "ka/Boiler2Status"])
         self.assertEqual(dhw["programs"], ["em1/circulation", "em1/dhw"])
         self.assertEqual((parameters["ka/DHWSetpoint"]["write_state"], parameters["ka/DHWSetpoint"]["write"]["mqtt_level"]),
                          ("open", "user"))
         self.assertTrue(all(key.startswith("ka/") for key in dhw["parameters"]))
-        # a boiler: its flow temperature; what the manager asks of it and its burner load are fields
+        # a boiler: its flow temperature, the flow temperature the manager asks of it (a field), and its burner
+        # load as the modulation it is driven to (a field)
         for number in ("1", "2"):
             regulation, bc = regulations[f"boiler_{number}"], f"bc{number}"
-            self.assertEqual(regulation["loop"], {"setpoint": None, "setpoint_setting": None,
-                                                  "measured": f"{bc}/SupplyTemp", "actuator": None})
+            self.assertEqual(regulation["loop"], {
+                "setpoint": {"parameter": f"{bc}/PowerDemand", "field": "heatdemandtemp"}, "setpoint_setting": None,
+                "measured": f"{bc}/SupplyTemp",
+                "actuators": [{"role": "modulation", "parameter": f"{bc}/Operation", "field": "load"}]})
             self.assertEqual(regulation["watch"], [f"{bc}/ReturnTemp", f"{bc}/PowerDemand", f"{bc}/Operation"])
             self.assertEqual(regulation["programs"], [])
+        # the links between two names of one value, and to where a value is kept and changed
+        self.assertEqual(parameters["em1/RoomNormalTemp"]["same_as"], "ka/RoomNormalTemp")
+        self.assertEqual(parameters["em1/SupplyMaxTemp"]["same_as"], "ka/SupplyMaxTemp")
+        self.assertNotIn("same_as", parameters["ka/RoomNormalTemp"])  # named on one side, the link holds both ways
+        self.assertEqual(parameters["fs2/RoomSetbackTemp"]["shared_with"], "fs1/RoomSetbackTemp")
+        self.assertEqual(parameters["fs2/RoomSetbackTemp"]["write_state"], "read_only")
+        self.assertNotIn("same_as", parameters["fs1/RoomTemp"])  # a value named nowhere else has no link
         for key, regulation in regulations.items():
             self.assertEqual(len(set(regulation["parameters"])), len(regulation["parameters"]), key)
             self.assertEqual(regulation["faults"],
@@ -651,8 +722,8 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r["id"] for r in document["regulations"]], ["boiler_2", "manager_circuit"])
         self.assertEqual([(p["id"], "regulation" in p) for p in document["programs"]],
                          [("em1/circulation", False), ("em1/dhw", False)])
-        self.assertEqual((_schema_errors(document), level_problems(document)[1]),
-                         ([], [p for p in NO_UNIT if p.startswith("bc2/")]))
+        self.assertEqual((_schema_errors(document), level_problems(document)[1], level_problems(document)[2]),
+                         ([], [], [p for p in NO_UNIT if p.startswith("bc2/")]))
         # room unit 2 reads its programs from the store of room unit 1: named when it is there, not otherwise
         _, _, engine, _ = await self._bridge(("fs2", "em3"))
         document = engine.descriptor()
@@ -672,29 +743,53 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         plain = engine.descriptor()
         self.assertFalse([key for r in plain["regulations"] if r["id"].startswith("heating_circuit_")
                           for key in r["watch"] if not key.startswith("fs")])
+        self.assertFalse([r for r in plain["regulations"] if r["id"].startswith("heating_circuit_")
+                          and r["loop"]["actuators"]])  # no module mapped: the room unit steers nothing of its own
         _, _, engine, _ = await self._bridge(room_unit_modules={"fs1": "em1", "fs2": "em2"})
         document = json.loads(json.dumps(engine.descriptor()))
         regulations = {r["id"]: r for r in document["regulations"]}
         self.assertEqual(regulations["heating_circuit_2"]["watch"],
                          ["fs2/SupplyHCSetTemp", "fs2/HeatDemandTemp", "fs2/OutsideTemp", "em2/SupplyHCTemp",
                           "em2/HcMode"])
-        # the manager's own circuit has no flow temperature of its own to name
+        # the circuit is now steered by the pump and the mixer of its module, fields of em2/HcMode
+        self.assertEqual(regulations["heating_circuit_2"]["loop"]["actuators"],
+                         [{"role": "pump", "parameter": "em2/HcMode", "field": "pump"},
+                          {"role": "open", "parameter": "em2/HcMode", "field": "valveopening"},
+                          {"role": "close", "parameter": "em2/HcMode", "field": "valveclosing"}])
+        # the manager's own circuit module (em1) has no separate flow-temperature message to name
         self.assertEqual(regulations["heating_circuit_1"]["watch"][3:], ["em1/HcMode"])
+        self.assertEqual(regulations["heating_circuit_1"]["loop"]["actuators"][0]["parameter"], "em1/HcMode")
         self.assertEqual(regulations["heating_circuit_3"]["watch"], next(
             r["watch"] for r in plain["regulations"] if r["id"] == "heating_circuit_3"))
+        self.assertEqual(regulations["heating_circuit_3"]["loop"]["actuators"], [])  # fs3 not mapped
         self.assertEqual(document["parameters"]["em2/HcMode"]["device"], "module2")  # of another device
-        self.assertEqual(regulations["heating_circuit_2"]["loop"]["actuator"], None)  # a field is not a loop point
         self.assertEqual(_schema_errors(document), [])
-        self.assertEqual(level_problems(document)[1], NO_UNIT)
-        # nothing else changes
+        self.assertEqual((level_problems(document)[1], level_problems(document)[2]), ([], NO_UNIT))
+        # nothing else of a heating circuit changes: only its watch and its actuators
         for other in (plain, document):
             for regulation in other["regulations"]:
                 regulation.pop("watch")
+                regulation["loop"].pop("actuators")
         self.assertEqual(plain, document)
         # a module that does not answer is not followed
         _, _, engine, _ = await self._bridge(("fs2",), room_unit_modules={"fs2": "em2"})
-        self.assertEqual(engine.descriptor()["regulations"][0]["watch"],
-                         ["fs2/SupplyHCSetTemp", "fs2/HeatDemandTemp", "fs2/OutsideTemp"])
+        only = engine.descriptor()["regulations"][0]
+        self.assertEqual(only["watch"], ["fs2/SupplyHCSetTemp", "fs2/HeatDemandTemp", "fs2/OutsideTemp"])
+        self.assertEqual(only["loop"]["actuators"], [])
+        # the proposed site mapping: every heating circuit then steers a pump and a mixer, and the levels hold
+        _, _, engine, _ = await self._bridge(room_unit_modules={"fs1": "em1", "fs2": "em2", "fs3": "em3"})
+        document = json.loads(json.dumps(engine.descriptor()))
+        heating = [r for r in document["regulations"] if r["id"].startswith("heating_circuit_")]
+        self.assertEqual(len(heating), 3)
+        for regulation in heating:
+            self.assertEqual([a["role"] for a in regulation["loop"]["actuators"]], ["pump", "open", "close"])
+        self.assertEqual((_schema_errors(document), level_problems(document)[1], level_problems(document)[2]),
+                         ([], [], NO_UNIT))
+        # the format cannot say two regulations are one circuit: the module and the room unit of fs2 both claim
+        # the same em2/HcMode pump
+        module2 = next(r for r in document["regulations"] if r["id"] == "module_circuit_2")
+        pumps = [a for r in (module2, heating[1]) for a in r["loop"]["actuators"] if a["role"] == "pump"]
+        self.assertEqual({(a["parameter"], a["field"]) for a in pumps}, {("em2/HcMode", "pump")})
         # the option, as the add-on and the environment give it
         self.assertEqual(Config().room_unit_modules, {})
         with tempfile.TemporaryDirectory() as folder:
@@ -706,15 +801,15 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(Config.from_sources(options).room_unit_modules, {"fs3": "em3"})
 
     async def test_conformance_level(self) -> None:
-        """Level 2 but for six values of the boilers the definitions give no unit, which level 1 asks of a
-        measured number; without the boilers, level 2. Level 3 lacks the manual's code of most settings, and
+        """Level 1 everywhere. Level 2 but for six values of the boilers the definitions give no unit (`unit:
+        null`, unknown); without the boilers, level 2. Level 3 lacks the manual's code of most settings, and
         nothing else."""
         for full in (True, False):
             _, _, engine, _ = await self._bridge(full=full)
             document = json.loads(json.dumps(engine.descriptor()))
             problems = level_problems(document)
-            self.assertEqual(problems[1], NO_UNIT, full)
-            self.assertEqual(problems[2], [], full)
+            self.assertEqual(problems[1], [], full)
+            self.assertEqual(problems[2], NO_UNIT, full)
             settings = [key for key, p in document["parameters"].items() if p["kind"] == "setting"]
             self.assertEqual(len(settings), 162)
             coded = [key for key in settings if key.split("/")[1].startswith("InstallerParameters")]
@@ -756,16 +851,22 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
                                        "regulation heating_circuit_1: fs1/NoSuchValue leads nowhere"])
         self.assertIn("fs1/RoomNormalTemp: no bounds on a setting the bridge writes", problems[2])
         self.assertIn("fs1/RoomTemp: group room/info has no label", problems[2])
-        # a measured number says its unit; the empty string is one, for a number without a dimension
+        # a measured number says its unit, three ways: a unit, "" (no dimension, level 2 too), null (unknown,
+        # level 2 fails), and no key at all fails level 1
         measured = {key: field for key, p in document["parameters"].items() if key.startswith("fs1/")
                     for field in p["fields"] if field.get("kind", p["kind"]) == "live" and "value_labels" not in field}
         self.assertEqual(len(measured), 10)
         self.assertEqual({field["unit"] for field in measured.values()}, {"°C"})
-        document["parameters"]["fs1/OutsideTemp"]["fields"][0]["unit"] = ""
-        self.assertNotIn("fs1/OutsideTemp: no unit on the measured value value", level_problems(document)[1])
-        del document["parameters"]["fs1/OutsideTemp"]["fields"][0]["unit"]
-        self.assertIn("fs1/OutsideTemp: no unit on the measured value value", level_problems(document)[1])
-        document["parameters"]["fs1/OutsideTemp"]["fields"][0]["unit"] = "°C"
+        outside = document["parameters"]["fs1/OutsideTemp"]["fields"][0]
+        problem = "fs1/OutsideTemp: no unit on the measured value value"
+        outside["unit"] = ""
+        self.assertNotIn(problem, level_problems(document)[1] + level_problems(document)[2])
+        outside["unit"] = None  # unknown: passes level 1, fails level 2
+        self.assertNotIn(problem, level_problems(document)[1])
+        self.assertIn(problem, level_problems(document)[2])
+        del outside["unit"]
+        self.assertIn(problem, level_problems(document)[1])
+        outside["unit"] = "°C"
         # the nine settings of the room unit without bounds are none the bridge writes
         unbounded = [key for key, p in document["parameters"].items() if p["kind"] == "setting"
                      and "value_labels" not in p["fields"][0] and "max" not in p["fields"][0]
@@ -807,43 +908,48 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         _, _, engine, _ = await self._bridge()
         parameters = engine.descriptor()["parameters"]
         for key, parameter in parameters.items():
-            self.assertIn("vendor_code", parameter, key)
+            self.assertIn("vendor_codes", parameter, key)  # a list, empty when none is known
             for label in (parameter["label"], *(f["label"] for f in parameter["fields"] if "label" in f)):
                 self.assertFalse(any(re.search(r"\([iP]\d+\)$", text) for text in label.values()), key)
-        self.assertEqual(parameters["bc1/SupplyTemp"]["vendor_code"], "i35")
+        # a code written in a label is taken out of it, carried as one entry without a source
+        self.assertEqual(parameters["bc1/SupplyTemp"]["vendor_codes"], [{"code": "i35"}])
         self.assertEqual(parameters["bc2/ReturnTemp"]["label"]["en"], "Return temperature")
         # a parameter of several fields has a code per field
         several = parameters["bc1/InstallerParameters1"]
-        self.assertIsNone(several["vendor_code"])
+        self.assertEqual(several["vendor_codes"], [])
         field = next(f for f in several["fields"] if f["name"] == "supplymaxtemp")
         self.assertEqual(field, {"name": "supplymaxtemp", "key": "/InstallerParameters1/supplymaxtemp",
                                  "label": {"en": "Maximum flow temperature", "fr": "Température de départ maximale"},
-                                 "vendor_code": "P31", "type": "UCH", "unit": "°C"})
-        self.assertEqual([f["vendor_code"] for f in several["fields"]], ["P31", "P30", "P18", "P70", "P35"])
+                                 "vendor_codes": [{"code": "P31"}], "type": "UCH", "unit": "°C"})
+        self.assertEqual([f["vendor_codes"] for f in several["fields"]],
+                         [[{"code": c}] for c in ("P31", "P30", "P18", "P70", "P35")])
         # a message of one value besides its check byte: the code of that value is the code of the parameter
-        self.assertEqual(parameters["bc1/InstallerParameters5"]["vendor_code"], "P12")
+        self.assertEqual(parameters["bc1/InstallerParameters5"]["vendor_codes"], [{"code": "P12"}])
         self.assertEqual(parameters["bc1/InstallerParameters5"]["fields"], [{"name": "boileraddress", "type": "UCH"}])
 
     async def test_vendor_codes_of_the_metadata_are_carried(self) -> None:
-        """From definitions 1.4.1 on the metadata gives the code of the manual of most values: the descriptor
-        carries it, on the parameter or on the field, and level 3 is then short of a few settings only."""
+        """From definitions 1.4.1 on the metadata gives the code of the manual of most values, each with its
+        source: the descriptor carries them, on the parameter or on the field, and level 3 is then short of a few
+        settings only. A value named in two manuals carries both codes."""
         _, _, engine, _ = await self._bridge(metadata_path=METADATA_2)
         document = json.loads(json.dumps(engine.descriptor()))
         parameters = document["parameters"]
-        self.assertEqual(parameters["fs1/RoomNormalTemp"]["vendor_code"], "P112")
-        self.assertEqual(parameters["ka/BlockingTime"]["vendor_code"],
-                         engine.raw_metadata["messages"]["ka/BlockingTime"]["vendor_codes"][0]["code"])
-        # named in the manual of the manager and on the display of a room unit: the first, the device's own
+        normal = parameters["fs1/RoomNormalTemp"]["vendor_codes"]
+        self.assertEqual([c["code"] for c in normal], ["P112"])
+        self.assertTrue(all("source" in c for c in normal))  # the metadata codes carry their source
+        self.assertEqual([c["code"] for c in parameters["ka/BlockingTime"]["vendor_codes"]],
+                         [c["code"] for c in engine.raw_metadata["messages"]["ka/BlockingTime"]["vendor_codes"]])
+        # named in the manual of the manager and on the display of a room unit: both codes, in that order
         self.assertEqual(len(engine.raw_metadata["messages"]["ka/HeatDemandTemp"]["vendor_codes"]), 2)
-        self.assertEqual(parameters["ka/HeatDemandTemp"]["vendor_code"], "602")
+        self.assertEqual([c["code"] for c in parameters["ka/HeatDemandTemp"]["vendor_codes"]], ["602", "P337"])
         load = next(f for f in parameters["bc1/Operation"]["fields"] if f["name"] == "load")
-        self.assertEqual(load["vendor_code"], "i11")
+        self.assertEqual([c["code"] for c in load["vendor_codes"]], ["i11"])
         self.assertEqual(_schema_errors(document), [])
         problems = level_problems(document)
-        self.assertEqual((problems[1], problems[2]), (NO_UNIT, []))
+        self.assertEqual((problems[1], problems[2]), ([], NO_UNIT))
         values = setting_values(parameters)
-        coded = [(key, name) for key, name in values if parameters[key]["vendor_code"] or next(
-            f for f in parameters[key]["fields"] if f["name"] == name).get("vendor_code")]
+        coded = [(key, name) for key, name in values if parameters[key]["vendor_codes"] or next(
+            f for f in parameters[key]["fields"] if f["name"] == name).get("vendor_codes")]
         self.assertEqual((len(values), len(coded)), (200, 171))
         self.assertEqual(len(problems[3]), 23)
         self.assertTrue(all(problem.endswith(": no vendor_code") for problem in problems[3]))
@@ -877,10 +983,15 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(set(classes), {"passive", "cyclic", "on_demand"})
             self.assertEqual(classes["passive"], 13)  # what ebusd hears: the status of the boilers, the exchanges
             for regulation in document["regulations"]:
-                if regulation["loop"]["measured"]:
-                    measured = document["parameters"][regulation["loop"]["measured"]]
+                spot = regulation["loop"]["measured"]  # a parameter key, or {parameter, field}
+                if spot:
+                    key = spot["parameter"] if isinstance(spot, dict) else spot
+                    measured = document["parameters"][key]
                     self.assertEqual(regulation["cadence_s"], measured["read"]["cadence_s"], regulation["id"])
-                    self.assertEqual(regulation["cadence_s"], by_class["cyclic"], regulation["id"])
+                    # the manager's own circuit reads its measured value from the passive exchange; every other
+                    # loop reads it directly, at the cyclic period
+                    expected = by_class["passive"] if regulation["id"] == "manager_circuit" else by_class["cyclic"]
+                    self.assertEqual(regulation["cadence_s"], expected, regulation["id"])
             for program in document["programs"]:
                 circuit = program["id"].split("/")[0]
                 self.assertEqual(program["read"]["cadence_s"], by_class["on_demand"], program["id"])
@@ -1092,7 +1203,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
                          ["fs1/dhw_stored", "fs1/circulation_stored", "fs3/dhw_stored", "fs3/circulation_stored"])
         self.assertEqual(_schema_errors(document), [])
         problems = level_problems(document)
-        self.assertEqual((problems[1], problems[2]), (NO_UNIT, []))
+        self.assertEqual((problems[1], problems[2]), ([], NO_UNIT))
         for group in engine.model.groups.values():
             if group.family == "program":
                 for slot in group.members:
@@ -1270,7 +1381,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(Counter(p["write_state"] for p in document["programs"]), {"closed_here": 12, "read_only": 5})
         self.assertEqual(_schema_errors(document), [])
         problems = level_problems(document)
-        self.assertEqual((problems[1], problems[2]), (NO_UNIT, []))
+        self.assertEqual((problems[1], problems[2]), ([], NO_UNIT))
         self._fill(bus, engine, document)
         setting = document["parameters"]["fs1/RoomNormalTemp"]
         result = await self._result(bridge, publisher, setting["write"]["topic"], place(setting["write"]["key"], 20.0))
@@ -1428,9 +1539,9 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self._value(publisher, parameter), 45)  # register value 3, published in minutes
         self.assertEqual(_schema_errors(document), [])
         problems = level_problems(document)
-        self.assertEqual((problems[1], problems[2]), (NO_UNIT, []))
+        self.assertEqual((problems[1], problems[2]), ([], NO_UNIT))
 
-    # ---- what is not described ------------------------------------------------------------------------------
+    # ---- the fault memory -----------------------------------------------------------------------------------
 
     def _load_fault_history(self, bus: Bus, engine: WeishauptEngine, entries: list[dict[str, Any]],
                             newest: int | None, pointer_value: str | None = None) -> None:
