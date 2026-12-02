@@ -42,6 +42,7 @@ DOCS = HERE.parent / "docs"
 SCHEMA_FILE = DOCS / "regulation-descriptor.schema.json"
 SPECIFICATION = DOCS / "regulation-descriptor.md"
 METADATA_2 = HERE / "data" / "metadata-2.0.0.json"
+METADATA_2_2 = HERE / "data" / "metadata-2.2.0.json"  # the metadata file of the release weishaupt-2.2.0
 # The circuits of the definitions and the address their device answers at.
 ADDRESSES = {"bc1": "08", "bc2": "18", "ka": "15", "em1": "50", "em2": "51", "em3": "52",
              "fs1": "35", "fs2": "75", "fs3": "f5"}
@@ -1007,8 +1008,8 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
 
     def _metadata_with_boiler_units(self) -> Path:
         """The 2.0.0 metadata carrying the six boiler units as the definitions 2.2.0 write them (`BOILER_UNITS`),
-        under the version 2.2.0. A stand-in for the metadata file of that release, which is not published yet:
-        nothing else of 2.1.x and 2.2.0 is in it. To replace by the file of the release once the bridge takes it."""
+        under the version 2.2.0: the six units alone, on a document that otherwise does not move. The file of the
+        release itself (`METADATA_2_2`) also carries what 2.1.x added; the next test reads it."""
         raw = json.loads(METADATA_2.read_text(encoding="utf-8"))
         raw["definitions"]["version"] = ".".join(map(str, BOILER_UNITS_SINCE))
         for circuit in ("bc1", "bc2"):
@@ -1045,6 +1046,21 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
                     field["unit"] = None
             document["bridge"]["content_version"] = None
         self.assertEqual(before, after)  # the six units and the version of the definitions apart, the same document
+
+    async def test_the_metadata_of_the_release_2_2_0(self) -> None:
+        """The metadata file of the release weishaupt-2.2.0 as published: the document validates the schema, misses
+        nothing at levels 1 and 2, gives the six boiler fields their unit, and misses nothing on a boiler at level 3."""
+        _, _, engine, _ = await self._bridge(metadata_path=METADATA_2_2)
+        document = json.loads(json.dumps(engine.descriptor()))
+        self.assertEqual(document["bridge"]["content_version"], "2.2.0")
+        self.assertEqual(no_unit(document), [])
+        problems = level_problems(document)
+        self.assertEqual((_schema_errors(document), problems[1], problems[2]), ([], [], []))
+        self.assertFalse([problem for problem in problems[3] if problem.startswith(("bc1/", "bc2/"))])
+        for circuit in ("bc1", "bc2"):
+            for (message, name), unit in BOILER_UNITS.items():
+                field = next(f for f in document["parameters"][f"{circuit}/{message}"]["fields"] if f["name"] == name)
+                self.assertEqual(field["unit"], unit, (circuit, message, name))
 
     async def test_reading_period_and_age_are_those_of_the_reading_loop(self) -> None:
         for intervals in ({}, {"poll_passive_interval": 20.0, "poll_cyclic_interval": 50.0,

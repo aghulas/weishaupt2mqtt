@@ -4,10 +4,9 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
-## Unreleased (0.1.9 proposed)
+## 0.1.9 (2026-12-02)
 
-Not released: no tag, no GitHub release, no add-on. The version number and the release are the
-owner's.
+Regulation descriptor on `bridge/descriptor`, boiler fault memory most recent first.
 
 **The number.** The Home Assistant add-on has moved on by itself since 0.1.5: its versions 0.1.6,
 0.1.7 and 0.1.8 carry the bridge 0.1.5 with the definitions 2.0.1, 2.1.0 and 2.1.1, and the store
@@ -45,23 +44,21 @@ so the bridge and its add-on are the same version again. There is no bridge 0.1.
 - **Units of the boilers (definitions 2.2.0).** The descriptor takes each unit from the metadata of
   the definitions. Up to definitions 2.1.1 three live values of each boiler have none
   (`Operation.ionisation`, `FanOperation.fanspeedset`, `FanOperation.fanspeedactual`): they carry
-  `"unit": null` and keep the boilers below level 2 of the format. Definitions 2.2.0 give them `µA`
-  and `1/s`; no code changes for it, the image only has to be built with that release
-  (`DEFS_VERSION`, `DEFS_SHA256`, `DEFS_METADATA_SHA256`).
+  `"unit": null` and keep the boilers below level 2 of the format. Definitions 2.2.0 (released
+  2026-12-02) give them `µA` and `1/s`; no code changes for it, the image only has to be built with
+  that release (`DEFS_VERSION`, `DEFS_SHA256`, `DEFS_METADATA_SHA256`).
 
 **Home Assistant add-on.** This is the bridge's source. The add-on of
 [aghulas/ha-addons](https://github.com/aghulas/ha-addons) (branch `weishaupt`) is not changed by it.
-An add-on 0.1.9 would bring to an installation, in one update: the new topic, the changed payload
+Its add-on 0.1.9, not published with this release, will bring to an installation, in one update: the new topic, the changed payload
 of `<circuit>/faults`, and the definitions it is built with. An integration ha-weishaupt in the
 ebusd mode compares the units of its metadata with those ebusd loaded: there, the metadata file of
 the same definitions release goes beside the configuration at the same time as the CSV. With the
 bridge (MQTT mode) it compares nothing.
 
-**Checked:** 80 tests against a simulated bus (`python3 -m pytest -q`), definitions 1.3.1 and 2.0.0;
-one of them builds the descriptor from the 2.0.0 metadata carrying the six units of 2.2.0 and finds
-nothing missing at level 2. **Not checked:** anything on a real bus — the document, the order of the
-fault memory, the counts; the metadata file of the release 2.2.0 itself, which is not published (the
-test uses a stand-in, to replace by the file: `tests/test_descriptor.py`, `_metadata_with_boiler_units`);
+**Checked:** 81 tests against a simulated bus (`python3 -m pytest -q`), definitions 1.3.1, 2.0.0 and
+2.2.0; with the metadata file of the release 2.2.0 the descriptor misses nothing at levels 1 and 2.
+**Not checked:** anything on a real bus — the document, the order of the fault memory, the counts;
 an image built from this version.
 
 ## 0.1.5 (2026-11-29)
