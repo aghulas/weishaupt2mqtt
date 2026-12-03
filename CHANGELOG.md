@@ -4,6 +4,26 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## Unreleased
+
+Reading after a restart into a noisy bus. Found on the bus of the test installation with 0.1.9
+(02/12/2026); 0.1.5 does the same on that bus, and the fix is not specific to 0.1.9.
+
+- **A device is read once ebusd holds its definitions, not as soon as ebusd lists its address.**
+  ebusd lists an address it sees on the bus before its scan of the device has loaded a file for it,
+  and answers every read of that circuit `ERR: element not found`. The bridge counted such a device
+  as present, read nothing of it without a word, and kept it so. It now asks ebusd whether it holds
+  definitions of the circuit; a circuit ebusd lists but cannot read yet is on the new field
+  `circuits_waiting` of `bridge/info`, logged once, and asked again each minute.
+- **The run-time checksum is probed again** each minute while it is `unknown`, and when a device
+  becomes readable its write definitions are taken. Until now both happened once at start-up: a
+  start before ebusd's scan had got through left `run_time_checksum: unknown`, and so no write,
+  until the next restart.
+- **A device that becomes readable after the start is read in full at once:** its settings,
+  programs and fault memory, instead of at the next hourly pass (up to an hour later).
+- A device whose reads fail on the bus (`SYN received`, `read timeout`) holds back no other: this
+  was already so, and a test now keeps it.
+
 ## 0.1.9 (2026-12-02)
 
 Regulation descriptor on `bridge/descriptor`, boiler fault memory most recent first.
