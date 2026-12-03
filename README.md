@@ -136,7 +136,10 @@ Waiting for internal ebusd on 127.0.0.1:8888...
   ebusd's scan of the bus) and names the device codes found (ebusd and the topics call them
   *circuits*; see [Words used here](#words-used-here)). With the devices answering, `circuits=`
   lists them and the line ends with `checksum=present`. A device found later by the scan is added
-  by itself (`Discovered new circuits`).
+  by itself (`Discovered new circuits`), read in full at once, and the checksum probed again. A
+  device ebusd lists but has loaded no definitions for (its scan failed, on a noisy bus) is not
+  read: the bridge logs `ebusd lists [...] but holds no definitions of them yet` and shows it under
+  `circuits_waiting` in `bridge/info` until ebusd's scan gets through.
 - `circuits=['broadcast']` alone and `checksum=unknown`, as above, mean ebusd found no device.
   Lines `[bus error] unable to open <address>:9999` repeated every few seconds mean ebusd does not
   reach the adapter: check `ebus_device` and that nothing else holds the adapter. The bridge then

@@ -78,6 +78,7 @@ Published at startup and whenever any field changes (looked at after each readin
     "since": "2026-11-24T15:58:10+01:00"
   },
   "circuits": ["bc1", "bc2", "ka", "em1", "em2", "em3", "fs1", "fs2", "fs3"],
+  "circuits_waiting": [],
   "writes": {
     "enabled": true,
     "installer_enabled": false,
@@ -94,6 +95,15 @@ Published at startup and whenever any field changes (looked at after each readin
 ```
 
 - `bus_signal`: ebusd answers and says it has a signal on the bus.
+- `run_time_checksum`: whether ebusd computes the run-time checksum of a register write (`present`),
+  compares it as written (`absent`), or `unknown`. Found without sending anything to the bus, from
+  the write definitions ebusd loaded: `unknown` while it has loaded none (its scan of the devices has
+  not succeeded yet), asked again each minute until known.
+- `circuits`: the circuits the bridge reads, those of the devices whose definitions ebusd loaded.
+  `circuits_waiting`: those of the devices ebusd lists on the bus but holds no definitions for yet
+  (it answers their reads `ERR: element not found` until its scan of the device succeeds). They are
+  not read; each minute the bridge asks ebusd again, and a circuit that becomes readable moves to
+  `circuits` and is read in full at once (live values, settings, programs, fault memory).
 - `health.ok`: what `bridge/state` shows as `online`. When `false`, `health.reason` is one of:
 
   | `reason` | Meaning |

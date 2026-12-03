@@ -26,6 +26,8 @@ class MqttBridge:
         self.pub = publisher
         self.base = config.base_topic.strip("/")
         self.tick = 0  # reading passes done on this connection
+        # circuits ebusd became able to read since the start, still to be read in full (settings, programs, faults)
+        self._first_read: list[str] = []
         # errors of the MQTT connection itself: they leave `handle_message` and the reading loop (reconnection)
         self.transport_errors: tuple[type[BaseException], ...] = ()
         self._state: str | None = None  # last `bridge/state` published
@@ -113,22 +115,35 @@ class MqttBridge:
                 _LOGGER.exception("Reading pass %d, step %s failed", self.tick, name)
                 errors.append(f"{name}: {type(err).__name__}: {err}")
 
-        async def states(*classes: str) -> None:
-            for circuit in await engine.poll_messages(classes):
+        async def states(*classes: str, circuits: list[str] | None = None) -> None:
+            for circuit in await (engine.poll_messages(classes) if circuits is None
+                                  else engine.poll_messages(classes, circuits)):
                 await self.publish_circuit_state(circuit)
 
         async def devices() -> None:
-            if await engine.refresh_devices():
+            checksum = engine.checksum_capability
+            new = await engine.refresh_devices()
+            if new or engine.checksum_capability != checksum:
                 await self.publish_bridge_info()
                 await self.publish_descriptor()
+            self._first_read += [circuit for circuit in new if circuit not in self._first_read]
 
-        async def programs() -> None:
-            for circuit, program_id in await engine.poll_programs():
+        async def programs(circuits: list[str] | None = None) -> None:
+            for circuit, program_id in await (engine.poll_programs() if circuits is None
+                                              else engine.poll_programs(circuits)):
                 await self.publish_program(circuit, program_id)
 
-        async def fault_memory() -> None:
-            for circuit in await engine.poll_faults():
+        async def fault_memory(circuits: list[str] | None = None) -> None:
+            for circuit in await (engine.poll_faults() if circuits is None else engine.poll_faults(circuits)):
                 await self.publish_faults(circuit)
+
+        async def first_read() -> None:
+            # A circuit ebusd became able to read (its scan succeeded late): read it in full now rather than at the
+            # next hourly pass of the settings. What the pass already read comes from ebusd's cache.
+            circuits, self._first_read = self._first_read, []
+            await states("cyclic", "on_demand", circuits=circuits)
+            await programs(circuits)
+            await fault_memory(circuits)
 
         async def clock_broadcast() -> None:
             entry = await engine.sync_clock(periodic=True)
@@ -143,8 +158,12 @@ class MqttBridge:
             if self._due(config.poll_program_interval):
                 await step("settings", lambda: states("on_demand"))
                 await step("programs", programs)
+                if self._due(config.poll_faults_interval):
+                    self._first_read = []  # every present circuit has just been read in full
             if self._due(config.poll_faults_interval):
                 await step("faults", fault_memory)
+            if self._first_read:
+                await step("first read", first_read)
             if engine.clock_due():
                 await step("clock", clock_broadcast)
         finally:
