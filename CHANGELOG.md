@@ -4,7 +4,7 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
-## Unreleased
+## 0.1.11 (2026-12-03)
 
 Reading after a restart into a noisy bus. Found on the bus of the test installation with 0.1.9
 (02/12/2026); 0.1.5 does the same on that bus, and the fix is not specific to 0.1.9.
@@ -23,6 +23,8 @@ Reading after a restart into a noisy bus. Found on the bus of the test installat
   programs and fault memory, instead of at the next hourly pass (up to an hour later).
 - A device whose reads fail on the bus (`SYN received`, `read timeout`) holds back no other: this
   was already so, and a test now keeps it.
+
+There is no bridge 0.1.10: that number went to an add-on that brought back the content of 0.1.8.
 
 ## 0.1.9 (2026-12-02)
 
