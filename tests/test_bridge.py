@@ -139,6 +139,8 @@ class FakeEbusdClient:
         )
 
     async def definitions(self, circuit: str, write: bool = False) -> list[Definition]:
+        if not write:  # ebusd scanned every device it lists and holds its read definitions
+            return [Definition("r", circuit, "Any", "", ())]
         return list(self.defs.get(circuit, []))
 
     async def probe_write(self, telegram: str) -> str:
