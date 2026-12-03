@@ -145,6 +145,9 @@ class WeishauptEngine:
         self.read_error: str | None = None  # the exception of the last reading pass, None when it went through
         self.last_activity = time.monotonic()  # last time the reading loop did something
         self._monotonic: Callable[[], float] = time.monotonic
+        self._devices_asked = time.monotonic()  # last time ebusd was asked for its devices (`devices_due`)
+        # Set by the reading loop for the length of a pass: awaited before each of its reads (see `_poll_read`)
+        self.before_read: Callable[[], Awaitable[None]] | None = None
         self._health_reason: str | None = None
         self._health_since = _now_iso()
 
@@ -211,6 +214,7 @@ class WeishauptEngine:
                 break
 
         self.present_circuits = []
+        self._devices_asked = self._monotonic()
         await self._take_circuits()
         await self._load_definitions()
 
@@ -308,6 +312,7 @@ class WeishauptEngine:
 
     async def refresh_devices(self) -> list[str]:
         """Ask ebusd for its state (signal, devices) and load definitions if any new circuit appears."""
+        self._devices_asked = self._monotonic()
         try:
             self.info = await self.client.info()
         except EbusdConnectionError as err:
@@ -333,6 +338,11 @@ class WeishauptEngine:
             self.ebusd_reachable = False
             return []
         return new_circuits
+
+    def devices_due(self) -> bool:
+        """Whether ebusd was last asked for its devices a minute ago or more (`poll_cyclic_interval`): what the
+        reading loop goes by during a long pass, whose passes it does not count."""
+        return self._monotonic() - self._devices_asked >= self.config.poll_cyclic_interval
 
     def touch(self) -> None:
         """The reading loop is alive (for `reading_stalled`)."""
@@ -433,7 +443,10 @@ class WeishauptEngine:
 
     async def _poll_read(self, circuit: str, name: str, max_age: int) -> tuple[str, ...]:
         """One read of the reading loop: not while a clock broadcast is about to go out. An ebusd that does not
-        answer is marked unreachable and ends the pass (EbusdConnectionError)."""
+        answer is marked unreachable and ends the pass (EbusdConnectionError). `before_read`, when the reading loop
+        set it, comes first."""
+        if self.before_read is not None:
+            await self.before_read()
         await self._bus_free.wait()
         self.last_activity = self._monotonic()
         try:
