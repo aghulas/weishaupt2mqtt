@@ -247,7 +247,8 @@ class WeishauptEngine:
         listed = self._listed_circuits()
         new: list[str] = []
         for circuit in listed:
-            if circuit not in self.present_circuits and await self._readable(circuit):
+            # the broadcasts are defined apart from any device (`broadcast.csv`) and read as before, unasked
+            if circuit not in self.present_circuits and (circuit == "broadcast" or await self._readable(circuit)):
                 self.present_circuits.append(circuit)
                 new.append(circuit)
         waiting = [circuit for circuit in listed if circuit not in self.present_circuits]
@@ -259,7 +260,8 @@ class WeishauptEngine:
         return new
 
     async def _load_definitions(self) -> None:
-        """Take the write definitions ebusd loaded for the present circuits, then probe the checksum."""
+        """Take the write definitions ebusd loaded for the present circuits, then probe the checksum if it is not
+        known yet (a known answer is kept: a probe that fails once must not refuse the writes)."""
         loaded: dict[str, list[Any]] = {}
         for circuit in self.present_circuits:
             try:
@@ -270,7 +272,8 @@ class WeishauptEngine:
                 _LOGGER.debug("Could not load write definitions for %s: %s", circuit, err)
                 loaded[circuit] = []
         self._take_definitions(loaded)
-        await self._probe_checksum()
+        if self.checksum_capability == "unknown":
+            await self._probe_checksum()
 
     async def _probe_checksum(self) -> None:
         """Whether ebusd computes the run-time checksum, without writing to the bus. `unknown` while no write
