@@ -4,6 +4,17 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## Unreleased
+
+- **A circuit ebusd becomes able to read during a long reading pass is taken within a minute**, in
+  the middle of that pass, and read in full at once. 0.1.11 asked ebusd again about the circuits in
+  `circuits_waiting` only between passes, and the first pass reads every setting, program and fault
+  memory: up to a quarter of an hour on a noisy bus. On the test installation (03/12/2026) ebusd
+  had loaded the files of `em1`, `em2` and `em3` ten seconds after the start, and the bridge took
+  them two minutes later, when its first pass ended. While circuits wait, the reading loop now asks
+  ebusd again once a minute before its next read, as the contract already says: `info` and `find`,
+  answered by ebusd itself, nothing sent to the bus. The pass then goes on where it was.
+
 ## 0.1.11 (2026-12-03)
 
 Reading after a restart into a noisy bus. Found on the bus of the test installation with 0.1.9
