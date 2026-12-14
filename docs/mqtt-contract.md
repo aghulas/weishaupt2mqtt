@@ -36,7 +36,7 @@ supervision tools — operates the heating installation exclusively through this
 | `weishaupt/bridge/journal` | pub | no | Audit event for every write attempt (success, refused, failed) |
 | `weishaupt/<circuit>/state` | pub | yes | Latest decoded values of the circuit |
 | `weishaupt/<circuit>/program/<program_id>` | pub | yes | Decoded weekly schedule (`1`–`7`) |
-| `weishaupt/<circuit>/faults` | pub | yes | Ordered fault history and counters (`bc1`, `bc2`) |
+| `weishaupt/<circuit>/faults` | pub | yes | Ordered fault history and counters (`bc1`, `bc2`, `ob`) |
 | `weishaupt/<circuit>/set` | sub | no | Write *End user level* settings on `<circuit>` |
 | `weishaupt/<circuit>/program/<program_id>/set` | sub | no | Write one or more days of a weekly program (*End user level*) |
 | `weishaupt/<circuit>/installer/set` | sub | no | Write *Heating engineer level* settings on `<circuit>` (requires `"confirm": true`) |
@@ -244,7 +244,9 @@ and circulation programs the manager keeps (`em1/dhw`, `em1/circulation`) are th
 **Faults.** Each boiler has a block of `faults`, named by its regulation's `faults`:
 `{id, device, catalogue_ref, history}`. `history.topic` is the boiler's `<circuit>/faults`, whose
 entries carry a code (`F<n>` / `W<n>`); `catalogue_ref` names an entry of `fault_catalogues`, a list
-of `{code, label}` shared by the boilers. There is no `active` block: the bridge publishes no live
+of `{code, label}` shared by the gas boilers. The oil boiler (`ob`, definitions 2.4.0 and later) has
+a `catalogue` of its own in its block instead, `[]` while the definitions carry no list of its codes
+(its codes are not those of the WTC-GB). There is no `active` block: the bridge publishes no live
 fault state. The fault counters of a boiler stay parameters, read in `<circuit>/state`.
 
 **Groups and codes.** `parameters[].group` names an entry of `groups`: a menu of the manual, with
@@ -403,7 +405,7 @@ Example (`weishaupt/fs1/program/heating1`):
 For a shared store (e.g. `weishaupt/fs2/program/heating1`), `"writable": false` and
 `"shared_with": "fs1/heating1"`.
 
-### `weishaupt/<circuit>/faults` (retained, `bc1` / `bc2`)
+### `weishaupt/<circuit>/faults` (retained, `bc1` / `bc2` / `ob`)
 
 The fault memory and the fault counters of a boiler, published again when one of them changed. The
 measured values below are invented for the example:
@@ -446,6 +448,16 @@ measured values below are invented for the example:
   are asked of the device once a day (`faults_cache_age`). For up to that cache age after a new
   fault, the pointer can name a slot whose cached contents are older, which would put a stale entry
   first — to validate on the real bus.
+- **The oil boiler (`ob`, WTC-OB, definitions 2.4.0 and later).** The same payload, with sixteen
+  entries instead of six. Each entry is read as two messages, `FaultHistoryEntry<n>` (number, kind,
+  `operatingphase`, `load`, `burnerruntime`) and `FaultHistoryEntry<n>Values` (`part_of` the first:
+  `combustionchamberpressure`, `divertervalve`, `solenoidvalves`, `supplytemp`, `fluegastemp`,
+  `outsidetemp`, `dhwtemp`, `combustionairtemp`, `startssincelastfault`); their values make one
+  entry. When the second message is not read, the entry is there without its values. `slot` is the
+  entry's number, 1 to 16, and the pointer (`FaultHistoryPointer`) is the number of the most recent
+  one. `operatingphase` takes the names of the oil automat's phase list (`ControlRelease`,
+  `OilPreheating`…), not those of the gas automat. `counters` is `[]`: the oil boiler's counters of
+  F12 and W12 are one message of `ob/state`, `FaultCounters12` (`{"fault": …, "warning": …}`).
 - **Codes.** The descriptor (`bridge/descriptor`, `faults[].history.topic`) names this topic and
   gives the catalogue the codes belong to.
 
@@ -465,7 +477,7 @@ Writes are separated by access level so that both the bridge switches and MQTT b
 |---|---|---|---|---|
 | **1 — User** | *End user level* / *Niveau Utilisateur* | `<circuit>/set`, `<circuit>/program/<id>/set` | `writes_enabled` | none |
 | **2 — Installer (controllers)** | *Heating engineer level* / *Niveau Installateur* (`ka`, `em`, `fs`) | `<circuit>/installer/set` | `writes_enabled` + `installer_writes_enabled` | `"confirm": true` |
-| **3 — Boiler automats** | *Heating engineer level — Parameter level* (`bc1`, `bc2`) | *(none — read-only)* | — | — |
+| **3 — Boiler automats** | *Heating engineer level — Parameter level* (`bc1`, `bc2`, `ob`) | *(none — read-only)* | — | — |
 
 ### End user level settings: `weishaupt/<circuit>/set`
 
@@ -502,7 +514,7 @@ Payload: one or more *Heating engineer level* `<MessageName>: <value>` pairs (e.
   `"status": "confirmation_required"` along with `current`, `requested`, `min`, `max`, and `unit`.
 - Sending an *End user level* setting on `/installer/set` is refused
   (`status: "refused", reason: "wrong_level_topic"`).
-- Boiler automat parameters (`bc1`, `bc2`) are always read-only.
+- Boiler automat parameters (`bc1`, `bc2`, `ob`) are always read-only.
 
 #### Execution sequence per setting
 
