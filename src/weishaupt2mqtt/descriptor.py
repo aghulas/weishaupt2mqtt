@@ -26,8 +26,9 @@ What is built from what:
 - the reading period and the age of what is read: the intervals of the configuration, as the reading loop uses them.
 
 The fault memory of a boiler is a block of `faults`: a `history` read on `<circuit>/faults` (most recent first,
-the reading loop puts it in order from the memory's pointer), and a catalogue of the codes shared by the boilers
-(`fault_catalogues`, from the vendor code list `wtc-gb-faults` or the descriptions of the fault counters). The fault
+the reading loop puts it in order from the memory's pointer), and a catalogue of the codes shared by the gas boilers
+(`fault_catalogues`, from the vendor code list `wtc-gb-faults` or the descriptions of the fault counters); the oil
+boiler (`ob`) has a catalogue of its own in its block, from the lists its history names (none in 2.4.0). The fault
 counters are also values of `<circuit>/state`, and are described there as well. No block has an `active` link, so
 no catalogue entry carries a `value`: the pending fault of the manager (`ka/ErrorStatus`) stays a `state`, until a
 pending-fault value has been seen on a real bus (open point of the spec).
@@ -178,6 +179,17 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
             measured="{c}/SupplyTemp",
             actuators=(("modulation", "{c}/Operation#load"),),  # the burner load (à valider)
             watch=("{c}/ReturnTemp", "{c}/PowerDemand", "{c}/Operation"),
+        ),
+    ),
+    # The oil boiler WTC-OB (definitions 2.4.0 and later) reads its flow and return temperatures; no setpoint and no
+    # burner output are read from it yet (à valider: which register holds the flow setpoint it follows).
+    "oil_boiler": (
+        Loop(
+            id="oil_boiler",
+            kind="heat_generator",
+            label={"en": "Oil boiler", "fr": "Chaudière fioul"},
+            measured="{c}/SupplyTemp",
+            watch=("{c}/ReturnTemp",),
         ),
     ),
 }
@@ -572,12 +584,15 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
         key = spot["parameter"] if isinstance(spot, dict) else spot
         return parameters[key]["read"].get("cadence_s") if key else None
 
-    # The fault memory: a block per present device whose circuit has a fault-history group (the boilers), all
-    # sharing one catalogue of codes. Built only when a catalogue could be read, so `catalogue_ref` leads
-    # somewhere. The reading loop publishes `<circuit>/faults` for these same circuits.
-    fault_history_circuits = {g.circuit for g in model.groups.values() if g.family == "fault_history"} & present
-    fault_catalogue = (faults.catalogue(model, raw_metadata, sorted(fault_history_circuits))
-                       if fault_history_circuits else [])
+    # The fault memory: a block per present device whose circuit has a fault-history group (the boilers). The gas
+    # boilers share one catalogue of codes, given when it could be read, so `catalogue_ref` leads somewhere; the
+    # oil boiler has a catalogue of its own in its block (empty while the definitions carry no list of its codes).
+    # The reading loop publishes `<circuit>/faults` for these same circuits.
+    history_groups = {g.circuit: g for g in model.groups.values() if g.family == "fault_history" and g.circuit in present}
+    fault_history_circuits = set(history_groups)
+    shared_circuits = {c for c, g in history_groups.items() if faults.shares_catalogue(model, raw_metadata, g)}
+    fault_catalogue = (faults.catalogue(model, raw_metadata, sorted(shared_circuits))
+                       if shared_circuits else [])
     fault_blocks: list[dict[str, Any]] = []
 
     regulations: list[dict[str, Any]] = []
@@ -606,12 +621,21 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
         entry["programs"] = followed
         entry["faults"] = []
         circuit = device.circuits[0].circuit
-        if fault_catalogue and circuit in fault_history_circuits:
+        if circuit in shared_circuits and fault_catalogue:
             block_id = f"{device.id}/faults"
             fault_blocks.append({
                 "id": block_id,
                 "device": device.id,
                 "catalogue_ref": faults.CATALOGUE_ID,
+                "history": {"topic": f"{base}/{circuit}/faults"},
+            })
+            entry["faults"] = [block_id]
+        elif circuit in fault_history_circuits and circuit not in shared_circuits:
+            block_id = f"{device.id}/faults"
+            fault_blocks.append({
+                "id": block_id,
+                "device": device.id,
+                "catalogue": faults.own_catalogue(raw_metadata, history_groups[circuit]),
                 "history": {"topic": f"{base}/{circuit}/faults"},
             })
             entry["faults"] = [block_id]
@@ -646,5 +670,6 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
         out["programs"] = program_list
     if fault_blocks:
         out["faults"] = fault_blocks
-        out["fault_catalogues"] = {faults.CATALOGUE_ID: fault_catalogue}
+        if any("catalogue_ref" in block for block in fault_blocks):
+            out["fault_catalogues"] = {faults.CATALOGUE_ID: fault_catalogue}
     return out
