@@ -377,6 +377,23 @@ class Model:
         model.setting_entities = _setting_entities(model)
         return model
 
+    def current_key(self, key: str) -> str | None:
+        """The key of a message by its key now, or by the key it had before a release renamed it (`renamed_from`):
+        `fs1/HolidayStartThird` is `fs1/HolidayStartYear` from 3.0.0 on. None for a key the metadata does not know.
+        A key that names a message now is that message, whatever another one was called before."""
+        if key in self.messages:
+            return key
+        return next((m.key for m in self.messages.values() if m.renamed_from == key), None)
+
+    def fallbacks(self, message: Message) -> tuple[str, ...]:
+        """Where else to read a message when ebusd does not know it (`ERR: element not found`): ebusd runs
+        definitions older than the metadata. Its former key (`renamed_from`, same values). Read by position,
+        published under the names of the metadata."""
+        out: list[str] = []
+        if message.renamed_from and message.renamed_from not in self.messages:
+            out.append(message.renamed_from)
+        return tuple(out)
+
     def device_of(self, message: Message) -> Device:
         return self.devices[message.device]
 

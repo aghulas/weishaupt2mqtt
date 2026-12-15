@@ -467,6 +467,21 @@ class WeishauptEngine:
             self.ebusd_reachable = False
             raise
 
+    async def _read_message(self, msg: Message, max_age: int) -> tuple[str, ...]:
+        """A read of the reading loop for `msg`, by its name; when ebusd does not know that name (it runs older
+        definitions than the metadata), where the message was read before (`Model.fallbacks`: its former name, or
+        the broadcast it was decoded as). The values are taken by position under the names of the metadata."""
+        try:
+            return await self._poll_read(msg.circuit, msg.name, max_age)
+        except EbusdNotFound:
+            for key in self.model.fallbacks(msg):
+                circuit, name = key.split("/", 1)
+                try:
+                    return await self._poll_read(circuit, name, max_age)
+                except EbusdNotFound:
+                    continue
+            raise
+
     async def poll_messages(self, poll_classes: tuple[str, ...], circuits: list[str] | None = None) -> list[str]:
         """Poll messages matching `poll_classes` across present circuits (or `circuits` of them). Returns changed
         circuits."""
@@ -488,7 +503,7 @@ class WeishauptEngine:
                         max_age = int(self.config.poll_cyclic_interval)
                     else:
                         max_age = int(self.config.poll_program_interval)
-                    raw = await self._poll_read(circuit, msg.name, max_age)
+                    raw = await self._read_message(msg, max_age)
                 except (EbusdNoData, EbusdNotFound):
                     continue
                 except EbusdConnectionError:
@@ -665,8 +680,15 @@ class WeishauptEngine:
         confirm: bool = False,
         correlation_id: str | None = None,
     ) -> dict[str, Any]:
-        """Execute a guarded setting write according to docs/mqtt-contract.md."""
-        key = f"{circuit}/{name}"
+        """Execute a guarded setting write according to docs/mqtt-contract.md. A setting named by the name it had
+        before a release renamed it (`renamed_from`) is the setting of its name now: `target` gives that name, and
+        `requested_as` the name of the command."""
+        asked = name
+        key = self.model.current_key(f"{circuit}/{name}") or f"{circuit}/{name}"
+        if key.split("/", 1)[0] == circuit:
+            name = key.split("/", 1)[1]
+        else:
+            key = f"{circuit}/{name}"
         base: dict[str, Any] = {
             "timestamp": _now_iso(),
             "correlation_id": correlation_id,
@@ -675,6 +697,8 @@ class WeishauptEngine:
             "target": name,
             "requested": requested,
         }
+        if asked != name:
+            base["requested_as"] = asked
 
         msg = self.model.messages.get(key)
         if msg is None:
@@ -956,10 +980,11 @@ class WeishauptEngine:
             for item in targets:
                 if "/" not in str(item):
                     continue
-                circuit, msg_name = str(item).split("/", 1)
-                msg = self.model.messages.get(f"{circuit}/{msg_name}")
+                key = self.model.current_key(str(item))  # a former name (`renamed_from`) is the message of now
+                msg = self.model.messages.get(key) if key else None
                 if msg is None:
                     continue
+                circuit, msg_name = msg.circuit, msg.name
                 try:
                     raw = await self.client.read_from_bus(circuit, msg_name)
                 except EbusdError:

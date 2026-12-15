@@ -246,18 +246,24 @@ def pointer(*tokens: str) -> str:
     return "".join("/" + token.replace("~", "~0").replace("/", "~1") for token in tokens)
 
 
-def point(key: str, parameters: dict[str, dict[str, Any]]) -> str | dict[str, str] | None:
+def point(key: str, parameters: dict[str, dict[str, Any]], model: Model | None = None) -> str | dict[str, str] | None:
     """A loop or watch point from a resolved text: `<circuit>/<Message>` is a whole parameter (a key of
     `parameters`), `<circuit>/<Message>#<field>` one of its fields. Returns the JSON the format takes (a string,
     or `{parameter, field}`) when the value is described, None otherwise: the parameter must be there, and a
-    field must be one the parameter shows."""
+    field must be one the parameter shows. With `model`, a point written with a name a release renamed
+    (`renamed_from` on the message or on the field) is the value of its name now: `LOOPS` does not lose it."""
     parameter, _, field = key.partition("#")
+    if model is not None and parameter not in parameters:
+        parameter = model.current_key(parameter) or parameter
     described = parameters.get(parameter)
     if described is None:
         return None
     if not field:
         return parameter
-    return {"parameter": parameter, "field": field} if any(f["name"] == field for f in described["fields"]) else None
+    names = {f["name"] for f in described["fields"]}
+    if field not in names and model is not None and parameter in model.messages:
+        field = next((f.name for f in model.messages[parameter].fields if f.renamed_from == field), field)
+    return {"parameter": parameter, "field": field} if field in names else None
 
 
 def split_vendor_code(label: dict[str, str]) -> tuple[str | None, dict[str, str]]:
@@ -569,7 +575,7 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
         loops += [(device, loop, members[loop.id], followed[loop.id]) for loop in own]
 
     def known(key: str | None) -> str | dict[str, str] | None:
-        return point(key, parameters) if key is not None else None
+        return point(key, parameters, model) if key is not None else None
 
     # The links between two names of one value, and to where a value is kept: named only when the target is
     # described (the parameter is read on the bus). `same_as` on `em1/…` points at the manager's own `ka/…`.
@@ -601,7 +607,7 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
             continue
         measured = known(loop.measured)
         actuators = [{"role": role, **(spot if isinstance(spot, dict) else {"parameter": spot})}
-                     for role, raw in loop.actuators if (spot := point(raw, parameters)) is not None]
+                     for role, raw in loop.actuators if (spot := point(raw, parameters, model)) is not None]
         entry: dict[str, Any] = {
             "id": loop.id,
             "device": device.id,
@@ -615,7 +621,7 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
         cadence = cadence_of(measured)
         if cadence is not None:
             entry["cadence_s"] = cadence  # the period of the measured value; a setting is read far less often
-        watch = [spot for raw in loop.watch if (spot := point(raw, parameters)) is not None]
+        watch = [spot for raw in loop.watch if (spot := point(raw, parameters, model)) is not None]
         entry["watch"] = watch  # the points of a device that is there
         entry["parameters"] = members
         entry["programs"] = followed
