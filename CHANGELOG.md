@@ -4,7 +4,10 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
-## Unreleased
+## 0.1.12 (2026-12-15)
+
+A circuit that becomes readable during a long reading pass, and the oil boiler WTC-OB of the
+definitions 2.4.0.
 
 - **A circuit ebusd becomes able to read during a long reading pass is taken within a minute**, in
   the middle of that pass, and read in full at once. 0.1.11 asked ebusd again about the circuits in
@@ -14,6 +17,25 @@ release. What a published version does differently from the contract is kept in
   them two minutes later, when its first pass ended. While circuits wait, the reading loop now asks
   ebusd again once a minute before its next read, as the contract already says: `info` and `find`,
   answered by ebusd itself, nothing sent to the bus. The pass then goes on where it was.
+- **The oil boiler WTC-OB is read, as circuit `ob`, like the gas boilers, and never written.**
+  The definitions 2.4.0 add the oil automat WTC-OB (device type `oil_boiler`) at address `08`, the
+  address of the first gas boiler; ebusd loads the file of one or the other by what the device
+  reports. The bridge now reads the circuit of the file ebusd loaded at a shared address: an oil
+  boiler is read as `ob`, not `bc1`, and an installation of gas boilers no longer lists `ob` under
+  `circuits_waiting` (the bridge 0.1.11 did with the definitions 2.4.0, as the add-on 0.1.12 bundles
+  them).
+  - `ob/faults`: the fault memory of the oil boiler, sixteen entries read as two messages each
+    (`FaultHistoryEntry<n>` and `FaultHistoryEntry<n>Values`), the most recent first by its pointer.
+    An entry whose second message is not read is there without its values. `counters` is `[]`: the
+    counters of F12 and W12 are one message of `ob/state`, `FaultCounters12`.
+  - Descriptor: an `oil_boiler` regulation (flow temperature measured, return watched) with a block
+    of faults whose catalogue is its own, `[]` while the definitions carry no list of the oil
+    boiler's codes.
+  - Writes: the boiler circuits are those of the device types `boiler` and `oil_boiler`, `bc1`,
+    `bc2` and `ob`; nothing is sent to them, whatever the switches.
+  - Tested on a simulated ebusd answering from the fixtures of the definitions 2.4.0 (the oil
+    boiler's are reads of a third-party installation), and on the test installation (gas boilers)
+    with the same metadata. Not run against an oil boiler on a bus.
 
 ## 0.1.11 (2026-12-03)
 

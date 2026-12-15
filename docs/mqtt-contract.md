@@ -640,7 +640,7 @@ intended interface; until one side is changed, clients should expect the followi
 
 ### Where 0.1.11 differs from this contract
 
-Found on the bus of the test installation (2026-12-03). Corrected in the next version.
+Found on the bus of the test installation (2026-12-03). Corrected in 0.1.12.
 
 - **`circuits_waiting` is asked again each minute only between reading passes.** During the first
   pass, which reads every setting, program and fault memory (up to a quarter of an hour on a noisy
