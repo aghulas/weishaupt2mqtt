@@ -631,6 +631,14 @@ class WeishauptEngine:
                 changed.append(circuit)
         return changed
 
+    @staticmethod
+    def _choices(spec: WriteSpec) -> dict[str, Any]:
+        """What a setting takes, for a result: `values`, the ebusd names of its value list in the order of their raw
+        values (`ConstantFlow`, `Outside`… from the definitions 3.0.0), or `min` and `max` for a number."""
+        if spec.values is not None:
+            return {"values": [spec.values[raw] for raw in sorted(spec.values)]}
+        return {"min": spec.minimum, "max": spec.maximum}
+
     def _resolve_requested_value(self, spec: WriteSpec, value: Any) -> float:
         """Normalize a JSON value (number or value-list name) into the float expected by `WriteSpec`."""
         if spec.values is not None:
@@ -639,19 +647,31 @@ class WeishauptEngine:
                 for raw, name in spec.values.items():
                     if name.lower() == target_name:
                         return float(raw)
-                raise WriteRefused("out_of_range", value=value, minimum=min(spec.values), maximum=max(spec.values))
+                raise WriteRefused("out_of_range", value=value, **self._ends(spec))
             if isinstance(value, str):
                 for raw, name in spec.values.items():
                     if name == value or name.lower() == value.lower():
                         return float(raw)
-                raise WriteRefused("invalid_payload", reason=f"unknown value {value!r} for {spec.name}")
-            if isinstance(value, (int, float)) and int(value) in spec.values:
+                raise WriteRefused("invalid_payload",
+                                   reason=f"unknown value {value!r} for {spec.name}, one of {self._names(spec)}")
+            # the raw value of an entry is still taken (a client of the definitions 2.x wrote ControlVariation so)
+            if isinstance(value, (int, float)) and value == int(value) and int(value) in spec.values:
                 return float(int(value))
-            raise WriteRefused("out_of_range", value=value, minimum=min(spec.values), maximum=max(spec.values))
+            raise WriteRefused("out_of_range", value=value, **self._ends(spec))
 
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise WriteRefused("invalid_payload", reason=f"expected number for {spec.name}, got {value!r}")
         return float(value)
+
+    @staticmethod
+    def _names(spec: WriteSpec) -> str:
+        return ", ".join(spec.values[raw] for raw in sorted(spec.values or {}))
+
+    @staticmethod
+    def _ends(spec: WriteSpec) -> dict[str, str]:
+        """The first and the last entry of a value list, by name, for the text of `out_of_range`."""
+        raws = sorted(spec.values or {})
+        return {"minimum": spec.values[raws[0]], "maximum": spec.values[raws[-1]]} if raws and spec.values else {}
 
     def _telegram_for(self, spec: WriteSpec, value: float) -> str:
         if self.checksum_capability == "present":
@@ -741,8 +761,7 @@ class WeishauptEngine:
                     "status": "confirmation_required",
                     "reason": "regulation_setting_requires_confirm",
                     "current": current_cached,
-                    "min": spec.minimum,
-                    "max": spec.maximum,
+                    **self._choices(spec),
                     "unit": spec.unit,
                 }
 
