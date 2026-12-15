@@ -45,7 +45,8 @@ change takes the second number. With the definitions 2.x the topics and payloads
   of `min` and `max`; a fraction is no longer taken as the entry of its whole part.
 - Tested on a simulated ebusd answering from the fixtures of the definitions 3.0.0 (the assets of
   the pre-release weishaupt-3.0.0) and of 2.4.0, and checked with a dry build of 3.0.1 (German and
-  Dutch labels added, taken as they are); not run on a bus with 3.x.
+  Dutch labels added, taken as they are; the heating curves, `curve_formulas` and `curves`, passed
+  on `bridge/metadata` as they are); not run on a bus with 3.x.
 - **The names of the regulations in the descriptor**, the only labels the bridge writes itself, have
   German and Dutch beside English and French, with the terms of the definitions (`Heizkreis`,
   `Stookkring`, `Kaskadenmanager`, `Cascademanager`…). Each is given in every language the metadata
