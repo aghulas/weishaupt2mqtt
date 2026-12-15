@@ -22,7 +22,7 @@ from .ebusd import (
     EbusdNotFound,
 )
 from .guard import WriteGuard, WriteRefused
-from .model import Field, Message, Model, loaded_circuits
+from .model import ACCEPTED_DEFINITIONS, Field, Message, Model, accepts, loaded_circuits
 from .programs import (
     DayError,
     Program,
@@ -111,6 +111,10 @@ class WeishauptEngine:
         self.client = client or EbusdClient(config.ebusd_host, config.ebusd_port, timeout=config.ebusd_timeout)
         self.raw_metadata: dict[str, Any] = json.loads(Path(config.metadata_path).read_text(encoding="utf-8"))
         self.model: Model = Model.from_dict(self.raw_metadata)
+        if not accepts(self.model.version):
+            (first, beyond) = ACCEPTED_DEFINITIONS
+            _LOGGER.warning("The metadata is of the definitions %s; this bridge is made for %s to before %s",
+                            self.model.version, ".".join(map(str, first)), ".".join(map(str, beyond)))
         self.boiler_circuits: frozenset[str] = BOILER_CIRCUITS | {
             c.circuit for d in self.model.devices.values() if d.type in BOILER_TYPES for c in d.circuits}
 

@@ -34,11 +34,26 @@ METADATA_FILE = Path(__file__).parent / "metadata.json"
 # breaking changes bump the first number.
 # 2.0 scales one value: SwitchOnRuntime is in minutes with a negative divisor (-15: ebusd multiplies, value = raw x 15,
 # see WriteSpec.multiplier); the schema stays 1 and nothing else changes.
-ACCEPTED_DEFINITIONS = ">=0.6.0, <3.0"
+# 3.0 keeps schema 1 and renames or retypes: ControlVariation of the room units becomes a value list (written by
+# name), the holiday years become HolidayStartYear / HolidayEndYear (`renamed_from` on the message), and the status
+# the boiler status broadcast (`broadcast/KaStatus`) carried is decoded as a message of its own device where one sends
+# it: `ka/Status` under a system manager, with four fields renamed, and `ob/Status` on an oil boiler.
+# The bridge reads 2.x and 3.x metadata alike: what changes is in the metadata it is given.
+ACCEPTED_DEFINITIONS = (0, 6), (4, 0)  # first version accepted, first version no longer accepted
 
 ON_OFF = {"0": "off", "1": "on"}
 NAME_SEPARATOR = " – "
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+def accepts(version: str) -> bool:
+    """Whether this bridge reads the metadata of this definitions release (`ACCEPTED_DEFINITIONS`)."""
+    try:
+        parts = tuple(int(part) for part in version.split(".")[:2])
+    except ValueError:
+        return False
+    first, beyond = ACCEPTED_DEFINITIONS
+    return first <= parts < beyond
 
 
 def slug(text: str) -> str:
