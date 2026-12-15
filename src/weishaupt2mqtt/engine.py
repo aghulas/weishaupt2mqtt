@@ -486,11 +486,12 @@ class WeishauptEngine:
         """Poll messages matching `poll_classes` across present circuits (or `circuits` of them). Returns changed
         circuits."""
         changed: list[str] = []
+        superseded = self.model.superseded(self.present_circuits)  # left empty by ebusd here: not read
         for circuit in self._of_present(circuits):
             circuit_state = self.states.setdefault(circuit, {})
             circuit_changed = False
             for msg in self.model.messages.values():
-                if msg.circuit != circuit:
+                if msg.circuit != circuit or msg.key in superseded:
                     continue
                 if msg.kind == "program_slot" or msg.family == "fault_history":
                     continue

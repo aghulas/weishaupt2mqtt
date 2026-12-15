@@ -134,8 +134,10 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
             setpoint="ka/HeatDemandTemp",  # the system setpoint, from the demands of the circuits: no setting
             measured="ka/DeCoupleTemp",  # sensor B22, hydraulic separator or secondary side of the exchanger
             actuators=(("modulation", "ka/ModulationStatus"),),  # the burner modulation the manager asks for (à valider)
+            # `ka/Status`: the status the manager broadcasts (definitions 3.0.0 and later; before, `broadcast/KaStatus`)
             watch=("ka/Boiler1Status", "ka/Boiler1Power", "ka/Boiler2Status", "ka/Boiler2Power", "ka/ErrorStatus",
-                   "ka/OutsideTemp", "bc1/SupplyTemp", "bc1/ReturnTemp", "bc2/SupplyTemp", "bc2/ReturnTemp"),
+                   "ka/OutsideTemp", "bc1/SupplyTemp", "bc1/ReturnTemp", "bc2/SupplyTemp", "bc2/ReturnTemp",
+                   "ka/Status"),
             circuits=("ka",),
             menus=("process", "boilers", "cascade", "separator", "buffer"),
         ),
@@ -182,14 +184,17 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
         ),
     ),
     # The oil boiler WTC-OB (definitions 2.4.0 and later) reads its flow and return temperatures; no setpoint and no
-    # burner output are read from it yet (à valider: which register holds the flow setpoint it follows).
+    # burner output are read from it yet (à valider: which register holds the flow setpoint it follows). From the
+    # definitions 3.0.0 its status broadcast is `{c}/Status` (operating phase, flame, solenoid valves, cutoff, load,
+    # flow setpoint), followed here; its `supplysettemp` and `load` are not taken as setpoint and actuator until
+    # they are compared with the boiler's own display.
     "oil_boiler": (
         Loop(
             id="oil_boiler",
             kind="heat_generator",
             label={"en": "Oil boiler", "fr": "Chaudière fioul"},
             measured="{c}/SupplyTemp",
-            watch=("{c}/ReturnTemp",),
+            watch=("{c}/ReturnTemp", "{c}/Status"),
         ),
     ),
 }
@@ -541,10 +546,14 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
     program_list: list[dict[str, Any]] = []
     loops: list[tuple[Device, Loop, list[str], list[str]]] = []  # device, loop, its parameters, its programs
     # A device is described when one of its circuits answers and the reading loop publishes one of its values.
-    # Its parameters come first, for all the devices: a loop may follow a value of another device.
+    # Its parameters come first, for all the devices: a loop may follow a value of another device. A broadcast
+    # message ebusd leaves empty here (`broadcast/KaStatus` beside a system manager or an oil boiler, definitions
+    # 3.0.0) is not read, and not described: the message that takes it over is, on its device.
+    superseded = model.superseded(present)
     for device in model.devices.values():
         circuits = {c.circuit for c in device.circuits} & present
-        messages = [m for m in model.messages.values() if m.circuit in circuits and _published(m)]
+        messages = [m for m in model.messages.values()
+                    if m.circuit in circuits and _published(m) and m.key not in superseded]
         if not messages:
             continue
         devices.append({

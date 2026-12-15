@@ -37,9 +37,27 @@ METADATA_FILE = Path(__file__).parent / "metadata.json"
 # 3.0 keeps schema 1 and renames or retypes: ControlVariation of the room units becomes a value list (written by
 # name), the holiday years become HolidayStartYear / HolidayEndYear (`renamed_from` on the message), and the status
 # the boiler status broadcast (`broadcast/KaStatus`) carried is decoded as a message of its own device where one sends
-# it: `ka/Status` under a system manager, with four fields renamed, and `ob/Status` on an oil boiler.
+# it: `ka/Status` under a system manager, with four fields renamed, and `ob/Status` on an oil boiler (`SUPERSEDED`).
 # The bridge reads 2.x and 3.x metadata alike: what changes is in the metadata it is given.
 ACCEPTED_DEFINITIONS = (0, 6), (4, 0)  # first version accepted, first version no longer accepted
+# A broadcast message that the definitions decode as a message of a device on an installation where that device is
+# there: ebusd then fills the device's message and leaves the broadcast one empty. Not a rename (`renamed_from`
+# cannot say it: the broadcast message is still the one of a boiler without a system manager), so it is held here.
+# Each entry: broadcast key -> the messages that take it over, each with its own fields.
+SUPERSEDED: dict[str, tuple[str, ...]] = {
+    "broadcast/KaStatus": ("ka/Status", "ob/Status"),
+}
+# The fields of `broadcast/KaStatus` that `ka/Status` names otherwise (definitions 3.0.0): the same bits and bytes,
+# named for what the system manager sends in them. The other fields keep their names. Under a system manager, an
+# ebusd that runs definitions before 3.0.0 decodes the manager's status as `broadcast/KaStatus`: the bridge then
+# reads it there for `ka/Status` (`Model.fallbacks`), field by field in this order, which this table vouches for.
+KASTATUS_FIELDS_UNDER_MANAGER = {
+    "flame": "boilerdemand",
+    "dhwpump": "dhwload",
+    "supplytemp": "decoupletemp",
+    "supplysettemp": "heatdemandtemp",
+}
+TAKEN_OVER_UNDER_MANAGER = ("ka/Status", "broadcast/KaStatus", KASTATUS_FIELDS_UNDER_MANAGER)
 
 ON_OFF = {"0": "off", "1": "on"}
 NAME_SEPARATOR = " – "
@@ -385,13 +403,29 @@ class Model:
             return key
         return next((m.key for m in self.messages.values() if m.renamed_from == key), None)
 
+    def superseded(self, circuits: set[str] | list[str]) -> set[str]:
+        """The broadcast messages ebusd leaves empty on this installation (`SUPERSEDED`): those another message of
+        the metadata takes over, on a circuit that is there. Empty with metadata before 3.0.0, which has none of
+        the messages that take over."""
+        present = set(circuits)
+        return {key for key, takers in SUPERSEDED.items() if key in self.messages
+                and any(t in self.messages and self.messages[t].circuit in present for t in takers)}
+
     def fallbacks(self, message: Message) -> tuple[str, ...]:
         """Where else to read a message when ebusd does not know it (`ERR: element not found`): ebusd runs
-        definitions older than the metadata. Its former key (`renamed_from`, same values). Read by position,
-        published under the names of the metadata."""
+        definitions older than the metadata. Its former key (`renamed_from`, same values), and for `ka/Status`
+        the status broadcast an older ebusd decodes it as (`TAKEN_OVER_UNDER_MANAGER`), when its fields line up
+        with those of `ka/Status`. Read by position, published under the names of the metadata."""
         out: list[str] = []
         if message.renamed_from and message.renamed_from not in self.messages:
             out.append(message.renamed_from)
+        key, broadcast, renamed = TAKEN_OVER_UNDER_MANAGER
+        if message.key == key and broadcast in self.messages:
+            theirs = self.messages[broadcast].fields
+            if len(theirs) == len(message.fields) and all(
+                    renamed.get(t.name, t.name) == o.name and t.type == o.type and t.skip == o.skip
+                    for t, o in zip(theirs, message.fields)):
+                out.append(broadcast)
         return tuple(out)
 
     def device_of(self, message: Message) -> Device:
