@@ -33,6 +33,9 @@ class MqttBridge:
         self._state: str | None = None  # last `bridge/state` published
         self._info: str | None = None  # last `bridge/info` published
         self._descriptor: str | None = None  # last `bridge/descriptor` published ("" when it was cleared)
+        self._stated: set[str] = set()  # circuits whose `<circuit>/state` was published on this connection
+        # `<circuit>/state` retained by the broker from an earlier run, while this connection has not published it
+        self._retained: dict[str, dict[str, Any]] = {}
 
     def topic(self, suffix: str) -> str:
         return f"{self.base}/{suffix.lstrip('/')}"
@@ -43,10 +46,14 @@ class MqttBridge:
             self.topic("+/set"),
             self.topic("+/installer/set"),
             self.topic("+/program/+/set"),
+            # the retained states of an earlier run, to take out what they hold under a former name
+            self.topic("+/state"),
         ]
 
     async def publish_startup(self) -> None:
         self._state = self._info = self._descriptor = None
+        self._stated = set()
+        self._retained = {}
         await self.publish_health()
         await self.pub.publish(
             self.topic("bridge/metadata"),
@@ -144,6 +151,9 @@ class MqttBridge:
             await states("cyclic", "on_demand", circuits=circuits)
             await programs(circuits)
             await fault_memory(circuits)
+            # a device there now can make a broadcast message of an earlier run's state superseded
+            for circuit in list(self._retained):
+                await self.clean_retained(circuit)
 
         reader = asyncio.current_task()
         looking = False  # `look_again` is at work: its own reads must not start it again
@@ -215,6 +225,8 @@ class MqttBridge:
     async def publish_circuit_state(self, circuit: str) -> None:
         state = self.engine.states.get(circuit)
         if state is not None:
+            self._stated.add(circuit)
+            self._retained.pop(circuit, None)
             await self.pub.publish(
                 self.topic(f"{circuit}/state"),
                 json.dumps(state, ensure_ascii=False),
@@ -242,6 +254,39 @@ class MqttBridge:
                 qos=0,
             )
 
+    async def clean_retained(self, circuit: str) -> None:
+        """Republish the retained state of an earlier run without the keys under a name the metadata no longer gives
+        them (`Model.former_names`), every other key as it was. A device whose reads fail keeps its retained state;
+        what it holds under `HolidayStartThird`, or a `broadcast/KaStatus` that `ka/Status` or `ob/Status` takes
+        over, is not shown as current next to the values under their new names."""
+        state = self._retained.get(circuit)
+        if state is None or circuit in self._stated:
+            return
+        stale = self.engine.model.former_names(circuit, state, self.engine.present_circuits)
+        if not stale:
+            return
+        for name in stale:
+            message, _, fld = name.partition(".")
+            if fld:
+                state[message] = {k: v for k, v in state[message].items() if k != fld}
+            else:
+                state.pop(message, None)
+        _LOGGER.info("Retained %s/state of an earlier run: former names taken out: %s", circuit, ", ".join(stale))
+        await self.pub.publish(self.topic(f"{circuit}/state"), json.dumps(state, ensure_ascii=False), retain=True, qos=0)
+
+    async def _retained_state(self, circuit: str, raw_payload: str | bytes) -> None:
+        # Never answered: a state is not a command. Only a state this connection has not published is looked at.
+        if circuit == "bridge" or circuit in self._stated:
+            return
+        text = raw_payload.decode("utf-8", errors="replace") if isinstance(raw_payload, bytes) else raw_payload
+        try:
+            state = json.loads(text) if text else None
+        except ValueError:
+            return
+        if isinstance(state, dict):
+            self._retained[circuit] = state
+            await self.clean_retained(circuit)
+
     async def handle_message(self, topic: str, raw_payload: str | bytes) -> None:
         """Handle an incoming MQTT command. No exception of a handler leaves this method (only a failure of the
         MQTT connection does): it is logged and answered as `status: "error", reason: "internal_error"`."""
@@ -265,6 +310,9 @@ class MqttBridge:
             return
         rel = topic[len(prefix):]
         parts = rel.split("/")
+        if len(parts) == 2 and parts[1] == "state":
+            await self._retained_state(parts[0], raw_payload)
+            return
 
         text = raw_payload.decode("utf-8", errors="replace") if isinstance(raw_payload, bytes) else raw_payload
         try:
@@ -390,6 +438,14 @@ class _AiomqttAdapter:
         await self._client.publish(topic, payload=payload, retain=retain, qos=qos)
 
 
+def _refused(granted: Any) -> bool:
+    """Whether a SUBACK refuses the subscription (reason code 0x80 or above, MQTT 3.1.1 and 5)."""
+    try:
+        return any(int(getattr(code, "value", code)) >= 0x80 for code in granted)
+    except (TypeError, ValueError):
+        return False
+
+
 async def run_forever(config: Config) -> None:
     """Connect to ebusd and MQTT broker and run polling + command loops."""
     import aiomqtt
@@ -417,7 +473,18 @@ async def run_forever(config: Config) -> None:
                 bridge = MqttBridge(config, engine, _AiomqttAdapter(client))
                 bridge.transport_errors = (aiomqtt.MqttError,)
                 for sub in bridge.subscriptions():
-                    await client.subscribe(sub, qos=1)
+                    if sub != bridge.topic("+/state"):
+                        await client.subscribe(sub, qos=1)
+                        continue
+                    # Only to clean the retained states of an earlier run: a broker that refuses it leaves them as
+                    # they are, and the bridge goes on.
+                    try:
+                        granted = await client.subscribe(sub, qos=1)
+                    except aiomqtt.MqttError as err:
+                        _LOGGER.warning("No subscription to %s (%s): retained states left as they are", sub, err)
+                    else:
+                        if _refused(granted):
+                            _LOGGER.warning("The broker refused %s: retained states left as they are", sub)
                 await bridge.publish_startup()
 
                 async def listen() -> None:

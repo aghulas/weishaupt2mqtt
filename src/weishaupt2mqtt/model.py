@@ -411,6 +411,29 @@ class Model:
         return {key for key, takers in SUPERSEDED.items() if key in self.messages
                 and any(t in self.messages and self.messages[t].circuit in present for t in takers)}
 
+    def former_names(self, circuit: str, state: dict[str, Any], circuits: set[str] | list[str]) -> list[str]:
+        """The keys of a `<circuit>/state` object (`Message`, or `Message.field`) that hold a value under a name the
+        metadata no longer gives it: a message renamed (`renamed_from`), a field renamed (`renamed_from`, and the
+        four `ka/Status` fields `KASTATUS_FIELDS_UNDER_MANAGER` names), a broadcast message another one takes over
+        on this installation (`superseded`). Every other key is left alone, a message the metadata no longer knows
+        included: only what this metadata publishes under another name is named."""
+        out: list[str] = []
+        superseded = self.superseded(circuits)
+        for name, value in state.items():
+            key = f"{circuit}/{name}"
+            if key in superseded or (key not in self.messages and self.current_key(key) is not None):
+                out.append(name)
+                continue
+            message = self.messages.get(key)
+            if message is None or not isinstance(value, dict):
+                continue
+            now = {f.name for f in message.fields}
+            former = {f.renamed_from for f in message.fields if f.renamed_from}
+            if key == TAKEN_OVER_UNDER_MANAGER[0]:
+                former |= {old for old, new in TAKEN_OVER_UNDER_MANAGER[2].items() if new in now}
+            out += [f"{name}.{f}" for f in value if f in former and f not in now]
+        return out
+
     def fallbacks(self, message: Message) -> tuple[str, ...]:
         """Where else to read a message when ebusd does not know it (`ERR: element not found`): ebusd runs
         definitions older than the metadata. Its former key (`renamed_from`, same values), and for `ka/Status`
