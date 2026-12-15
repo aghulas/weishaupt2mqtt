@@ -160,6 +160,28 @@ class Definitions3Case(unittest.IsolatedAsyncioTestCase):
         self.assertIn("ka/Status", cascade["watch"])
         self.assertIn("ka/Status", cascade["parameters"])
 
+    async def test_kastatus_heard_before_the_manager_is_read_goes(self) -> None:
+        """A start into a noisy bus: ebusd hears the manager's status before its scan has loaded the manager's file,
+        and decodes it as `broadcast/KaStatus`. Once `ka` is readable, `KaStatus` leaves `broadcast/state`."""
+        config = Config(metadata_path=METADATA, base_topic=BASE)
+        bus = Ebusd3(self.model, REFERENCE)
+        bus.recorded["broadcast/KaStatus"] = bus.recorded["ka/Status"]
+        bus.circuits.discard("ka")  # listed, not readable yet
+        engine = WeishauptEngine(config, client=bus)  # type: ignore[arg-type]
+        await engine.start()
+        self.assertIn("ka", engine.waiting_circuits)
+        pub = FakePublisher()
+        bridge = MqttBridge(config, engine, pub)
+        await bridge.publish_startup()
+        await bridge.poll_pass()
+        self.assertIn("KaStatus", pub.last(f"{BASE}/broadcast/state"))
+        bus.circuits.add("ka")
+        await engine.refresh_devices()
+        for circuit in await engine.poll_messages(("passive",)):
+            await bridge.publish_circuit_state(circuit)
+        self.assertNotIn("KaStatus", pub.last(f"{BASE}/broadcast/state"))
+        self.assertIn("Status", pub.last(f"{BASE}/ka/state"))
+
     async def test_boiler_without_manager_keeps_kastatus(self) -> None:
         """A gas boiler alone on its bus: the status broadcast stays `broadcast/KaStatus`, fields as before."""
         bus, pub, engine, _ = await self._bridge({"08": "08.w.bc1.SW1104"})

@@ -491,7 +491,13 @@ class WeishauptEngine:
             circuit_state = self.states.setdefault(circuit, {})
             circuit_changed = False
             for msg in self.model.messages.values():
-                if msg.circuit != circuit or msg.key in superseded:
+                if msg.circuit != circuit:
+                    continue
+                if msg.key in superseded:
+                    # read before the device that takes it over was there (ebusd had not loaded its file yet): the
+                    # value stops here, it must not stay beside the message that replaces it
+                    if circuit_state.pop(msg.name, None) is not None:
+                        circuit_changed = True
                     continue
                 if msg.kind == "program_slot" or msg.family == "fault_history":
                     continue
