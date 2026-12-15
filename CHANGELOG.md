@@ -10,7 +10,8 @@ Reads the definitions 3.x (load 3.0.1 or later; 3.0.0 is a pre-release with the 
 and keeps reading 2.x. A minor version: with the definitions 3.x the payloads of `<circuit>/state`
 change (keys renamed, a number becomes a name, the status broadcast moves), and before 1.0 such a
 change takes the second number. With the definitions 2.x the topics and payloads are those of
-0.1.12, but for the results of a value-list setting and of `refresh` (below).
+0.1.12, but for the results of a value-list setting, of `refresh`, and of `NaN` or `Infinity` given
+as a value (below).
 
 - **Definitions 3.x accepted** (0.6.0 up to, not including, 4.0.0). What a client sees change with
   them is in the contract, *With the definitions 3.0.0 and later*:
@@ -44,6 +45,9 @@ change takes the second number. With the definitions 2.x the topics and payloads
 - **`refresh` reads as the reading loop does**, by a former name where ebusd runs older
   definitions, and names each item it could not read in `not_refreshed` (`invalid_payload`,
   `unknown_message`, `read_failed`) instead of leaving it out without a word.
+- **`NaN`, `Infinity` and a whole number too large for a float as the value of a setting** are
+  refused as `out_of_range`, with `NaN` and `Infinity` given back as text in the result; 0.1.12
+  answered `internal_error` (nothing was sent either way).
 - **Results of a value-list setting:** `confirmation_required` gives `values` (the names) instead
   of `min` and `max`; a fraction is no longer taken as the entry of its whole part.
 - Tested on a simulated ebusd answering from the fixtures of the definitions 3.0.0 (the assets of

@@ -383,6 +383,18 @@ class Definitions3Case(unittest.IsolatedAsyncioTestCase):
         result = await engine.write_setting("fs1", "ControlVariation", 1, topic_level="installer", confirm=True)
         self.assertEqual((result["status"], result["after"]), ("unchanged", "Outside"))
 
+    async def test_control_variation_refuses_nan_and_infinity(self) -> None:
+        """NaN and Infinity, which a JSON parser may take, are no entry: `out_of_range`, nothing sent, and the
+        result stays strict JSON (the value given back as the text that was sent)."""
+        bus, pub, _, bridge = await self._bridge(REFERENCE, writes_enabled=True, installer_writes_enabled=True)
+        for text in ("NaN", "Infinity", "-Infinity", "1e999"):
+            await bridge.handle_message(f"{BASE}/fs1/installer/set", '{"ControlVariation": %s, "confirm": true}' % text)
+            result = pub.last(f"{BASE}/fs1/result")
+            self.assertEqual((result["status"], result["reason"]), ("refused", "out_of_range"), text)
+            self.assertEqual(result["requested"], "Infinity" if text == "1e999" else text)
+            json.dumps(result, allow_nan=False)
+        self.assertEqual(bus.writes, [])
+
     # ---- renamed messages: the holiday years ---------------------------------------------------------------
 
     async def test_holiday_years_by_their_new_names(self) -> None:

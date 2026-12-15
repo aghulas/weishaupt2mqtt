@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
@@ -50,6 +51,22 @@ STALL_AFTER = 300.0  # seconds without any reading activity after which the read
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def _finite(number: int | float) -> bool:
+    """Whether a number of a command is a finite float (a JSON integer may be too large for one)."""
+    try:
+        return math.isfinite(float(number))
+    except OverflowError:
+        return False
+
+
+def _echo(value: Any) -> Any:
+    """A value of a command as a result gives it back: NaN and Infinity, which json.loads takes but strict JSON
+    has no number for, as the text that was sent (`"NaN"`, `"Infinity"`, `"-Infinity"`)."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return "NaN" if math.isnan(value) else ("Infinity" if value > 0 else "-Infinity")
+    return value
 
 
 def _parse_scalar(field: Field, raw_text: str) -> Any:
@@ -652,6 +669,11 @@ class WeishauptEngine:
 
     def _resolve_requested_value(self, spec: WriteSpec, value: Any) -> float:
         """Normalize a JSON value (number or value-list name) into the float expected by `WriteSpec`."""
+        # NaN, Infinity (which json.loads takes) and a whole number too large for a float are no value of any
+        # setting: refused before anything else
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and not _finite(value):
+            ends = self._ends(spec) if spec.values is not None else {"minimum": spec.minimum, "maximum": spec.maximum}
+            raise WriteRefused("out_of_range", value=_echo(value), **ends)
         if spec.values is not None:
             if isinstance(value, bool):
                 target_name = "on" if value else "off"
@@ -727,7 +749,7 @@ class WeishauptEngine:
             "kind": "setting",
             "circuit": circuit,
             "target": name,
-            "requested": requested,
+            "requested": _echo(requested),
         }
         if asked != name:
             base["requested_as"] = asked
@@ -1012,7 +1034,7 @@ class WeishauptEngine:
             not_refreshed: list[dict[str, Any]] = []
             for item in targets:
                 if not isinstance(item, str) or "/" not in item:
-                    not_refreshed.append({"item": item, "reason": "invalid_payload",
+                    not_refreshed.append({"item": _echo(item), "reason": "invalid_payload",
                                           "detail": "expected \"<circuit>/<message>\""})
                     continue
                 key = self.model.current_key(item)  # a former name (`renamed_from`) is the message of now

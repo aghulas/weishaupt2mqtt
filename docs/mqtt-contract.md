@@ -578,6 +578,11 @@ later; with 2.x it is a number, 0 to 3). The raw value of an entry, a whole numb
 A name that is not an entry is refused as `invalid_payload`, a number that is none as
 `out_of_range`.
 
+`NaN`, `Infinity` and `-Infinity` (some JSON parsers take them), and a whole number too large for
+a float, are no value of any setting: they are refused as `out_of_range` before anything is sent.
+`requested` (and `item` in `not_refreshed`) gives `NaN` and `Infinity` back as text (`"NaN"`), so
+that the result stays strict JSON.
+
 ### Heating engineer level settings: `weishaupt/<circuit>/installer/set`
 
 Payload: one or more *Heating engineer level* `<MessageName>: <value>` pairs (e.g.
@@ -742,6 +747,8 @@ Found while the bridge was made to read the definitions 3.0.0 (2026-12-15). Corr
   `read_only`, or skipped by `refresh`.
 - **`refresh`** reads a message by its name only, and leaves an item it cannot read out of
   `changed.refreshed` without a word (no `not_refreshed`).
+- **`NaN`, `Infinity` or a whole number too large for a float as the value of a setting** is
+  answered `error` / `internal_error` (nothing is sent).
 - **`confirmation_required` of a value-list setting** gives the raw bounds as `min` and `max`, and
   takes a fraction (`1.5`) as the entry of its whole part.
 

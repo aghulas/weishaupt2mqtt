@@ -297,6 +297,33 @@ class TestWeishaupt2Mqtt(unittest.IsolatedAsyncioTestCase):
         valid, _ = decode_message(bc_temps, ("12", "0", "0", "0", "0", "0"))
         self.assertFalse(valid)
 
+    async def test_nan_and_infinity_are_refused_as_out_of_range(self) -> None:
+        """A number setting given NaN or Infinity (json.loads takes both), or a whole number too large for a
+        float, is refused as `out_of_range` before anything is sent, on either level, and the results and the
+        journal stay strict JSON."""
+        fake, pub, _, bridge = await self._make_bridge(installer_writes_enabled=True)
+        for text in ("NaN", "Infinity", "-Infinity"):
+            for topic, body in (("fs1/set", '{"RoomNormalTemp": %s}'),
+                                ("em2/installer/set", '{"SupplyMaxTemp": %s, "confirm": true}')):
+                await bridge.handle_message(f"weishaupt/{topic}", body % text)
+                result = pub.last(f"weishaupt/{topic.split('/')[0]}/result")
+                self.assertEqual((result["status"], result["reason"], result["requested"]),
+                                 ("refused", "out_of_range", text), topic)
+                json.dumps(result, allow_nan=False)
+                json.dumps(pub.last("weishaupt/bridge/journal"), allow_nan=False)
+        await bridge.handle_message("weishaupt/fs1/set", '{"RoomNormalTemp": %s}' % ("9" * 400))
+        self.assertEqual(pub.last("weishaupt/fs1/result")["reason"], "out_of_range")
+        # nor do the other results give a NaN back as it came
+        await bridge.handle_message("weishaupt/bridge/config/set", '{"refresh": [NaN, "fs1/RoomNormalTemp"]}')
+        result = pub.last("weishaupt/bridge/result")
+        self.assertEqual(result["not_refreshed"][0]["item"], "NaN")
+        json.dumps(result, allow_nan=False)
+        await bridge.handle_message("weishaupt/fs1/program/heating1/set", '{"days": {"1": [NaN]}}')
+        result = pub.last("weishaupt/fs1/result")
+        self.assertEqual((result["kind"], result["reason"]), ("program", "bad_day_format"))
+        json.dumps(result, allow_nan=False)
+        self.assertEqual(fake.writes, [])
+
     async def test_level1_user_write_succeeds_and_reads_back(self) -> None:
         fake, pub, _, bridge = await self._make_bridge(writes_enabled=True)
         await bridge.handle_message(
