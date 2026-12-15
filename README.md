@@ -350,7 +350,7 @@ up to 2.x). For another release than the default one, build the image with
 `--build-arg DEFS_VERSION=<version> --build-arg DEFS_SHA256=<sha256 of weishaupt-ebusd-config-<version>.tar.gz> --build-arg DEFS_METADATA_SHA256=<sha256 of weishaupt-metadata-<version>.json>`,
 the two SHA-256 taken from `sha256sums-<version>.txt` of that release (the image bundles the metadata of the
 default version; the build stops when it does not match `DEFS_VERSION`). See
-[Definitions 3.0.0](#definitions-300) for what changes with 3.x.
+[Definitions 3.x](#definitions-3x) for what changes with 3.x.
 
 For each setting the bridge: checks level, topic, step and range without touching the bus; reads
 the present value from the device (and the linked setting: setback stays at or below normal, flow
@@ -471,10 +471,13 @@ Watch the time shown on a room unit after the first use.
 - **Back to an earlier version of the add-on:** the store offers only the latest. Make a backup of
   the add-on (Home Assistant backup) before an update and restore it.
 
-## Definitions 3.0.0
+## Definitions 3.x
 
-The bridge 0.2.0 reads the definitions 2.x and 3.x. What a client sees change with 3.x (the
-contract has the detail, *With the definitions 3.0.0 and later*):
+The bridge 0.2.0 reads the definitions 2.x and 3.x. Of 3.x, load 3.0.1 or later: 3.0.0 is a
+pre-release with the same ebusd files, and 3.0.1 adds German and Dutch to the labels (`languages`
+`en`, `fr`, `de`, `nl`). The names the descriptor gives the regulations themselves stay in English
+and French. What a client sees change with 3.x (the contract has the detail, *With the definitions
+3.0.0 and later*):
 
 - `fs1`–`fs3/state`: `HolidayStartYear` and `HolidayEndYear` in place of `HolidayStartThird` and
   `HolidayEndThird`; `ControlVariation` is a name (`"Outside"`), no longer a number.
@@ -493,9 +496,8 @@ contract has the detail, *With the definitions 3.0.0 and later*):
 A retained `<circuit>/state` left by an earlier version is republished at start without the keys
 under former names (the holiday years, the four fields of the manager's status, `broadcast/KaStatus`
 where it is taken over); every other key stays, and a device that does not answer keeps its state as
-it was. With the
-Home Assistant integration, use a version that reads the definitions 3.x (2.0.0 or later) together
-with this bridge and these definitions. An external ebusd still on 2.x definitions keeps working
+it was. With the Home Assistant integration, use a version that reads the definitions 3.x (2.0.0 or
+later) together with this bridge and these definitions. An external ebusd still on 2.x definitions keeps working
 for reads: the bridge reads a renamed message by its former name, and the manager's status from
 `broadcast/KaStatus`; the oil boiler's `Status` stays empty until that ebusd is updated.
 

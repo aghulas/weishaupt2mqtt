@@ -6,10 +6,11 @@ release. What a published version does differently from the contract is kept in
 
 ## 0.2.0 (not released)
 
-Reads the definitions 3.0.0, and keeps reading 2.x. A minor version: with the definitions 3.x the
-payloads of `<circuit>/state` change (keys renamed, a number becomes a name, the status broadcast
-moves), and before 1.0 such a change takes the second number. With the definitions 2.x the topics
-and payloads are those of 0.1.12, but for the results of a value-list setting (below).
+Reads the definitions 3.x (load 3.0.1 or later; 3.0.0 is a pre-release with the same ebusd files),
+and keeps reading 2.x. A minor version: with the definitions 3.x the payloads of `<circuit>/state`
+change (keys renamed, a number becomes a name, the status broadcast moves), and before 1.0 such a
+change takes the second number. With the definitions 2.x the topics and payloads are those of
+0.1.12, but for the results of a value-list setting (below).
 
 - **Definitions 3.x accepted** (0.6.0 up to, not including, 4.0.0). What a client sees change with
   them is in the contract, *With the definitions 3.0.0 and later*:
@@ -43,11 +44,13 @@ and payloads are those of 0.1.12, but for the results of a value-list setting (b
 - **Results of a value-list setting:** `confirmation_required` gives `values` (the names) instead
   of `min` and `max`; a fraction is no longer taken as the entry of its whole part.
 - Tested on a simulated ebusd answering from the fixtures of the definitions 3.0.0 (the assets of
-  the pre-release weishaupt-3.0.0) and of 2.4.0; not run on a bus with 3.x.
+  the pre-release weishaupt-3.0.0) and of 2.4.0, and checked with a dry build of 3.0.1 (German and
+  Dutch labels added, taken as they are; the descriptor's own names of the regulations stay English
+  and French); not run on a bus with 3.x.
 
-**Home Assistant add-on.** The definitions 3.0.0 go into the add-on together with this version
-only: `DEFS_VERSION=3.0.0` and the SHA-256 of its archive and metadata, from the release's
-`sha256sums-3.0.0.txt`. The default of the Dockerfile here is unchanged.
+**Home Assistant add-on.** The definitions 3.0.1 go into the add-on together with this version
+only: `DEFS_VERSION=3.0.1` and the SHA-256 of its archive and metadata, from the release's
+`sha256sums-3.0.1.txt`. The default of the Dockerfile here is unchanged.
 
 ## 0.1.12 (2026-12-15)
 
