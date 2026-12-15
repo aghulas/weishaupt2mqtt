@@ -508,8 +508,8 @@ measured values below are invented for the example:
   slot order whatever the pointer says.
 - **`counters`**: one entry per fault counter of the automat, in the order of the definitions.
   `number` is the fault number, `count` its count (a number; `null` while the counter has not been
-  read), `text` the line of the manual's fault list in English and French (`null` when the
-  definitions carry none), `key` the message of `<circuit>/state` the count is read in.
+  read), `text` the line of the manual's fault list in the languages of the definitions (`null`
+  when the definitions carry none), `key` the message of `<circuit>/state` the count is read in.
 - **Age.** The pointer and the counters are read with the other `<circuit>/state` values; the slots
   are asked of the device once a day (`faults_cache_age`). For up to that cache age after a new
   fault, the pointer can name a slot whose cached contents are older, which would put a stale entry

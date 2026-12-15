@@ -476,6 +476,30 @@ class Definitions3Case(unittest.IsolatedAsyncioTestCase):
         pub, _, _ = await self._restarted({"ka": {"Boiler1Status": {"fan": "on", "load": 42}, "_updated": updated}})
         self.assertEqual(pub.last(f"{BASE}/ka/state"), {"Boiler1Status": {"load": 42}, "_updated": updated})
 
+    # ---- the labels the bridge writes itself --------------------------------------------------------------
+
+    async def test_every_label_the_bridge_writes_has_four_languages(self) -> None:
+        """The names of the regulations are the bridge's own texts, the only labels of the descriptor that do not
+        come from the metadata: each has English, French, German and Dutch, and the descriptor gives each in every
+        language the metadata declares, English for a language the bridge does not know."""
+        from weishaupt2mqtt.descriptor import LOOPS, localized
+        four = {"en", "fr", "de", "nl"}
+        for kind, loops in LOOPS.items():
+            for loop in loops:
+                self.assertEqual(set(loop.label), four, f"{kind}/{loop.id}")
+                self.assertTrue(all(text.strip() for text in loop.label.values()), f"{kind}/{loop.id}")
+        self.assertEqual(set(self.model.languages), four)
+        for files in (REFERENCE, OIL_ALONE, {"08": "08.w.bc1.SW1104"}):
+            _, pub, _, _ = await self._bridge(files)
+            regulations = self._descriptor(pub)["regulations"]
+            self.assertTrue(regulations)
+            for regulation in regulations:
+                self.assertEqual(set(regulation["label"]), four, regulation["id"])
+                self.assertNotIn("{", "".join(regulation["label"].values()), regulation["id"])
+        label = LOOPS["boiler"][0].label
+        self.assertEqual(localized(label, ("fr", "en")), {"fr": label["fr"], "en": label["en"]})
+        self.assertEqual(localized(label, ("en", "it")), {"en": label["en"], "it": label["en"]})
+
     # ---- definitions 2.x still work ------------------------------------------------------------------------
 
     async def test_metadata_2_unchanged(self) -> None:

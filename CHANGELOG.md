@@ -45,8 +45,11 @@ change takes the second number. With the definitions 2.x the topics and payloads
   of `min` and `max`; a fraction is no longer taken as the entry of its whole part.
 - Tested on a simulated ebusd answering from the fixtures of the definitions 3.0.0 (the assets of
   the pre-release weishaupt-3.0.0) and of 2.4.0, and checked with a dry build of 3.0.1 (German and
-  Dutch labels added, taken as they are; the descriptor's own names of the regulations stay English
-  and French); not run on a bus with 3.x.
+  Dutch labels added, taken as they are); not run on a bus with 3.x.
+- **The names of the regulations in the descriptor**, the only labels the bridge writes itself, have
+  German and Dutch beside English and French, with the terms of the definitions (`Heizkreis`,
+  `Stookkring`, `Kaskadenmanager`, `Cascademanager`…). Each is given in every language the metadata
+  declares, in English for a language the bridge does not know.
 
 **Home Assistant add-on.** The definitions 3.0.1 go into the add-on together with this version
 only: `DEFS_VERSION=3.0.1` and the SHA-256 of its archive and metadata, from the release's

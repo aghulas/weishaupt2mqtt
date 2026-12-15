@@ -248,7 +248,8 @@ mqtt:
 ```
 
 Message names are those of the definitions (the release notice of the definitions lists the
-writable ones; `bridge/metadata` describes them all, with labels in English and French).
+writable ones; `bridge/metadata` describes them all, with labels in English and French, and from the
+definitions 3.0.1 in German and Dutch too).
 
 ## The regulation descriptor
 
@@ -475,9 +476,9 @@ Watch the time shown on a room unit after the first use.
 
 The bridge 0.2.0 reads the definitions 2.x and 3.x. Of 3.x, load 3.0.1 or later: 3.0.0 is a
 pre-release with the same ebusd files, and 3.0.1 adds German and Dutch to the labels (`languages`
-`en`, `fr`, `de`, `nl`). The names the descriptor gives the regulations themselves stay in English
-and French. What a client sees change with 3.x (the contract has the detail, *With the definitions
-3.0.0 and later*):
+`en`, `fr`, `de`, `nl`). The names the bridge gives the regulations of the descriptor have the same
+four languages. What a client sees change with 3.x (the contract has the detail, *With the
+definitions 3.0.0 and later*):
 
 - `fs1`–`fs3/state`: `HolidayStartYear` and `HolidayEndYear` in place of `HolidayStartThird` and
   `HolidayEndThird`; `ControlVariation` is a name (`"Outside"`), no longer a number.

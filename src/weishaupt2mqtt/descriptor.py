@@ -100,7 +100,8 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
         Loop(
             id="heating_circuit_{n}",
             kind="heating_circuit",
-            label={"en": "Heating circuit {n}", "fr": "Circuit de chauffage {n}"},
+            label={"en": "Heating circuit {n}", "fr": "Circuit de chauffage {n}", "de": "Heizkreis {n}",
+                   "nl": "Stookkring {n}"},
             setpoint="{c}/RoomSetpointTemp",  # normal, setback or frost protection, as the program has it now
             setpoint_setting="{c}/RoomNormalTemp",
             measured="{c}/RoomTemp",
@@ -117,7 +118,8 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
         Loop(
             id="module_circuit_{n}",
             kind="heating_circuit",
-            label={"en": "Heating circuit of heating module {n}", "fr": "Circuit de chauffage du module d'extension {n}"},
+            label={"en": "Heating circuit of heating module {n}", "fr": "Circuit de chauffage du module d'extension {n}",
+                   "de": "Heizkreis des Erweiterungsmoduls {n}", "nl": "Stookkring van uitbreidingsmodule {n}"},
             setpoint="{c}/SupplyHCSetTemp",  # computed by the room unit: no setting; a direct read of the module
             measured="{c}/SupplyHCTemp",
             # The pump and the two mixer outputs are fields of the exchange with the room unit (à valider).
@@ -130,7 +132,7 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
         Loop(
             id="cascade",
             kind="cascade",
-            label={"en": "Boiler cascade", "fr": "Cascade de chaudières"},
+            label={"en": "Boiler cascade", "fr": "Cascade de chaudières", "de": "Kaskade", "nl": "Cascade"},
             setpoint="ka/HeatDemandTemp",  # the system setpoint, from the demands of the circuits: no setting
             measured="ka/DeCoupleTemp",  # sensor B22, hydraulic separator or secondary side of the exchanger
             actuators=(("modulation", "ka/ModulationStatus"),),  # the burner modulation the manager asks for (à valider)
@@ -144,7 +146,7 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
         Loop(
             id="dhw",
             kind="dhw",
-            label={"en": "Domestic hot water", "fr": "Eau chaude sanitaire"},
+            label={"en": "Domestic hot water", "fr": "Eau chaude sanitaire", "de": "Warmwasser", "nl": "Warm water"},
             setpoint="ka/DHWSetValue",  # normal, reduced or legionella protection, as the program has it now
             setpoint_setting="ka/DHWSetpoint",
             measured="ka/DHWTemp",  # sensor B3
@@ -160,7 +162,8 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
         Loop(
             id="manager_circuit",
             kind="heating_circuit",
-            label={"en": "Heating circuit of the system manager", "fr": "Circuit de chauffage du manager de cascade"},
+            label={"en": "Heating circuit of the system manager", "fr": "Circuit de chauffage du manager de cascade",
+                   "de": "Heizkreis des Kaskadenmanagers", "nl": "Stookkring van de cascademanager"},
             # Flow setpoint, flow temperature, pump and mixer are all fields of the exchange with the room unit:
             # the manager's own circuit has no direct read of its own (à valider; em1 may send "no sensor" there).
             setpoint="em1/HcMode#supplyhcsettemp",
@@ -176,7 +179,7 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
         Loop(
             id="boiler_{n}",
             kind="heat_generator",
-            label={"en": "Boiler {n}", "fr": "Chaudière {n}"},
+            label={"en": "Boiler {n}", "fr": "Chaudière {n}", "de": "Kessel {n}", "nl": "Ketel {n}"},
             setpoint="{c}/PowerDemand#heatdemandtemp",  # the flow temperature the manager asks of this boiler (à valider)
             measured="{c}/SupplyTemp",
             actuators=(("modulation", "{c}/Operation#load"),),  # the burner load (à valider)
@@ -192,7 +195,8 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
         Loop(
             id="oil_boiler",
             kind="heat_generator",
-            label={"en": "Oil boiler", "fr": "Chaudière fioul"},
+            label={"en": "Oil boiler", "fr": "Chaudière fioul", "de": "Öl-Brennwertkessel",
+                   "nl": "Stookoliecondensatieketel"},
             measured="{c}/SupplyTemp",
             watch=("{c}/ReturnTemp", "{c}/Status"),
         ),
@@ -229,6 +233,12 @@ def loops_of(device: Device, modules: dict[str, str]) -> list[Loop]:
             linked_watch=(), linked_actuators=(), circuits=texts(loop.circuits),
             names=texts(loop.names), programs=texts(loop.programs)))
     return out
+
+
+def localized(label: dict[str, str], languages: tuple[str, ...]) -> dict[str, str]:
+    """A label the bridge writes itself (the name of a regulation), in every language the metadata declares: the
+    bridge's own text where it has one, its English text for a language it does not know."""
+    return {lang: label.get(lang, label["en"]) for lang in languages or tuple(label)}
 
 
 def owner(message: Message, loops: list[Loop]) -> Loop | None:
@@ -621,7 +631,7 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
             "id": loop.id,
             "device": device.id,
             "kind": loop.kind,
-            "label": dict(loop.label),
+            "label": localized(loop.label, model.languages),
             "loop": {"setpoint": known(loop.setpoint),
                      "setpoint_setting": known(loop.setpoint_setting),  # always a whole message (Q8), so a string
                      "measured": measured,
