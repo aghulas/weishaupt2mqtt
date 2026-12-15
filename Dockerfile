@@ -29,7 +29,9 @@ RUN set -e; \
     echo "${sha}  /usr/bin/ebusd" | sha256sum -c -; \
     chmod 755 /usr/bin/ebusd
 
-# Pinned Weishaupt CSV definitions verified by SHA-256
+# Pinned Weishaupt CSV definitions verified by SHA-256. From 0.2.0 the bridge reads the definitions 0.6.0 up to, not
+# including, 4.0.0: to bundle 3.0.0, pass DEFS_VERSION=3.0.0, DEFS_SHA256 and DEFS_METADATA_SHA256 from the release's
+# sha256sums-3.0.0.txt (weishaupt-ebusd-config-3.0.0.tar.gz and weishaupt-metadata-3.0.0.json).
 ARG DEFS_VERSION=1.3.1
 ARG DEFS_SHA256=0516e3b148fed6232365942c32428dc7d0082f0aad1ec47ec8168c5d38f6b439
 RUN set -e; \

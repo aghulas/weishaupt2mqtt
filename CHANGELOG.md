@@ -4,6 +4,51 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.2.0 (not released)
+
+Reads the definitions 3.0.0, and keeps reading 2.x. A minor version: with the definitions 3.x the
+payloads of `<circuit>/state` change (keys renamed, a number becomes a name, the status broadcast
+moves), and before 1.0 such a change takes the second number. With the definitions 2.x the topics
+and payloads are those of 0.1.12, but for the results of a value-list setting (below).
+
+- **Definitions 3.x accepted** (0.6.0 up to, not including, 4.0.0). What a client sees change with
+  them is in the contract, *With the definitions 3.0.0 and later*:
+  - `fs1`–`fs3/state`: `HolidayStartYear` and `HolidayEndYear` instead of `HolidayStartThird` and
+    `HolidayEndThird`; `ControlVariation` is the name of an entry (`ConstantFlow`, `Outside`,
+    `OutsideAndRoom`, `Room`), not 0 to 3.
+  - `ka/state`, under a system manager: `Status`, the status the manager broadcasts, with
+    `boilerdemand`, `dhwload`, `decoupletemp`, `heatdemandtemp` where `broadcast/KaStatus` had
+    `flame`, `dhwpump`, `supplytemp`, `supplysettemp`.
+  - `ob/state`, on an oil boiler WTC-OB: `Status`, with the phases of the oil automat.
+  - The boiler status bits `fan` and `burnerstatus` become `powerrequested` and
+    `powerrequesttaken` in `broadcast/KaStatus`, `ka/Boiler1Status` and `ka/Boiler2Status`, and
+    `ka/Status` has those names.
+  - `broadcast/KaStatus` is no longer read nor described where a manager or an oil boiler is on
+    the bus: ebusd leaves it empty there. A gas boiler without a manager keeps it.
+  - `bridge/descriptor`: `ka/Status` in the cascade and its watch list, `ob/Status` in the oil
+    boiler's; `ControlVariation` offers its four names (`value_labels`), no bounds.
+- **`ControlVariation` is written by name** at the installer level
+  (`{"ControlVariation": "Outside", "confirm": true}`); the raw value 0 to 3 is taken too. The
+  write guards are unchanged.
+- **Renamed messages and fields are followed** (`renamed_from` of the metadata): a setting or a
+  `refresh` named by its former name acts on the setting of now (`requested_as` in the result);
+  an external ebusd still on older definitions is read by the former name, and the manager's
+  status from `broadcast/KaStatus`; a loop of the descriptor keeps a point a release renames.
+- **A retained `<circuit>/state` of an earlier run loses its former names.** The bridge also
+  subscribes to `<base_topic>/+/state`: a state the broker kept, which this connection has not
+  published yet, is republished at once without the keys under a name the metadata no longer
+  gives them (`HolidayStartThird`, `HolidayEndThird`, the four former fields of the manager's
+  status, `fan` and `burnerstatus`, `broadcast/KaStatus` where `ka/Status` or `ob/Status` takes it over). Every other key
+  stays, and a device whose reads fail keeps its retained state, as in 0.1.12.
+- **Results of a value-list setting:** `confirmation_required` gives `values` (the names) instead
+  of `min` and `max`; a fraction is no longer taken as the entry of its whole part.
+- Tested on a simulated ebusd answering from the fixtures of the definitions 3.0.0 (the assets of
+  the pre-release weishaupt-3.0.0) and of 2.4.0; not run on a bus with 3.x.
+
+**Home Assistant add-on.** The definitions 3.0.0 go into the add-on together with this version
+only: `DEFS_VERSION=3.0.0` and the SHA-256 of its archive and metadata, from the release's
+`sha256sums-3.0.0.txt`. The default of the Dockerfile here is unchanged.
+
 ## 0.1.12 (2026-12-15)
 
 A circuit that becomes readable during a long reading pass, and the oil boiler WTC-OB of the
