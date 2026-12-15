@@ -419,6 +419,32 @@ class Definitions3Case(unittest.IsolatedAsyncioTestCase):
         self.assertIn("fs1/HolidayStartThird", bus.reads)
         self.assertIn("HolidayStartYear", engine.states["fs1"])
 
+    async def test_refresh_reads_as_the_reading_loop_does(self) -> None:
+        """`refresh` on an ebusd that runs definitions 2.x: by either name, the holiday year is read where that
+        ebusd has it (`HolidayStartThird`), as the reading loop reads it. An item that cannot be read is named
+        in `not_refreshed` with its reason, never left out without a word."""
+        known = {m.key for m in self.model.messages.values()} - {"fs1/HolidayStartYear"} | {"fs1/HolidayStartThird"}
+        config = Config(metadata_path=METADATA, base_topic=BASE)
+        bus = Ebusd3(self.model, REFERENCE, known=known)
+        bus.recorded["fs1/HolidayStartThird"] = bus.recorded.pop("fs1/HolidayStartYear")
+        engine = WeishauptEngine(config, client=bus)  # type: ignore[arg-type]
+        await engine.start()
+        for asked in ("fs1/HolidayStartThird", "fs1/HolidayStartYear"):
+            engine.states.get("fs1", {}).pop("HolidayStartYear", None)
+            result = await engine.handle_bridge_config({"refresh": asked})
+            self.assertEqual(result["status"], "ok")
+            self.assertEqual(result["changed"]["refreshed"], ["fs1/HolidayStartYear"], asked)
+            self.assertNotIn("not_refreshed", result)
+            self.assertIn("HolidayStartYear", engine.states["fs1"])
+        bus.unanswered.add("fs1/RoomNormalTemp")
+        result = await engine.handle_bridge_config(
+            {"refresh": ["fs1/HolidayEndYear", "fs1/NoSuchMessage", "fs1RoomNormalTemp", 7, "fs1/RoomNormalTemp"]})
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["changed"]["refreshed"], ["fs1/HolidayEndYear"])
+        self.assertEqual([(i["item"], i["reason"]) for i in result["not_refreshed"]],
+                         [("fs1/NoSuchMessage", "unknown_message"), ("fs1RoomNormalTemp", "invalid_payload"),
+                          (7, "invalid_payload"), ("fs1/RoomNormalTemp", "read_failed")])
+
     # ---- the renamed boiler status bits -----------------------------------------------------------------
 
     async def test_renamed_status_bits_are_followed_everywhere(self) -> None:

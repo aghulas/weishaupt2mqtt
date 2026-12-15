@@ -290,10 +290,17 @@ Accepted keys (one or more per payload, optional `correlation_id`):
   ebusd was not free within 2 s of second `00` (`clock_late`: a late broadcast would set the
   installation behind, so it is given up).
 - `refresh` (`"<circuit>/<message>"` or `["<circuit>/<message>", ...]`): forces an on-demand
-  `read -f` of the listed message(s) and republishes `<circuit>/state`.
+  `read -f` of the listed message(s) and republishes `<circuit>/state`. A message is read as the
+  reading loop reads it: by its former name, or from the broadcast it was decoded as, when ebusd
+  runs older definitions than the metadata. `changed.refreshed` lists the messages read (by their
+  names of now); each item that was not read is in `not_refreshed`, as `{"item": <as sent>,
+  "reason": …, "detail": …}`, with `reason` `invalid_payload` (not `"<circuit>/<message>"`),
+  `unknown_message` (not a message of the metadata) or `read_failed` (ebusd or the device gave no
+  valid value). `not_refreshed` is absent when every item was read.
 
 Outcome is published on `weishaupt/bridge/result`: `status` (`ok`, `refused` or `error`),
-`changed` (the keys that were applied) and, for `sync_clock`, `clock`: the journal entry below.
+`changed` (the keys that were applied), for `refresh`, `not_refreshed` (above), and, for
+`sync_clock`, `clock`: the journal entry below.
 
 The bridge option `clock_sync_enabled` sends the same broadcast by itself, one
 `clock_sync_interval` (30 minutes) after the start and then at that interval, under the same
@@ -706,7 +713,9 @@ intended interface; until one side is changed, clients should expect the followi
   `register_interval` (the same register written less than 10 s ago), `read_failed`,
   `linked_unknown`, `source_not_own`, `capability_unknown`, `not_writable`, `clock_unknown`,
   `clock_late`, and the `bad_day_…` family for a malformed day of a program. A message name the
-  bridge does not know is refused as `read_only`.
+  bridge does not know is refused as `read_only`. `not_refreshed` of `refresh` uses
+  `invalid_payload`, `unknown_message` (a message name the metadata does not know: `refresh`
+  refuses nothing else, so `read_only` would mislead) and `read_failed`.
 - **Units of `SwitchOnRuntime` (definitions 2.0.0).** `fs1`/`fs2`/`fs3` `SwitchOnRuntime` is in
   minutes (`UIN`, divisor `-15`, 0 to 240, step 15) in `state`, `result` (`before`, `after`, `min`,
   `max`) and `/set`: `45` sets register value 3. With definitions up to 1.6.0 the same field was
@@ -731,6 +740,8 @@ Found while the bridge was made to read the definitions 3.0.0 (2026-12-15). Corr
   stays for good.
 - **A former name** (`renamed_from`) on `/set`, `/installer/set` or `refresh` is refused as
   `read_only`, or skipped by `refresh`.
+- **`refresh`** reads a message by its name only, and leaves an item it cannot read out of
+  `changed.refreshed` without a word (no `not_refreshed`).
 - **`confirmation_required` of a value-list setting** gives the raw bounds as `min` and `max`, and
   takes a fraction (`1.5`) as the entry of its whole part.
 

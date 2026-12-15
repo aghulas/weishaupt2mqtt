@@ -468,16 +468,21 @@ class WeishauptEngine:
             raise
 
     async def _read_message(self, msg: Message, max_age: int) -> tuple[str, ...]:
-        """A read of the reading loop for `msg`, by its name; when ebusd does not know that name (it runs older
-        definitions than the metadata), where the message was read before (`Model.fallbacks`: its former name, or
-        the broadcast it was decoded as). The values are taken by position under the names of the metadata."""
+        """A read of the reading loop for `msg` (`_with_fallbacks`)."""
+        return await self._with_fallbacks(msg, lambda circuit, name: self._poll_read(circuit, name, max_age))
+
+    async def _with_fallbacks(self, msg: Message, read: Any) -> tuple[str, ...]:
+        """`read(circuit, name)` of `msg` by its name; when ebusd does not know that name (it runs older definitions
+        than the metadata), where the message was read before (`Model.fallbacks`: its former name, or the broadcast
+        it was decoded as). The values are taken by position under the names of the metadata. The reading loop
+        and `refresh` read alike."""
         try:
-            return await self._poll_read(msg.circuit, msg.name, max_age)
+            return await read(msg.circuit, msg.name)
         except EbusdNotFound:
             for key in self.model.fallbacks(msg):
                 circuit, name = key.split("/", 1)
                 try:
-                    return await self._poll_read(circuit, name, max_age)
+                    return await read(circuit, name)
                 except EbusdNotFound:
                     continue
             raise
@@ -1003,26 +1008,38 @@ class WeishauptEngine:
             if not isinstance(targets, list):
                 return {**base, "status": "refused", "reason": "invalid_payload", "detail": "refresh must be string or list"}
             refreshed: list[str] = []
+            # each item that could not be read, with why: none is left out without a word
+            not_refreshed: list[dict[str, Any]] = []
             for item in targets:
-                if "/" not in str(item):
+                if not isinstance(item, str) or "/" not in item:
+                    not_refreshed.append({"item": item, "reason": "invalid_payload",
+                                          "detail": "expected \"<circuit>/<message>\""})
                     continue
-                key = self.model.current_key(str(item))  # a former name (`renamed_from`) is the message of now
+                key = self.model.current_key(item)  # a former name (`renamed_from`) is the message of now
                 msg = self.model.messages.get(key) if key else None
                 if msg is None:
+                    not_refreshed.append({"item": item, "reason": "unknown_message",
+                                          "detail": "not a message of the metadata"})
                     continue
                 circuit, msg_name = msg.circuit, msg.name
                 try:
-                    raw = await self.client.read_from_bus(circuit, msg_name)
-                except EbusdError:
+                    raw = await self._with_fallbacks(msg, self.client.read_from_bus)
+                except EbusdError as err:
+                    not_refreshed.append({"item": item, "reason": "read_failed", "detail": str(err)})
                     continue
                 valid, decoded = decode_message(msg, raw)
                 if valid:
                     self.states.setdefault(circuit, {})[msg_name] = decoded
                     self.states[circuit]["_updated"] = _now_iso()
                     refreshed.append(f"{circuit}/{msg_name}")
+                else:
+                    not_refreshed.append({"item": item, "reason": "read_failed",
+                                          "detail": "the device answered no valid value"})
             changed["refreshed"] = refreshed
 
         result: dict[str, Any] = {**base, "status": "ok", "changed": changed}
+        if "refresh" in payload and not_refreshed:
+            result["not_refreshed"] = not_refreshed
         if "sync_clock" in payload:
             if payload["sync_clock"] is not True:
                 return {**base, "status": "refused", "reason": "invalid_payload", "detail": "sync_clock must be true",
