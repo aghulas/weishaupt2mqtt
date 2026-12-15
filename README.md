@@ -293,8 +293,19 @@ Nothing is written unless a command arrives on a `set` topic **and** the matchin
 | boilers | `bc1`, `bc2`, `ob` | none | read only, always |
 
 The field `"mqtt_level"` of each message in `bridge/metadata` says `user`, `installer` or
-`readonly`. The nine room-unit settings without an established range (`ControlVariation`,
-`HolidayStartThird`, `HolidayEndThird`) stay read only.
+`readonly`. Six room-unit settings without an established range (`HolidayStartYear` and
+`HolidayEndYear` of `fs1`–`fs3`, named `HolidayStartThird` and `HolidayEndThird` up to the
+definitions 2.x) stay read only. `ControlVariation` of the room units was among them up to 2.x;
+from the definitions 3.0.0 it is a value list, written by name at the installer level:
+
+```bash
+mosquitto_pub -h <broker-address> -q 1 -t weishaupt/fs1/installer/set -m '{"ControlVariation": "OutsideAndRoom", "confirm": true}'
+```
+
+The names are `ConstantFlow`, `Outside`, `OutsideAndRoom` and `Room`; the raw value 0 to 3 is
+taken too. It changes how the circuit is regulated (constant flow, weather-compensated, with the
+room temperature): note the value first. A setting named by the name it had before a release
+renamed it (`HolidayStartThird`) is the setting of its name now; the result says `requested_as`.
 
 ### Switch writes on and off
 
@@ -334,8 +345,12 @@ is `SwitchOnRuntime` (`fs1`, `fs2`, `fs3`, installer level): since 2.0.0 it is i
 of 15 (`15` writes register value 1); until 1.6.0 it was the raw number, 0 to 10, in `min`. A value that is not a
 multiple of the step (3 or 50, say) is refused with `invalid_step` before anything is sent: ebusd itself would
 round it silently. The values published on `weishaupt/<circuit>/state` and in a result are whole numbers of
-minutes. The bridge accepts definitions 0.6.0 up to, not including, 3.0.0 (1.x and 2.0.0 both work); with 2.0.0
-build the image with `--build-arg DEFS_VERSION=2.0.0 --build-arg DEFS_SHA256=<sha256 of the archive> --build-arg DEFS_METADATA_SHA256=<sha256 of weishaupt-metadata-2.0.0.json>` (the image bundles the metadata of the default version; the build stops when it does not match `DEFS_VERSION`).
+minutes. The bridge accepts definitions 0.6.0 up to, not including, 4.0.0 (from 0.2.0; 0.1.12 and earlier up to
+2.x). For another release than the default one, build the image with
+`--build-arg DEFS_VERSION=<version> --build-arg DEFS_SHA256=<sha256 of weishaupt-ebusd-config-<version>.tar.gz> --build-arg DEFS_METADATA_SHA256=<sha256 of weishaupt-metadata-<version>.json>`,
+the two SHA-256 taken from `sha256sums-<version>.txt` of that release (the image bundles the metadata of the
+default version; the build stops when it does not match `DEFS_VERSION`). See
+[Definitions 3.0.0](#definitions-300) for what changes with 3.x.
 
 For each setting the bridge: checks level, topic, step and range without touching the bus; reads
 the present value from the device (and the linked setting: setback stays at or below normal, flow
@@ -455,6 +470,34 @@ Watch the time shown on a room unit after the first use.
   *⋮ → Reconfigure → ebusd (the list, and which one to use)*.
 - **Back to an earlier version of the add-on:** the store offers only the latest. Make a backup of
   the add-on (Home Assistant backup) before an update and restore it.
+
+## Definitions 3.0.0
+
+The bridge 0.2.0 reads the definitions 2.x and 3.x. What a client sees change with 3.x (the
+contract has the detail, *With the definitions 3.0.0 and later*):
+
+- `fs1`–`fs3/state`: `HolidayStartYear` and `HolidayEndYear` in place of `HolidayStartThird` and
+  `HolidayEndThird`; `ControlVariation` is a name (`"Outside"`), no longer a number.
+- `ka/state`, under a system manager: `Status`, the status the manager broadcasts, with
+  `boilerdemand`, `dhwload`, `decoupletemp` and `heatdemandtemp` where `broadcast/KaStatus` had
+  `flame`, `dhwpump`, `supplytemp` and `supplysettemp`.
+- `ob/state`, on an oil boiler WTC-OB: `Status`, with the oil automat's operating phases, flame,
+  solenoid valves, cutoff, heating release and diverter valve.
+- The boiler status bits `fan` and `burnerstatus` are `powerrequested` and `powerrequesttaken`
+  (`broadcast/KaStatus`, `ka/Boiler1Status`, `ka/Boiler2Status`, and `ka/Status`).
+- `broadcast/state`: no `KaStatus` where a system manager or an oil boiler is on the bus. A gas
+  boiler without a manager keeps it.
+- `bridge/descriptor`: `ka/Status` and `ob/Status` are parameters, watched by the cascade and by
+  the oil boiler; `broadcast/KaStatus` and then the device `system` are left out where superseded.
+
+A retained `<circuit>/state` left by an earlier version is republished at start without the keys
+under former names (the holiday years, the four fields of the manager's status, `broadcast/KaStatus`
+where it is taken over); every other key stays, and a device that does not answer keeps its state as
+it was. With the
+Home Assistant integration, use a version that reads the definitions 3.x (2.0.0 or later) together
+with this bridge and these definitions. An external ebusd still on 2.x definitions keeps working
+for reads: the bridge reads a renamed message by its former name, and the manager's status from
+`broadcast/KaStatus`; the oil boiler's `Status` stays empty until that ebusd is updated.
 
 ## Known limits
 

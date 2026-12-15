@@ -470,7 +470,7 @@ which point. A point is a parameter, or a field of a message of several values (
 | room unit *n* (`fs<n>`) | `heating_circuit_<n>`, `heating_circuit` | `RoomSetpointTemp` | `RoomNormalTemp` | `RoomTemp` | from its module when mapped: pump/open/close → `em<m>/HcMode#…` | `SupplyHCSetTemp`, `HeatDemandTemp`, `OutsideTemp` |
 | heating module *n* (`em<n>`) | `module_circuit_<n>`, `heating_circuit` | `SupplyHCSetTemp` | — | `SupplyHCTemp` | pump/open/close → `HcMode#pump`/`valveopening`/`valveclosing` | `HcMode` |
 | system manager (`em1`, its own circuit) | `manager_circuit`, `heating_circuit` | `em1/HcMode#supplyhcsettemp` | — | `em1/HcMode#supplyhctemp` | pump/open/close → `em1/HcMode#…` | `em1/HcMode` |
-| system manager (`ka`) | `cascade`, `cascade` | `HeatDemandTemp` | — | `DeCoupleTemp` | modulation → `ModulationStatus` | `Boiler<n>Status`, `Boiler<n>Power`, `ErrorStatus`, `OutsideTemp`, `bc<n>/SupplyTemp`, `bc<n>/ReturnTemp` |
+| system manager (`ka`) | `cascade`, `cascade` | `HeatDemandTemp` | — | `DeCoupleTemp` | modulation → `ModulationStatus` | `Boiler<n>Status`, `Boiler<n>Power`, `ErrorStatus`, `OutsideTemp`, `bc<n>/SupplyTemp`, `bc<n>/ReturnTemp`, `Status` (definitions 3.0.0 and later) |
 | system manager (`ka`) | `dhw`, `dhw` | `DHWSetValue` | `DHWSetpoint` | `DHWTemp` | pump → `Boiler<n>Status#dhwpump` (per boiler) | `Boiler<n>Status` |
 | boiler *n* (`bc<n>`) | `boiler_<n>`, `heat_generator` | `PowerDemand#heatdemandtemp` | — | `SupplyTemp` | modulation → `Operation#load` | `ReturnTemp`, `PowerDemand`, `Operation` |
 
@@ -493,7 +493,10 @@ which point. A point is a parameter, or a field of a message of several values (
   `<circuit>/faults`), with a catalogue shared by the gas boilers.
 - **The oil boiler WTC-OB** (`ob`, device type `oil_boiler`, definitions 2.4.0 and later) is a regulation
   `oil_boiler` of kind `heat_generator`: measured value `ob/SupplyTemp`, `ob/ReturnTemp` watched, no setpoint and
-  no actuator (none is read from it yet: à valider). Nothing of it is written. Its fault memory is a block of
+  no actuator (none is read from it yet: à valider). From the definitions 3.0.0 its status broadcast `ob/Status`
+  (operating phase of the oil automat, flame, solenoid valves, cutoff, heating release, diverter valve, load, flow
+  setpoint) is a parameter of the regulation and is watched; its `supplysettemp` and `load` are not made the
+  setpoint and the actuator until they are compared with the boiler's display. Nothing of it is written. Its fault memory is a block of
   `faults` with a `catalogue` of its own, empty while the definitions carry no list of its codes: the codes of
   the WTC-GB do not name its faults.
 - **Hot water is a loop of the manager**: the setpoint in force (`DHWSetValue`), the setpoint one changes
@@ -503,7 +506,11 @@ which point. A point is a parameter, or a field of a message of several values (
   one loop. The manager has three: the menus of its type of device tell them apart (`dhw`; `process`, `boilers`,
   `cascade`, `separator`, `buffer`; `circuit`, `settings`, `flow`). Counters and diagnostics belong to their
   device and to no regulation, and so do the summer-time dates of the manager. The values ebusd hears broadcast
-  (`broadcast/KaStatus`) are those of a device of their own, `system`, which has no regulation.
+  (`broadcast/KaStatus`) are those of a device of their own, `system`, which has no regulation. From the
+  definitions 3.0.0 ebusd decodes that broadcast as `ka/Status` under a system manager (a parameter of the
+  cascade, four fields named for the manager: `boilerdemand`, `dhwload`, `decoupletemp`, `heatdemandtemp`) and as
+  `ob/Status` on an oil boiler, and leaves `broadcast/KaStatus` empty there: it is then not described, and the
+  device `system`, with nothing left, is not listed. A boiler without a manager keeps it.
 - **Which module drives the circuit of a room unit is not assumed.** It is a fact of the installation: the option
   `room_unit_modules` of the bridge (`fs2=em2,fs3=em3`, empty by default) gives it, and the heating circuit of the
   room unit then also follows the flow temperature and the exchange of that module. Nothing else changes: the
