@@ -345,8 +345,8 @@ is `SwitchOnRuntime` (`fs1`, `fs2`, `fs3`, installer level): since 2.0.0 it is i
 of 15 (`15` writes register value 1); until 1.6.0 it was the raw number, 0 to 10, in `min`. A value that is not a
 multiple of the step (3 or 50, say) is refused with `invalid_step` before anything is sent: ebusd itself would
 round it silently. The values published on `weishaupt/<circuit>/state` and in a result are whole numbers of
-minutes. The bridge accepts definitions 0.6.0 up to, not including, 4.0.0 (from 0.2.0; 0.1.12 and earlier up to
-2.x). For another release than the default one, build the image with
+minutes. The bridge accepts definitions 0.6.0 up to, not including, 4.0.0 (from 0.2.0; 0.1.12 and earlier were made for
+up to 2.x). For another release than the default one, build the image with
 `--build-arg DEFS_VERSION=<version> --build-arg DEFS_SHA256=<sha256 of weishaupt-ebusd-config-<version>.tar.gz> --build-arg DEFS_METADATA_SHA256=<sha256 of weishaupt-metadata-<version>.json>`,
 the two SHA-256 taken from `sha256sums-<version>.txt` of that release (the image bundles the metadata of the
 default version; the build stops when it does not match `DEFS_VERSION`). See

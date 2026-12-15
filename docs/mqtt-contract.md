@@ -95,7 +95,8 @@ Published at startup and whenever any field changes (looked at after each readin
 ```
 
 - `definitions_version`: the release of the metadata the bridge reads. The bridge reads 0.6.0 up to, not
-  including, 4.0.0 (from 0.2.0 on; 0.1.12 and earlier up to 2.x); another version is logged at start.
+  including, 4.0.0 (from 0.2.0 on; 0.1.12 and earlier were made for up to 2.x); another version is
+  logged at start.
 - `bus_signal`: ebusd answers and says it has a signal on the bus.
 - `run_time_checksum`: whether ebusd computes the run-time checksum of a register write (`present`),
   compares it as written (`absent`), or `unknown`. Found without sending anything to the bus, from
@@ -720,9 +721,11 @@ intended interface; until one side is changed, clients should expect the followi
 
 Found while the bridge was made to read the definitions 3.0.0 (2026-12-15). Corrected in 0.2.0.
 
-- **Definitions 3.x are not accepted** by its add-on, and nothing of the section "With the
-  definitions 3.0.0 and later" is done: `broadcast/KaStatus` is read wherever it is defined, and
-  the descriptor describes it on every installation.
+- **With the definitions 3.x**, which it was not made for (its add-on bundles 2.x): it publishes
+  `ka/Status`, `ob/Status`, the holiday years and ControlVariation as the metadata names them, but
+  reads and describes `broadcast/KaStatus` wherever it is defined, also where ebusd leaves it
+  empty, reads nothing of a renamed message from an ebusd on older definitions, and keeps a value
+  heard before its device was read.
 - **A retained `<circuit>/state` of an earlier run is left whole.** Keys under former names stay
   next to the new ones until the circuit's next change, and a `broadcast/KaStatus` no longer read
   stays for good.
