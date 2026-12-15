@@ -178,7 +178,7 @@ What must appear, all retained (they are there at once for a new subscriber):
 | `weishaupt/bridge/descriptor` | the regulation descriptor: the control loops of every device on the bus (heating circuits, cascade, hot water, boilers), and where each value is read and written (first version, see the contract) |
 | `weishaupt/<circuit>/state` | one JSON object per device code, keyed by message name, with `"_updated"` |
 | `weishaupt/<circuit>/program/<id>` | one per weekly program, by day |
-| `weishaupt/bc1/faults`, `weishaupt/bc2/faults` | fault memory of the boilers, the most recent fault first, and their fault counters |
+| `weishaupt/bc1/faults`, `weishaupt/bc2/faults`, `weishaupt/ob/faults` | fault memory of the boilers, the most recent fault first, and their fault counters |
 
 `bridge/info` with the bus connected (versions and checksum as read on the test installation;
 `"circuits"` holds the device codes found on yours):
@@ -290,7 +290,7 @@ Nothing is written unless a command arrives on a `set` topic **and** the matchin
 |---|---|---|---|
 | 1, user | room normal and setback temperature, hot-water setpoint (15 settings), weekly programs | `weishaupt/<circuit>/set`, `weishaupt/<circuit>/program/<id>/set` | `writes_enabled` |
 | 2, installer | every other writable setting of the system manager, heating modules and room units (heating curve, flow limits, holiday dates, legionella, cascade…) | `weishaupt/<circuit>/installer/set` | `writes_enabled` and `installer_writes_enabled`, and `"confirm": true` in the payload |
-| boilers | `bc1`, `bc2` | none | read only, always |
+| boilers | `bc1`, `bc2`, `ob` | none | read only, always |
 
 The field `"mqtt_level"` of each message in `bridge/metadata` says `user`, `installer` or
 `readonly`. The nine room-unit settings without an established range (`ControlVariation`,
@@ -488,7 +488,10 @@ Watch the time shown on a room unit after the first use.
 ## Words used here
 
 - **Circuit**, in topics, options and logs: the code ebusd gives a device, not a heating circuit.
-  `bc1`, `bc2`: the boiler automats (the burner control units of boilers 1 and 2). `ka`: the
+  `bc1`, `bc2`: the boiler automats (the burner control units of boilers 1 and 2). `ob`: the
+  automat of an oil boiler WTC-OB (definitions 2.4.0 and later), which answers at the address of
+  `bc1`, `08`: ebusd loads the file of one or the other by what the device reports, and the bridge
+  reads the circuit of the file ebusd loaded. `ka`: the
   system manager (WCM-KA, also called cascade manager). `em1`: heating circuit 1, the system
   manager's own direct circuit; `em2`, `em3`: the heating modules (WCM-EM) of circuits 2 and 3.
   `fs1`–`fs3`: the room units (WCM-FS) by the circuit they are addressed for. `broadcast`: messages

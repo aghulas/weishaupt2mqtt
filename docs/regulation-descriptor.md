@@ -490,7 +490,12 @@ which point. A point is a parameter, or a field of a message of several values (
   water temperatures, burner load, ionisation and pump speed (`Operation`), the fan, the counters, the parameters
   of the heating engineer (`InstallerParameters1` to `5`, a code of the manual on each field).
   Nothing of a boiler is written. Its fault memory is a block of `faults` (`history` on
-  `<circuit>/faults`), with a catalogue shared by the boilers.
+  `<circuit>/faults`), with a catalogue shared by the gas boilers.
+- **The oil boiler WTC-OB** (`ob`, device type `oil_boiler`, definitions 2.4.0 and later) is a regulation
+  `oil_boiler` of kind `heat_generator`: measured value `ob/SupplyTemp`, `ob/ReturnTemp` watched, no setpoint and
+  no actuator (none is read from it yet: à valider). Nothing of it is written. Its fault memory is a block of
+  `faults` with a `catalogue` of its own, empty while the definitions carry no list of its codes: the codes of
+  the WTC-GB do not name its faults.
 - **Hot water is a loop of the manager**: the setpoint in force (`DHWSetValue`), the setpoint one changes
   (`DHWSetpoint`, user level), the sensor (`DHWTemp`), and the two programs the manager keeps on its own circuit
   (`em1/dhw`, `em1/circulation`). Its pump is a field of the status of each boiler.

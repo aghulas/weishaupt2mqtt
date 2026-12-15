@@ -3,6 +3,8 @@ of their messages. No Home Assistant dependency: the fault-history sensor and th
 
 Boiler fault history: six slots of 8 bytes; the pointer is the address of the last byte written, slot n ends at
 0x0201 + 8 n (evidence record `bc-fault-history` of the definitions). The automat stores no time with an entry.
+Oil boiler (WTC-OB, definitions 2.4.0 and later): sixteen entries, each read as two messages (`part_of`); the
+pointer is the number of the most recent entry. The group's `pointer` gives either mapping.
 Fault counters: one field `code<n>` per fault number, whose description in the definitions is the text of the
 manual's fault list ("W57/F57: …"); that text names the faults of the history too.
 System manager: the fault log entry its operating unit has selected (`em1/Error*`), with its time. Selecting
@@ -40,9 +42,22 @@ def _fields(model: Model, reading: Reading, key: str) -> dict[str, str] | None:
     return {fld.name: values[fld.index] for fld in model.messages[key].fields if fld.index < len(values)}
 
 
+def continuations(model: Model, group: Group) -> dict[str, list[Message]]:
+    """Member key -> the messages that continue its entry (`part_of`, definitions 2.4.0 and later: an entry of the
+    oil boiler's memory is read as two telegrams, `FaultHistoryEntry<n>` and `FaultHistoryEntry<n>Values`)."""
+    out: dict[str, list[Message]] = {}
+    for message in model.messages.values():
+        if message.part_of and message.part_of in group.members:
+            out.setdefault(message.part_of, []).append(message)
+    return out
+
+
 def history(model: Model, reading: Reading, group: Group, pointer: str | None) -> list[dict[str, Any]] | None:
     """The entries of a fault memory, most recent first when the pointer was read; None while a slot is unread.
-    Each entry: slot, code (`F11`, `W12`), and the values the automat stored with it."""
+    Each entry: slot, code (`F11`, `W12`), and the values the automat stored with it, those of the messages that
+    continue the entry included when they were read (an unread continuation leaves its values out, it does not
+    make the memory unread)."""
+    more = continuations(model, group)
     slots = []
     for key in group.members:
         fields = _fields(model, reading, key)
@@ -58,6 +73,14 @@ def history(model: Model, reading: Reading, group: Group, pointer: str | None) -
                 if fld.shown and fld.name not in ("number", "kind"):
                     text = fields[fld.name]
                     entry[fld.name] = text if fld.values else number(text)
+            for other in more.get(key, ()):
+                values = _fields(model, reading, other.key)
+                if values is None:
+                    continue
+                for fld in other.fields:
+                    if fld.shown and fld.name in values and fld.name not in entry:
+                        text = values[fld.name]
+                        entry[fld.name] = text if fld.values else number(text)
         slots.append(entry)
     newest = None
     base = group.pointer.base if group.pointer else FAULT_SLOT_BASE
@@ -115,6 +138,41 @@ def catalogue(model: Model, raw_metadata: dict[str, Any], circuits: list[str]) -
                 head = (label.get("en") or next(iter(label.values()), "")).split(":", 1)[0]
                 for code in _HISTORY_CODE.findall(head):
                     out.setdefault(code, {"code": code, "label": dict(label)})
+    return list(out.values())
+
+
+def code_lists(raw_metadata: dict[str, Any], group: Group) -> list[str] | None:
+    """The vendor code lists the fault number of a memory names (`code_lists` of the field `number` of its first
+    member, definitions 1.6.0 and later); None when the metadata names none."""
+    if not group.members:
+        return None
+    raw = (raw_metadata.get("messages") or {}).get(group.members[0]) or {}
+    for fld in raw.get("fields") or ():
+        if fld.get("name") == "number" and fld.get("code_lists"):
+            return list(fld["code_lists"])
+    return None
+
+
+def shares_catalogue(model: Model, raw_metadata: dict[str, Any], group: Group) -> bool:
+    """Whether the codes of this fault memory are those of the catalogue the gas boilers share (`CATALOGUE_ID`):
+    its number names that list, or, in metadata that names no list, its circuit has the fault counters whose
+    descriptions the catalogue is rebuilt from (`bc1`, `bc2`). The oil boiler (`ob`) has neither: its codes are
+    not those of the WTC-GB."""
+    named = code_lists(raw_metadata, group)
+    if named is not None:
+        return CATALOGUE_ID in named
+    return any(g.family == "fault_counter" and g.circuit == group.circuit for g in model.groups.values())
+
+
+def own_catalogue(raw_metadata: dict[str, Any], group: Group) -> list[dict[str, Any]]:
+    """The catalogue of a fault memory that does not share the gas boilers' one: the entries of the vendor lists
+    its number names, empty when it names none (the oil boiler with definitions 2.4.0)."""
+    out: dict[str, dict[str, Any]] = {}
+    lists = raw_metadata.get("vendor_code_lists") or {}
+    for list_id in code_lists(raw_metadata, group) or ():
+        for entry in (lists.get(list_id) or {}).get("entries", {}).values():
+            for code in entry.get("codes", ()):
+                out.setdefault(code, {"code": code, "label": dict(entry["label"])})
     return list(out.values())
 
 

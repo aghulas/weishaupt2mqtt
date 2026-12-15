@@ -22,7 +22,7 @@ from .ebusd import (
     EbusdNotFound,
 )
 from .guard import WriteGuard, WriteRefused
-from .model import Field, Message, Model
+from .model import Field, Message, Model, loaded_circuits
 from .programs import (
     DayError,
     Program,
@@ -38,7 +38,10 @@ from .writes import WriteSpec, capability, linked, write_specs
 
 _LOGGER = logging.getLogger(__name__)
 PROBE_SETTING = "ka/BlockingTime"
-BOILER_CIRCUITS = frozenset({"bc1", "bc2"})
+# Device types of the boiler automats (`devices[].type` of the metadata): nothing is ever written to them, whatever
+# the definitions or ebusd allow. `boiler_circuits` of the engine are their circuits, and always these three.
+BOILER_TYPES = frozenset({"boiler", "oil_boiler"})
+BOILER_CIRCUITS = frozenset({"bc1", "bc2", "ob"})
 CLOCK_KEY = "broadcast/Datetime"
 CLOCK_REGISTER = "fe:0700"  # key of the clock broadcast in the write guard
 CLOCK_QUIET = 1.0  # seconds before second 00 during which the reading loop sends nothing to ebusd
@@ -108,6 +111,8 @@ class WeishauptEngine:
         self.client = client or EbusdClient(config.ebusd_host, config.ebusd_port, timeout=config.ebusd_timeout)
         self.raw_metadata: dict[str, Any] = json.loads(Path(config.metadata_path).read_text(encoding="utf-8"))
         self.model: Model = Model.from_dict(self.raw_metadata)
+        self.boiler_circuits: frozenset[str] = BOILER_CIRCUITS | {
+            c.circuit for d in self.model.devices.values() if d.type in BOILER_TYPES for c in d.circuits}
 
         self.guard = WriteGuard(
             writes_enabled=config.writes_enabled,
@@ -222,11 +227,10 @@ class WeishauptEngine:
         """Circuits of the devices whose slave address ebusd lists, and the broadcasts. Listed is not readable:
         ebusd lists an address it saw on the bus before its scan of the device has loaded a file for it."""
         assert self.info is not None
-        slave_addresses = {
-            a.address for a in self.info.addresses.values() if a.role == "slave" and not a.own
-        }
+        slaves = [a for a in self.info.addresses.values() if a.role == "slave" and not a.own]
+        loaded = loaded_circuits({a.address: a.files for a in slaves})
         circuits: list[str] = []
-        for dev in self.model.present_devices(slave_addresses).values():
+        for dev in self.model.present_devices({a.address for a in slaves}, loaded).values():
             for c in dev.circuits:
                 if c.circuit not in circuits:
                     circuits.append(c.circuit)
@@ -255,7 +259,11 @@ class WeishauptEngine:
             if circuit not in self.present_circuits and (circuit == "broadcast" or await self._readable(circuit)):
                 self.present_circuits.append(circuit)
                 new.append(circuit)
-        waiting = [circuit for circuit in listed if circuit not in self.present_circuits]
+        # a circuit whose address another present circuit answers for (`bc1` and `ob` at `08`) is not waited for:
+        # ebusd loaded the file of the other one
+        taken = {self.model.address_of(circuit) for circuit in self.present_circuits}
+        waiting = [circuit for circuit in listed
+                   if circuit not in self.present_circuits and self.model.address_of(circuit) not in taken]
         if waiting != self.waiting_circuits:
             if waiting:
                 _LOGGER.info("ebusd lists %s but holds no definitions of them yet (its scan of the device has not "
@@ -408,7 +416,7 @@ class WeishauptEngine:
         """Whether a register write of this circuit can go out on this installation at all (`_telegram_for`): not
         to the boiler automats, and only through an ebusd that computes the run-time checksum, or a stock one the
         configuration allows."""
-        if circuit in BOILER_CIRCUITS:
+        if circuit in self.boiler_circuits:
             return False
         if self.checksum_capability == "present":
             return True
@@ -553,16 +561,16 @@ class WeishauptEngine:
         return changed
 
     async def poll_faults(self, circuits: list[str] | None = None) -> list[str]:
-        """Read boiler fault history and counters (`bc1`, `bc2`, when present, or of `circuits`). Returns changed
-        circuits."""
+        """Read the fault memory and the fault counters of the present circuits that have one (the boilers: `bc1`,
+        `bc2`, `ob`), or of those of `circuits`. Returns changed circuits."""
         changed: list[str] = []
         for circuit in self._of_present(circuits):
-            if circuit not in BOILER_CIRCUITS:
-                continue
             hist_group = next(
                 (g for g in self.model.groups.values() if g.circuit == circuit and g.family == "fault_history"),
                 None,
             )
+            if hist_group is None:
+                continue
             # The pointer that says the last slot written is a message of its own (`FaultHistoryPointer` in these
             # definitions), named by the group; its key, not its value, is what `faults.history` reads.
             pointer_name = hist_group.pointer.message if hist_group and hist_group.pointer else None
@@ -629,7 +637,7 @@ class WeishauptEngine:
         if self.checksum_capability == "present":
             return spec.telegram(value)
         if self.checksum_capability == "absent":
-            if not self.config.allow_stock_ebusd or spec.circuit in BOILER_CIRCUITS:
+            if not self.config.allow_stock_ebusd or spec.circuit in self.boiler_circuits:
                 raise WriteRefused("stock_ebusd_not_allowed")
             placeholder = self.placeholders.get(spec.key)
             if not placeholder:
@@ -675,7 +683,7 @@ class WeishauptEngine:
                 "detail": f"stored on {msg.shared_with}",
             }
         spec = self.specs.get(key)
-        if spec is None or circuit in BOILER_CIRCUITS:
+        if spec is None or circuit in self.boiler_circuits:
             return {**base, "status": "refused", "reason": "read_only"}
 
         is_installer = spec.risk == "regulation"
