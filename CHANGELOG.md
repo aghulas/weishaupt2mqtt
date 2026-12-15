@@ -27,6 +27,10 @@ as a value (below).
     `ka/Status` has those names.
   - `broadcast/KaStatus` is no longer read nor described where a manager or an oil boiler is on
     the bus: ebusd leaves it empty there. A gas boiler without a manager keeps it.
+  - On an oil boiler WTC-OB with an external ebusd still on 2.x definitions there is no boiler
+    status at all until that ebusd is updated: `ob/Status` stays empty and `broadcast/KaStatus`
+    is not read (a retained one is taken out), where 0.1.12 published `KaStatus`. That ebusd
+    decodes the oil phases with the gas automat's names, which the bridge does not publish.
   - `bridge/descriptor`: `ka/Status` in the cascade and its watch list, `ob/Status` in the oil
     boiler's; `ControlVariation` offers its four names (`value_labels`), no bounds.
 - **`ControlVariation` is written by name** at the installer level

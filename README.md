@@ -499,9 +499,14 @@ A retained `<circuit>/state` left by an earlier version is republished at start 
 under former names (the holiday years, the four fields of the manager's status, `broadcast/KaStatus`
 where it is taken over); every other key stays, and a device that does not answer keeps its state as
 it was. With the Home Assistant integration, use a version that reads the definitions 3.x (2.0.0 or
-later) together with this bridge and these definitions. An external ebusd still on 2.x definitions keeps working
-for reads: the bridge reads a renamed message by its former name, and the manager's status from
-`broadcast/KaStatus`; the oil boiler's `Status` stays empty until that ebusd is updated.
+later) together with this bridge and these definitions.
+
+An external ebusd still on 2.x definitions keeps working for reads: the bridge reads a renamed
+message by its former name, and the manager's status from `broadcast/KaStatus`. **On an oil boiler
+WTC-OB it gives no boiler status at all** until that ebusd is updated: `ob/Status` stays empty,
+and `broadcast/KaStatus` is no longer read (a retained one is taken out), where 0.1.12 published
+`KaStatus`. This is on purpose: such an ebusd decodes the oil boiler's broadcast with the gas
+automat's names, so its operating phases would be published under the wrong names.
 
 ## Known limits
 

@@ -425,7 +425,9 @@ system manager keeps `broadcast/KaStatus`, fields as before.
   `solenoidvalve2`, `cutoff`, `heatingrelease`, `diverterheating`, `diverterdhw` (`on`/`off`),
   `load`, `supplytemp`, `fluegastemp`, `dhwtemp`, `outsidetemp`, `outsideweightedtemp`,
   `supplysettemp`, and `status1`. With an ebusd on 2.x the bridge reads nothing for it: that
-  ebusd would decode the oil phases with the gas automat's names.
+  ebusd would decode the oil phases with the gas automat's names. Nor does it read
+  `broadcast/KaStatus` there (a retained one is taken out): an oil boiler then has no status at
+  all until ebusd is updated, where 0.1.12 published `KaStatus` under the gas automat's names.
 - **The renamed status bits.** `fan` is `powerrequested` (bit 0x20) and `burnerstatus` is
   `powerrequesttaken` (bit 0x02) in `broadcast/KaStatus`, `ka/Boiler1Status` and
   `ka/Boiler2Status` (`renamed_from`), and in `ka/Status`. They are published under the new names
