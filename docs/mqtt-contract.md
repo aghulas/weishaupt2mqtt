@@ -626,6 +626,14 @@ intended interface; until one side is changed, clients should expect the followi
   A setting changed on a controller itself therefore shows up to an hour later; `refresh` reads
   it at once.
 
+### Where 0.1.11 differs from this contract
+
+Found on the bus of the test installation (2026-12-03). Corrected in the next version.
+
+- **`circuits_waiting` is asked again each minute only between reading passes.** During the first
+  pass, which reads every setting, program and fault memory (up to a quarter of an hour on a noisy
+  bus), a circuit ebusd becomes able to read stays in `circuits_waiting` until the pass ends.
+
 ### Where 0.1.9 differs from this contract
 
 Found while the regulation descriptor was extended to the boilers (2026-12-01), on a simulated bus.

@@ -145,10 +145,31 @@ class MqttBridge:
             await programs(circuits)
             await fault_memory(circuits)
 
+        reader = asyncio.current_task()
+        looking = False  # `look_again` is at work: its own reads must not start it again
+
+        async def look_again() -> None:
+            # Before each read of this pass. The first pass reads everything and lasts up to a quarter of an hour on
+            # a noisy bus, the hourly one several minutes: a circuit ebusd becomes able to read meanwhile is taken
+            # within a minute, as between passes, and read in full at once. What it costs is ebusd's own answers
+            # (`info`, `find`), nothing on the bus. Only from this pass, not from a command run meanwhile.
+            nonlocal looking
+            if (looking or not engine.waiting_circuits or not engine.devices_due()
+                    or asyncio.current_task() is not reader):
+                return
+            looking = True
+            try:
+                await step("devices", devices)
+                if self._first_read:
+                    await step("first read", first_read)
+            finally:
+                looking = False
+
         async def clock_broadcast() -> None:
             entry = await engine.sync_clock(periodic=True)
             await self.pub.publish(self.topic("bridge/journal"), json.dumps(entry, ensure_ascii=False), retain=False, qos=1)
 
+        engine.before_read = look_again
         try:
             if self._due(config.poll_cyclic_interval) or not engine.ebusd_reachable:
                 await step("devices", devices, always=True)
@@ -167,6 +188,7 @@ class MqttBridge:
             if engine.clock_due():
                 await step("clock", clock_broadcast)
         finally:
+            engine.before_read = None
             self.tick += 1
             engine.touch()
             engine.read_error = "; ".join(errors) or None
