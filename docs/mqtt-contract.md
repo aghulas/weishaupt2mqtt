@@ -460,6 +460,27 @@ Example (`weishaupt/ka/state`, definitions 3.0.0, values of the fixtures):
 }
 ```
 
+#### With the definitions 3.1 and later
+
+Byte 6 of the boiler status, `fluegastemp` up to 3.0.2, is `storagetemp` from 3.1: a storage tank
+temperature in half degrees (°C, `null` when the boiler sends `ff`, which it does where no tank
+sensor is fitted). It never carried the flue gas.
+
+| Topic | Definitions 3.0.x | Definitions 3.1 |
+|---|---|---|
+| `ka/state` (`Status`, `Boiler1Status`, `Boiler2Status`), `broadcast/state` (`KaStatus`), `ob/state` (`Status`) | `fluegastemp`, whole degrees | `storagetemp`, half degrees |
+
+- **No `renamed_from`**, on purpose: the value is not the flue gas, so a client retires what it
+  showed of `fluegastemp` rather than carrying it over. The bridge holds no table for it either.
+- **The flue gas of the boilers** keeps its name: `fluegastemp` of `Temperatures` on
+  `bc1/state` and `bc2/state` (info value i31), and of the fault memory on `<circuit>/faults`.
+- **A retained state of a run on 3.0.x** holding `fluegastemp` is not taken out at the start
+  (it is no former name): the circuit's first state replaces it whole, without the key. A device
+  whose reads fail keeps it, as it keeps any key the metadata no longer gives.
+- **An ebusd still on 3.0.x with metadata 3.1** (external ebusd) has the same message names: the
+  bridge reads by position and publishes byte 6, decoded in whole degrees, as `storagetemp`,
+  twice the value. Update ebusd's definitions with the metadata.
+
 ### `weishaupt/<circuit>/program/<program_id>` (retained)
 
 Weekly schedule aggregated from the 21 slot registers (3 slots × 7 days, `"1"` = Monday … `"7"` =

@@ -14,8 +14,19 @@ A value a device sends for none, below the threshold the definitions 3.0.2 give,
   published as the number. `absent` is checked first, then `absent_below`; a value equal to the
   threshold is a reading. With metadata before 3.0.2 (no key) the number is published, as in
   0.2.0. The descriptor carries neither key.
+- **Ready for the definitions 3.1**, which rename byte 6 of the boiler status: `storagetemp`, a
+  storage tank temperature in half degrees, instead of `fluegastemp`, in `Status`, `Boiler1Status`
+  and `Boiler2Status` of `ka/state`, `KaStatus` of `broadcast/state` and `Status` of `ob/state`.
+  The bridge publishes it as the metadata names it, with no change of its own. There is no
+  `renamed_from`: a retained `fluegastemp` of an earlier run is not taken out at the start, and
+  goes with the circuit's first state. The flue gas of `bc1`/`bc2` (`Temperatures`, fault
+  memory) keeps its name. An external ebusd still on 3.0.x with the metadata 3.1 gives that byte
+  in whole degrees, published as `storagetemp` at twice the value. See the contract, *With the
+  definitions 3.1 and later*.
 - Tested on a simulated ebusd answering from the fixtures of the definitions 3.0.2 (the assets of
-  the release weishaupt-3.0.2) and of 2.4.0. Not run on a bus with 3.x.
+  the release weishaupt-3.0.2) and of 2.4.0. Not run on a bus with 3.x. The definitions 3.1
+  are not released: their change to the status is tested on the metadata 3.0.2 with that one
+  field renamed, as the definitions rename it.
 
 **Home Assistant add-on.** The definitions 3.0.2 go into the add-on with this version:
 `DEFS_VERSION=3.0.2` and the SHA-256 of its archive and metadata, from the release's
