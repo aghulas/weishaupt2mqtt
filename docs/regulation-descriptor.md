@@ -516,7 +516,10 @@ which point. A point is a parameter, or a field of a message of several values (
   definitions 3.0.0 ebusd decodes that broadcast as `ka/Status` under a system manager (a parameter of the
   cascade, four fields named for the manager: `boilerdemand`, `dhwload`, `decoupletemp`, `heatdemandtemp`) and as
   `ob/Status` on an oil boiler, and leaves `broadcast/KaStatus` empty there: it is then not described, and the
-  device `system`, with nothing left, is not listed. A boiler without a manager keeps it.
+  device `system`, with nothing left, is not listed. A boiler without a manager keeps it. From the definitions
+  3.1 a WTC-A automat (`ga12`, `ga315`) takes it too. Under a system manager with a WTC-A or a WTC-OB, ebusd
+  has no `ka/Status` and decodes the manager's status as the automat's `Status`, with the boiler's meaning: none
+  of the three is described, so the cascade watches no status and the automat's regulation has no value from it.
 - **Which module drives the circuit of a room unit is not assumed.** It is a fact of the installation: the option
   `room_unit_modules` of the bridge (`fs2=em2,fs3=em3`, empty by default) gives it, and the heating circuit of the
   room unit then also follows the flow temperature and the exchange of that module. Nothing else changes: the

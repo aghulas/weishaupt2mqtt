@@ -32,10 +32,18 @@ A value a device sends for none, below the threshold the definitions 3.0.2 give,
   same names ("names used twice on a device"); names are now unique per file where a device's
   files are at the same address. A device type the bridge does not know is read and described,
   with no regulation.
+- **A device is there only where ebusd loaded its file.** At `08` ebusd loads upstream's `08..hc`
+  for a boiler automat the definitions have no file of: 0.2.0 then listed `bc1` and `ob` as
+  waiting for ever; no boiler of the metadata is there now.
+- **The status broadcast under a system manager with a WTC-A or a WTC-OB** is not read: ebusd has
+  no `ka/Status` there and decodes the manager's status as `ob/Status` or `ga12`/`ga315/Status`,
+  with the boiler's meaning (0.2.0 published it as the oil boiler's status). The combination is
+  not established; the bridge logs it, describes none of these messages and takes them out of
+  retained states.
 - Tested on a simulated ebusd answering from the fixtures of the definitions 3.0.2 (the assets of
   the release weishaupt-3.0.2) and of 2.4.0. Not run on a bus with 3.x. The definitions 3.1
   are not released: their changes are tested on the metadata and fixtures of the release
-  candidate 3.1.0 rc1, kept beside those of 3.0.2 for these tests only.
+  candidate 3.1.0 rc3, kept beside those of 3.0.2 for these tests only.
 
 **Home Assistant add-on.** The definitions 3.0.2 go into the add-on with this version:
 `DEFS_VERSION=3.0.2` and the SHA-256 of its archive and metadata, from the release's

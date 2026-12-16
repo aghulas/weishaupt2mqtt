@@ -104,6 +104,9 @@ Published at startup and whenever any field changes (looked at after each readin
   the write definitions ebusd loaded: `unknown` while it has loaded none (its scan of the devices has
   not succeeded yet), asked again each minute until known.
 - `circuits`: the circuits the bridge reads, those of the devices whose definitions ebusd loaded.
+  A device is there only when ebusd loaded the file of its circuit at its address (`info` names
+  it): at `08` ebusd loads upstream's `08..hc` for an automat software the definitions have no file
+  of, and no boiler of the metadata is then there, nor waited for.
   `circuits_waiting`: those of the devices ebusd lists on the bus but holds no definitions for yet
   (it answers their reads `ERR: element not found` until its scan of the device succeeds). They are
   not read; each minute the bridge asks ebusd again, and a circuit that becomes readable moves to
@@ -496,6 +499,21 @@ A gas automat with software 12.00 or 03.15 at 08 gets the file `08.w.ga12.SW1200
   `/Status/supplytemp` of the loaded circuit, `Status` watched; no setpoint and no actuator yet.
 - A device type the bridge does not know is read, published and described like any other, with
   no regulation.
+
+**Who decodes the status broadcast from f1.** `ka/Status`, `ob/Status`, `ga12/Status` and
+`ga315/Status` take the same telegram, and ebusd keeps one of them; `broadcast/KaStatus` gets it
+only when none is loaded.
+
+| Installation | Read and published | Not read, not described |
+|---|---|---|
+| System manager, boilers WTC-GB | `ka/Status` | `KaStatus` |
+| No manager, WTC-A 12.00 / 03.15 or WTC-OB | `ga12/Status`, `ga315/Status` or `ob/Status` | `KaStatus` |
+| No manager, another boiler | `KaStatus` | – |
+| System manager and a WTC-A 12.00 / 03.15 or a WTC-OB | none | `ka/Status` (ebusd does not load it), the automat's `Status` (the manager's status with the boiler's meaning), `KaStatus` |
+
+The last combination is not established (no installation of that kind is on record): the bridge
+logs a warning, reads no status broadcast there, and takes these messages out of the states an
+earlier run left retained. The manager's other values and the automat's other values are read.
 
 ### `weishaupt/<circuit>/program/<program_id>` (retained)
 
