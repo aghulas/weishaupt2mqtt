@@ -469,19 +469,18 @@ class Model:
 
         Two devices of the metadata may answer at one address (from 2.4.0 the gas boiler `bc1` and the oil boiler
         `ob`, both at `08`): ebusd loads the file of one of them, chosen by the identification the device gives.
-        `loaded` maps an address to the circuits of the files ebusd loaded for it (`loaded_circuits`); where it
-        names one of the circuits that share the address, only the device of that circuit is present there. An
-        address with no loaded file yet keeps every device that may answer at it."""
-        shared = Counter(c.address for d in self.devices.values() for c in d.circuits)
+        `loaded` maps an address to the circuits of the files ebusd loaded for it (`loaded_circuits`). Where ebusd
+        names a file at an address, only the devices of the circuits of that file are present there: a device counts
+        only when ebusd loaded the file of its circuit at its address. At `08` that file may be upstream's `hc`,
+        which ebusd loads for an automat software the definitions have no file of: no device of the metadata is
+        present there then. An address with no file named yet keeps every device that may answer at it; the
+        engine then takes a circuit only once ebusd holds definitions of it (`find`)."""
 
         def answers(c: Circuit) -> bool:
             if c.address not in slave_addresses:
                 return False
-            if shared[c.address] < 2 or not loaded:
-                return True
-            here = loaded.get(c.address) or set()
-            rivals = {o.circuit for d in self.devices.values() for o in d.circuits if o.address == c.address}
-            return c.circuit in here or not (here & rivals)
+            here = (loaded or {}).get(c.address)
+            return c.circuit in here if here else True
 
         present = {key: device for key, device in self.devices.items() if any(answers(c) for c in device.circuits)}
         if present:
