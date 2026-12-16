@@ -81,6 +81,7 @@ published add-on.
 | `allow_stock_ebusd` | `false` | Only for `ebusd_external` with an official ebusd, which does not compute the write checksum: allow writes to the system manager, heating modules and room units with the placeholder checksum of the definitions. No effect with the bundled ebusd. |
 | `max_writes_per_hour` | `30` | Hourly write budget, 1 to 200. |
 | `clock_sync_enabled` | `false` | `true`: the bridge sets the date and time of the installation from its own clock every 30 minutes (first time 30 minutes after the start). It is a write: it also needs `writes_enabled`. See [Set the date and time](#set-the-date-and-time) before switching it on. |
+| `report_raw_reads` | `false` | `true`: the internal ebusd starts with `--enablehex`, so that the installation report (`report` of `bridge/config/set`, asked by the companion's *Prepare an installation report*) can also read, as raw bytes, the requests of its fixed list that no definition covers yet. Reads only; the bridge sends nothing else as `hex`, but any other program on the add-on's loopback could. Without it the report keeps the reads through definitions and says the others were not possible. |
 | `room_unit_modules` | *(empty)* | For the regulation descriptor only: which heating module drives the circuit of each room unit, by ebusd circuit, `fs2=em2,fs3=em3`. Empty: each device is described on its own. It changes neither reads nor writes. |
 | `log_level` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`, for the bridge (ebusd logs at `notice`). |
 

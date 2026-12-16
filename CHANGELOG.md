@@ -4,6 +4,19 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.3.0 (unreleased)
+
+The installation report: on `{"report": true}` (`bridge/config/set`), the bridge reads a fixed list of
+read requests once and answers the raw bytes next to the decoded values, for the companion's
+*Prepare an installation report*.
+
+- **`report` of `bridge/config/set`**: the list of `report_core.py` (identification, register,
+  memory, display-slot and memory-server reads, per device of the scan), one request every 2 s,
+  80 at most, in the background; the answer on `bridge/result` (see the contract). No bytes can be
+  sent with it.
+- **Option `report_raw_reads`** (off by default): starts the internal ebusd with `--enablehex`, for
+  the requests no definition covers. Without it those are reported as not possible.
+
 ## 0.2.1 (2026-12-16)
 
 A value a device sends for none, below the threshold the definitions 3.0.2 give, is `null`. Ready

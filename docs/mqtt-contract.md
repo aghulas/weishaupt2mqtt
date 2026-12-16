@@ -302,6 +302,20 @@ Accepted keys (one or more per payload, optional `correlation_id`):
   `unknown_message` (not a message of the metadata) or `read_failed` (ebusd or the device gave no
   valid value). `not_refreshed` is absent when every item was read.
 
+- `report` (`true`, alone with an optional `correlation_id`): reads the installation report's fixed
+  list once (`src/weishaupt2mqtt/report_core.py`, the same file as the companion's): read requests only
+  (`07 04`, `50 22`, `50 00` in a read area, `50 03` display slots, `09 00` / `09 02`), to the devices
+  of the scan each one is for, one every 2 s, 80 at most. A request ebusd has a definition of is read
+  through it (`read -f`, then the bytes of that telegram from `find -e -h -vvv`); any other goes out as
+  `hex`, which the internal ebusd takes only with the add-on option `report_raw_reads` (it then starts
+  with `--enablehex`; off by default). Nothing of the request but `true` is used: no bytes can be
+  given. The read takes two to three minutes in the background; then `bridge/result` carries
+  `report`: `list_version`, `raw_reads` (`enabled`, `disabled` or `not needed`), `planned`, `sent`,
+  `not_sent_over_cap`, `devices` (the scan) and `requests` (per request: `id`, `label`, `address`,
+  `telegram`, `via` `definition` or `hex`, `definition`, `sent`, `answer` = the slave's bytes `NN data`,
+  `decoded`, `error`, `at`). Refused with `invalid_payload` for anything but `true` or with other keys,
+  and `report_running` while one is being read. Bridges before 0.3.0 ignore the key.
+
 Outcome is published on `weishaupt/bridge/result`: `status` (`ok`, `refused` or `error`),
 `changed` (the keys that were applied), for `refresh`, `not_refreshed` (above), and, for
 `sync_clock`, `clock`: the journal entry below.

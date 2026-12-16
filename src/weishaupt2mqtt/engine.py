@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from . import __version__, clock, descriptor, faults
+from . import __version__, clock, descriptor, faults, report_core
 from .config import Config
 from .ebusd import (
     EbusdClient,
@@ -47,6 +47,7 @@ BOILER_CIRCUITS = frozenset({"bc1", "bc2", "ob", "ga12", "ga315"})
 CLOCK_KEY = "broadcast/Datetime"
 CLOCK_REGISTER = "fe:0700"  # key of the clock broadcast in the write guard
 CLOCK_QUIET = 1.0  # seconds before second 00 during which the reading loop sends nothing to ebusd
+REPORT_GAP = report_core.DEFAULT_GAP  # seconds between two requests of the installation report
 STALL_AFTER = 300.0  # seconds without any reading activity after which the reading loop counts as stalled
 
 
@@ -123,6 +124,22 @@ def decode_message(message: Message, raw_values: tuple[str, ...]) -> tuple[bool,
 
 def _ranges_to_list(ranges: list[tuple[int, int]]) -> list[str]:
     return [f"{_time(s)}-{_time(e)}" for s, e in ranges]
+
+
+class _ReportEbusd:
+    """What report_core may ask of ebusd: reading commands, and `hex` for a read of its list only (the client
+    refuses anything else before sending). An error comes back as ebusd's text."""
+
+    def __init__(self, client: EbusdClient) -> None:
+        self.client = client
+
+    async def command(self, text: str) -> str:
+        try:
+            if text.startswith("hex "):
+                return await self.client.report_hex(text.removeprefix("hex "))
+            return await self.client.command(text)
+        except EbusdError as err:
+            return f"ERR: {err}"
 
 
 class WeishauptEngine:
@@ -1010,6 +1027,27 @@ class WeishauptEngine:
             return {**base, "status": "refused", "reason": err.code, "detail": str(err)}
         except EbusdError as err:
             return {**base, "status": "error", "reason": "ebusd_error", "detail": str(err)}
+
+    async def installation_report(self) -> dict[str, Any]:
+        """The installation report's fixed list (report_core.py), read once: through a loaded definition where ebusd
+        has one, as `hex` otherwise (only an internal ebusd started with --enablehex, the option `report_raw_reads`,
+        takes it). One request every REPORT_GAP seconds; nothing but reads. The raw part of the report the
+        companion builds (`report` of `bridge/config/set`)."""
+        self.info = await self.client.info()
+        slaves = [report_core.Slave(a.address, a.manufacturer, a.ident, a.software, a.hardware,
+                                    tuple(report_core.circuit_of(f) for f in a.files))
+                  for a in self.info.addresses.values() if a.role == "slave" and not a.own]
+        ebusd = _ReportEbusd(self.client)
+        definitions = report_core.parse_read_definitions(await ebusd.command("find -f"))
+        last = [0.0]
+
+        async def slot() -> None:
+            wait = last[0] + REPORT_GAP - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            last[0] = time.monotonic()
+
+        return await report_core.collect(ebusd, slaves, definitions, slot)
 
     async def handle_bridge_config(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Handle `weishaupt/bridge/config/set` commands."""
