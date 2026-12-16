@@ -274,7 +274,7 @@ class OilBoilerCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn("oil_boiler", types)
         self.assertEqual(engine.boiler_circuits,
                          frozenset({c.circuit for d in self.model.devices.values()
-                                    if d.type in ("boiler", "oil_boiler") for c in d.circuits}))
+                                    if d.type in ("boiler", "oil_boiler") for c in d.circuits}) | {"ga12", "ga315"})
 
 
 if __name__ == "__main__":

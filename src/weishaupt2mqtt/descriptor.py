@@ -201,15 +201,29 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
             watch=("{c}/ReturnTemp", "{c}/Status"),
         ),
     ),
+    # The gas boilers of the WTC-A series (`gas_boiler_a`, definitions 3.1): one device for two files, of which a
+    # scan loads one (`ga12` or `ga315`, both at 08). Only their status broadcast is read continuously: the flow
+    # temperature is its `supplytemp`. Its `supplysettemp` and `load` are not taken as setpoint and actuator, as on
+    # the oil boiler, until they are compared with a boiler's own display.
+    "gas_boiler_a": (
+        Loop(
+            id="gas_boiler_a",
+            kind="heat_generator",
+            label={"en": "Gas boiler", "fr": "Chaudière gaz", "de": "Gas-Brennwertkessel", "nl": "Gascondensatieketel"},
+            measured="{c}/Status#supplytemp",
+            watch=("{c}/Status",),
+        ),
+    ),
 }
 MEMBER_KINDS = ("live", "setting", "state")  # of a loop; counters and diagnostics belong to the device only
 
 
-def loops_of(device: Device, modules: dict[str, str]) -> list[Loop]:
+def loops_of(device: Device, modules: dict[str, str], present: set[str] | frozenset[str] = frozenset()) -> list[Loop]:
     """The loops of a device, their texts filled in. `modules`: room unit circuit -> circuit of the heating module
     that drives its circuit (the option `room_unit_modules`); a loop follows and steers `linked_*` only for a
-    circuit in it."""
-    circuit = device.circuits[0].circuit
+    circuit in it. `{c}` is the device's first circuit that is `present`, else its first: a device of two files
+    of which ebusd loads one (`gas_boiler_a`: `ga12` or `ga315`) is described under the one there."""
+    circuit = next((c.circuit for c in device.circuits if c.circuit in present), device.circuits[0].circuit)
     number = re.search(r"\d+$", device.id)
     words = {"c": circuit, "n": number.group() if number else "", "m": modules.get(circuit, "")}
 
@@ -572,7 +586,7 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
             "bus": {"protocol": "ebus",
                     "circuits": [{"circuit": c.circuit, "address": c.address} for c in device.circuits]},
         })
-        own = loops_of(device, config.room_unit_modules)
+        own = loops_of(device, config.room_unit_modules, circuits)
         members: dict[str, list[str]] = {loop.id: [] for loop in own}
         for message in messages:
             loop = owner(message, own)

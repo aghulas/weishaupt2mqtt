@@ -43,9 +43,10 @@ ACCEPTED_DEFINITIONS = (0, 6), (4, 0)  # first version accepted, first version n
 # A broadcast message that the definitions decode as a message of a device on an installation where that device is
 # there: ebusd then fills the device's message and leaves the broadcast one empty. Not a rename (`renamed_from`
 # cannot say it: the broadcast message is still the one of a boiler without a system manager), so it is held here.
-# Each entry: broadcast key -> the messages that take it over, each with its own fields.
+# Each entry: broadcast key -> the messages that take it over, each with its own fields. From the definitions 3.1 the
+# gas automats of the WTC-A series (`ga12`, `ga315`, one of them loaded at 08) take it over too.
 SUPERSEDED: dict[str, tuple[str, ...]] = {
-    "broadcast/KaStatus": ("ka/Status", "ob/Status"),
+    "broadcast/KaStatus": ("ka/Status", "ob/Status", "ga12/Status", "ga315/Status"),
 }
 # The fields of `broadcast/KaStatus` that `ka/Status` names otherwise (definitions 3.0.0): the same bits and bytes,
 # named for what the system manager sends in them. The other fields keep their names. Under a system manager, an
