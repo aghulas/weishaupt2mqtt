@@ -4,6 +4,23 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.2.1 (not released)
+
+A value a device sends for none, below the threshold the definitions 3.0.2 give, is `null`.
+
+- **A value below a field's `absent_below` is published as `null`**, as one equal to `absent` is.
+  The definitions 3.0.2 add the key; it is set on `roomtemp` of `HcMode` (`em1`–`em3`) at -50.0: a
+  room unit that sends no room temperature puts about -100 there (-99.3 to -99.9), which 0.2.0
+  published as the number. `absent` is checked first, then `absent_below`; a value equal to the
+  threshold is a reading. With metadata before 3.0.2 (no key) the number is published, as in
+  0.2.0. The descriptor carries neither key.
+- Tested on a simulated ebusd answering from the fixtures of the definitions 3.0.2 (the assets of
+  the release weishaupt-3.0.2) and of 2.4.0. Not run on a bus with 3.x.
+
+**Home Assistant add-on.** The definitions 3.0.2 go into the add-on with this version:
+`DEFS_VERSION=3.0.2` and the SHA-256 of its archive and metadata, from the release's
+`sha256sums-3.0.2.txt`. The default of the Dockerfile here is unchanged.
+
 ## 0.2.0 (2026-12-16)
 
 Reads the definitions 3.x (load 3.0.1 or later; 3.0.0 is a pre-release with the same ebusd files),
