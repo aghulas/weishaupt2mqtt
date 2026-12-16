@@ -12,8 +12,9 @@ supervision tools — operates the heating installation exclusively through this
 1. **One interface, one safety boundary.** All reads, writes, guards (global write switch, hourly
    write budget, linked bounds, read-back verification, shared stores, clock broadcast) live in
    `weishaupt2mqtt`. No client talks directly to `ebusd`.
-2. **Functional payloads, not raw bus frames.** Values are decoded JSON with absent sensors mapped
-   to `null` and invalid memory reads (`firstbyte != 0`) discarded. Weekly programs are exposed
+2. **Functional payloads, not raw bus frames.** Values are decoded JSON with absent sensors (and
+   values a device sends for none) mapped to `null` and invalid memory reads (`firstbyte != 0`)
+   discarded. Weekly programs are exposed
    and written by day, not as raw slot telegrams.
 3. **Circuit-keyed topics.** Topics are keyed by ebusd circuit (`ka`, `em1`, `em2`, `em3`, `fs1`,
    `fs2`, `fs3`, `bc1`, `bc2`, `ob`, `broadcast`) so message names never collide (e.g. `ka/SupplyMaxTemp`
@@ -191,7 +192,7 @@ one entry in `fields` the value there is the value itself; with several (`ka/Boi
 field has its own `key`, `/Boiler1Status/load`, its label and its kind. A client that flattens a
 state into dotted keys finds the same value at `Boiler1Status.load`: the pointer without its leading
 `/`, the others turned into dots (no message or field name has a dot). `null` means no value: a sensor that is not fitted,
-or the replacement value of the bus. A pointer that leads nowhere means the message was never read.
+a value the device sent for none, or the replacement value of the bus. A pointer that leads nowhere means the message was never read.
 Numbers are already scaled: `step`, where given, is their resolution, and there is no divisor to
 apply. `fields[].value_labels` is keyed by the value as the state publishes it — the ebusd name of
 the entry (`"Setback"`), not the raw register value that keys `value_labels` in `bridge/metadata`.
@@ -360,6 +361,16 @@ are aggregated under `/program/<program_id>`, and raw fault slots, which are agg
 
 - Single-field message → scalar value (`number`, `string` for value lists, `boolean`, or `null`
   when the sensor is absent / replacement value).
+- `null` for a number the metadata marks as no value, on any field that carries the key:
+  - `absent`: the value equals it, the number a device sends when the sensor is not fitted
+    (-40.0 on the boilers, -100.0 on the system manager and the heating modules);
+  - `absent_below` (definitions 3.0.2 and later): the value is strictly below it, a number the
+    device sends for none that varies from telegram to telegram. A value equal to the threshold
+    is a reading. First case: `roomtemp` of `HcMode` (`em1`–`em3`), -50.0: a room unit that
+    sends no room temperature puts about -100 there (-99.3 to -99.9 seen).
+
+  `absent` is checked first, then `absent_below`. With metadata that has no `absent_below`
+  (before 3.0.2) such a value is published as the number.
 - Multi-field message → nested JSON object keyed by field name (excluding `skip: true` and `IGN`
   fields).
 - Memory reads (`50 00`) with `firstbyte != 0` are discarded and never overwrite valid values.
@@ -732,6 +743,14 @@ intended interface; until one side is changed, clients should expect the followi
   Settings and counters: every hour. Programs and the fault memory: from the devices once a day.
   A setting changed on a controller itself therefore shows up to an hour later; `refresh` reads
   it at once.
+
+### Where 0.2.0 differs from this contract
+
+Found when the definitions 3.0.2 added `absent_below` (2026-12-16). Corrected in 0.2.1.
+
+- **A value below `absent_below`** is published as the number: `roomtemp` of `em1`–`em3/HcMode`
+  reads about -100 when the room unit sends none. A client applies the threshold of the metadata
+  itself. `absent` is mapped to `null`, as in this contract.
 
 ### Where 0.1.12 differs from this contract
 

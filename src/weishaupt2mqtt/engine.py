@@ -82,7 +82,11 @@ def _parse_scalar(field: Field, raw_text: str) -> Any:
         num = float(text)
     except ValueError:
         return text
+    # `absent` first (the value the device sends for no sensor), then `absent_below` (a value below it is none sent;
+    # one equal to it is a reading)
     if field.absent is not None and abs(num - field.absent) < 1e-6:
+        return None
+    if field.absent_below is not None and num < field.absent_below:
         return None
     if num.is_integer() and (field.divisor is None or field.divisor == 1 or field.divisor < 0) and (field.step is None or field.step >= 1):
         return int(num)

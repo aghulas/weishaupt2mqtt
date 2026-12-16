@@ -538,7 +538,7 @@ which point. A point is a parameter, or a field of a message of several values (
 | `messages[].poll` (`passive`, `cyclic`, `on_demand`) | `read.cadence_s` | 15 s, 60 s, 3600 s by default; a whole number of reading passes. |
 | the age the reading loop gives ebusd (`read -m`) | `read.max_age_s` | ebusd keeps what it read: 3600 s for what it heard, 60 s for live values, 3600 s for settings; 86400 s for programs. |
 | `fields[].values` (raw → name) + `fields[].value_labels` (raw → labels) | `fields[].value_labels` (name → labels) | the state publishes the ebusd name of an entry. |
-| `fields[].divisor`, `fields[].absent` | *(not carried)* | the state is scaled and gives `null`; `step` is 1 / divisor for a 16-bit number without a step. |
+| `fields[].divisor`, `fields[].absent`, `fields[].absent_below` | *(not carried)* | the state is scaled and gives `null` (from 0.2.1 also below `absent_below`); `step` is 1 / divisor for a 16-bit number without a step. |
 | `fields[].min/max/step`, else `write.min/max/step` | `fields[].min/max/step` | for a writable setting, those of its write spec. |
 | write conditions and a write spec | `write_state: "open"` | |
 | write conditions, no write spec, or a write ebusd cannot send | `write_state: "closed_here"` | ebusd loaded no write definition, the setting has no range, or ebusd has no run-time checksum and the configuration does not allow a stock one. |

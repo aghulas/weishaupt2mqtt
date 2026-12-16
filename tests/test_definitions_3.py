@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
@@ -126,8 +127,7 @@ class Definitions3Case(unittest.IsolatedAsyncioTestCase):
 
     async def test_room_temperature_of_a_module_has_no_range(self) -> None:
         """From 3.0.1 the room temperature a heating module broadcasts (`HcMode` `roomtemp`) has no bounds: about -100
-        when the room unit sends none. Nothing in the bridge takes a range for it: the descriptor gives none, and
-        such a reading is published as it is, not dropped."""
+        when the room unit sends none. Nothing in the bridge takes a range for it: the descriptor gives none."""
         _, pub, _, _ = await self._bridge(REFERENCE)
         descriptor = pub.last(f"{BASE}/bridge/descriptor")
         for em in ("em1", "em2", "em3"):
@@ -135,12 +135,74 @@ class Definitions3Case(unittest.IsolatedAsyncioTestCase):
             field = next(f for f in message.fields if f.name == "roomtemp")
             self.assertEqual((field.minimum, field.maximum, field.step), (None, None, None))
             described = next(f for f in descriptor["parameters"][f"{em}/HcMode"]["fields"] if f["name"] == "roomtemp")
-            self.assertFalse({"min", "max", "step"} & set(described), em)
-            raw = ["0"] * len(message.fields)
-            raw[field.index] = "-100.000"
-            valid, decoded = decode_message(message, tuple(raw))
-            self.assertTrue(valid)
-            self.assertEqual(decoded["roomtemp"], -100)
+            self.assertFalse({"min", "max", "step", "absent_below"} & set(described), em)
+
+    # ---- a value below `absent_below` (3.0.2) --------------------------------------------------------------
+
+    def _roomtemp(self, model: Model, em: str, text: str) -> Any:
+        message = model.messages[f"{em}/HcMode"]
+        field = next(f for f in message.fields if f.name == "roomtemp")
+        raw = ["0"] * len(message.fields)
+        raw[field.index] = text
+        valid, decoded = decode_message(message, tuple(raw))
+        self.assertTrue(valid)
+        return decoded["roomtemp"]
+
+    def test_room_temperature_below_absent_below_is_null(self) -> None:
+        """3.0.2 sets `absent_below` -50.0 on `roomtemp` of `HcMode`: a room unit that sends no room temperature puts
+        about -100 there, never quite the same, and the bridge gives `null` for it as for `absent`. A value equal
+        to the threshold or above it is a reading."""
+        for em in ("em1", "em2", "em3"):
+            field = next(f for f in self.model.messages[f"{em}/HcMode"].fields if f.name == "roomtemp")
+            self.assertEqual((field.absent, field.absent_below), (None, -50.0))
+            for text in ("-100.000", "-99.300", "-99.900", "-50.100"):
+                self.assertIsNone(self._roomtemp(self.model, em, text), (em, text))
+            self.assertEqual(self._roomtemp(self.model, em, "-49.500"), -49.5)
+            self.assertEqual(self._roomtemp(self.model, em, "-50.000"), -50)
+            self.assertEqual(self._roomtemp(self.model, em, "21.301"), 21.301)
+
+    def test_absent_is_checked_before_absent_below(self) -> None:
+        """A field with both keys: its `absent` value gives `null` whether or not it lies below the threshold."""
+        raw = json.loads(METADATA.read_text(encoding="utf-8"))
+        for f in raw["messages"]["em1/HcMode"]["fields"]:
+            if f["name"] == "roomtemp":
+                f["absent"], f["absent_below"] = -30.0, -50.0
+        model = Model.from_dict(raw)
+        self.assertIsNone(self._roomtemp(model, "em1", "-30.000"))
+        self.assertIsNone(self._roomtemp(model, "em1", "-99.300"))
+        self.assertEqual(self._roomtemp(model, "em1", "-29.500"), -29.5)
+
+    def test_metadata_without_absent_below_publishes_the_number(self) -> None:
+        """Metadata without the key (before 3.0.2): the bridge publishes the number, as 0.2.0 did."""
+        raw = json.loads(METADATA.read_text(encoding="utf-8"))
+        for em in ("em1", "em2", "em3"):
+            for f in raw["messages"][f"{em}/HcMode"]["fields"]:
+                f.pop("absent_below", None)
+        model = Model.from_dict(raw)
+        for em in ("em1", "em2", "em3"):
+            self.assertEqual(self._roomtemp(model, em, "-100.000"), -100)
+            self.assertEqual(self._roomtemp(model, em, "-99.300"), -99.3)
+            self.assertEqual(self._roomtemp(model, em, "-49.500"), -49.5)
+
+    async def test_room_temperature_below_absent_below_in_the_state(self) -> None:
+        """On MQTT: the heating modules broadcast `HcMode` with a room temperature of -100.0 (em1) and -99.3 (em2),
+        published as `null` in `<em>/state`, and -49.5 (em3), published as it is."""
+        fixtures = json.loads(FIXTURES.read_text(encoding="utf-8"))
+        sent = {"em1": "-100.000", "em2": "-99.300", "em3": "-49.500"}
+        index = {em: next(f.index for f in self.model.messages[f"{em}/HcMode"].fields if f.name == "roomtemp")
+                 for em in sent}
+        for reading in fixtures["readings"]:
+            if reading.get("message") == "HcMode" and reading.get("circuit") in sent and "text" in reading:
+                values = str(reading["text"]).split(";")
+                values[index[reading["circuit"]]] = sent[reading["circuit"]]
+                reading["text"] = ";".join(values)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fixtures.json"
+            path.write_text(json.dumps(fixtures), encoding="utf-8")
+            bus, pub, _, _ = await self._bridge(REFERENCE, fixtures=path)
+        self.assertEqual({em: bus.recorded[f"{em}/HcMode"][index[em]] for em in sent}, sent)
+        published = {em: pub.last(f"{BASE}/{em}/state")["HcMode"]["roomtemp"] for em in sent}
+        self.assertEqual(published, {"em1": None, "em2": None, "em3": -49.5})
 
     # ---- the status a system manager broadcasts ------------------------------------------------------------
 
