@@ -291,7 +291,7 @@ Nothing is written unless a command arrives on a `set` topic **and** the matchin
 |---|---|---|---|
 | 1, user | room normal and setback temperature, hot-water setpoint (15 settings), weekly programs | `weishaupt/<circuit>/set`, `weishaupt/<circuit>/program/<id>/set` | `writes_enabled` |
 | 2, installer | every other writable setting of the system manager, heating modules and room units (heating curve, flow limits, holiday dates, legionella, cascade…) | `weishaupt/<circuit>/installer/set` | `writes_enabled` and `installer_writes_enabled`, and `"confirm": true` in the payload |
-| boilers | `bc1`, `bc2`, `ob` | none | read only, always |
+| boilers | `bc1`, `bc2`, `ob`; from the definitions 3.1 `ga12`, `ga315` | none | read only, always |
 
 The field `"mqtt_level"` of each message in `bridge/metadata` says `user`, `installer` or
 `readonly`. Six room-unit settings without an established range (`HolidayStartYear` and

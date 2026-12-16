@@ -499,6 +499,12 @@ which point. A point is a parameter, or a field of a message of several values (
   setpoint and the actuator until they are compared with the boiler's display. Nothing of it is written. Its fault memory is a block of
   `faults` with a `catalogue` of its own, empty while the definitions carry no list of its codes: the codes of
   the WTC-GB do not name its faults.
+- **The gas boilers of the WTC-A series** (`ga12` or `ga315`, device type `gas_boiler_a`, definitions 3.1 and
+  later; one device, of which ebusd loads one file at 08) are a regulation `gas_boiler_a` of kind
+  `heat_generator`, on the circuit that is there: measured value `/Status/supplytemp`, `Status` watched, no
+  setpoint and no actuator until its `supplysettemp` and `load` are compared with a boiler's display. Nothing of
+  it is written. No fault memory is read from these automats. `broadcast/KaStatus`, empty there, is no parameter.
+- **A device of a type the bridge does not know** is described with its parameters and no regulation.
 - **Hot water is a loop of the manager**: the setpoint in force (`DHWSetValue`), the setpoint one changes
   (`DHWSetpoint`, user level), the sensor (`DHWTemp`), and the two programs the manager keeps on its own circuit
   (`em1/dhw`, `em1/circulation`). Its pump is a field of the status of each boiler.

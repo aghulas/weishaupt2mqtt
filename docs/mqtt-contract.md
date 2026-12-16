@@ -17,7 +17,7 @@ supervision tools — operates the heating installation exclusively through this
    discarded. Weekly programs are exposed
    and written by day, not as raw slot telegrams.
 3. **Circuit-keyed topics.** Topics are keyed by ebusd circuit (`ka`, `em1`, `em2`, `em3`, `fs1`,
-   `fs2`, `fs3`, `bc1`, `bc2`, `ob`, `broadcast`) so message names never collide (e.g. `ka/SupplyMaxTemp`
+   `fs2`, `fs3`, `bc1`, `bc2`, `ob`, `ga12`, `ga315`, `broadcast`) so message names never collide (e.g. `ka/SupplyMaxTemp`
    vs `em1/SupplyMaxTemp`). Device grouping (`manager` → `ka` + `em1`) is published in
    `bridge/metadata`.
 4. **Configurable base topic.** Default is `weishaupt` (configurable via `base_topic`). Every
@@ -481,6 +481,22 @@ sensor is fitted). It never carried the flue gas.
   bridge reads by position and publishes byte 6, decoded in whole degrees, as `storagetemp`,
   twice the value. Update ebusd's definitions with the metadata.
 
+**The gas boilers of the WTC-A series** (device `gas-boiler-a`, type `gas_boiler_a`, from 3.1).
+A gas automat with software 12.00 or 03.15 at 08 gets the file `08.w.ga12.SW1200` or
+`08.w.ga315.SW0315` (one of them; neither `bc1` nor `ob` is then on the bus).
+
+| Topic | Definitions 3.0.x | Definitions 3.1 |
+|---|---|---|
+| `ga12/state` or `ga315/state` | — | `Status`, the status broadcast: `operatingphase` (with `GasValve1Check`, `GasValve2Check`), `flame`, `gasvalve1`, `gasvalve2`, `pump`, `burnerrunning`, `load`, `supplytemp`, `storagetemp`, `dhwtemp`, `outsidetemp`, `outsideweightedtemp`, `supplysettemp`, `status1`; `InstallerParameters` (12.00: P31, P32, P41, P42; 03.15: P42, P43); on 03.15 `SupplyMinTemp` (P30) and `OutsideTempCorrection` (P20) |
+| `broadcast/state` | `KaStatus` | not read there (ebusd leaves it empty); a `KaStatus` retained by an earlier run is taken out |
+
+- **Nothing is ever written to them**: `ga12` and `ga315` are boiler circuits, like `bc1`, `bc2`
+  and `ob`, whatever type the metadata gives the device. Their settings are read only.
+- In the descriptor: a regulation `gas_boiler_a` of kind `heat_generator`, measured value
+  `/Status/supplytemp` of the loaded circuit, `Status` watched; no setpoint and no actuator yet.
+- A device type the bridge does not know is read, published and described like any other, with
+  no regulation.
+
 ### `weishaupt/<circuit>/program/<program_id>` (retained)
 
 Weekly schedule aggregated from the 21 slot registers (3 slots × 7 days, `"1"` = Monday … `"7"` =
@@ -639,7 +655,7 @@ Payload: one or more *Heating engineer level* `<MessageName>: <value>` pairs (e.
   values) instead of `min` and `max`.
 - Sending an *End user level* setting on `/installer/set` is refused
   (`status: "refused", reason: "wrong_level_topic"`).
-- Boiler automat parameters (`bc1`, `bc2`, `ob`) are always read-only.
+- Boiler automat parameters (`bc1`, `bc2`, `ob`, and from the definitions 3.1 `ga12`, `ga315`) are always read-only.
 
 #### Execution sequence per setting
 

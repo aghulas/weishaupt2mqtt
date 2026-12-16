@@ -23,10 +23,20 @@ A value a device sends for none, below the threshold the definitions 3.0.2 give,
   memory) keeps its name. An external ebusd still on 3.0.x with the metadata 3.1 gives that byte
   in whole degrees, published as `storagetemp` at twice the value. See the contract, *With the
   definitions 3.1 and later*.
+- **Ready for the gas boilers of the WTC-A series** of the definitions 3.1 (device type
+  `gas_boiler_a`, circuits `ga12` and `ga315` at 08, of which ebusd loads one). Their status is
+  `Status` in `ga12/state` or `ga315/state`; `broadcast/KaStatus`, which ebusd leaves empty there,
+  is not read and a retained one is taken out. Nothing is ever written to `ga12` or `ga315`. The
+  descriptor gives them a regulation `gas_boiler_a` (`heat_generator`, flow temperature of the
+  status). 0.2.0 refused the metadata 3.1 at startup: the two files of that one device have the
+  same names ("names used twice on a device"); names are now unique per file where a device's
+  files are at the same address. A device type the bridge does not know is read and described,
+  with no regulation.
 - Tested on a simulated ebusd answering from the fixtures of the definitions 3.0.2 (the assets of
   the release weishaupt-3.0.2) and of 2.4.0. Not run on a bus with 3.x. The definitions 3.1
-  are not released: their change to the status is tested on the metadata 3.0.2 with that one
-  field renamed, as the definitions rename it.
+  are not released: their changes are tested on the metadata 3.0.2 with the status field renamed
+  and with the device and messages of the WTC-A automats as built from the fork branch, on the
+  status telegrams of the evidence records.
 
 **Home Assistant add-on.** The definitions 3.0.2 go into the add-on with this version:
 `DEFS_VERSION=3.0.2` and the SHA-256 of its archive and metadata, from the release's
