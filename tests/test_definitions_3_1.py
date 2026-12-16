@@ -5,8 +5,8 @@ half degrees (D1C), in `broadcast/KaStatus`, `ka/Boiler1Status`, `ka/Boiler2Stat
 with no `renamed_from`: the byte never carried the flue gas. The flue gas of the boilers (`bc1`/`bc2`
 `Temperatures`, i31) and of the fault histories keeps its name.
 
-The metadata and fixtures are those of the release candidate 3.1.0 rc1 (`data/metadata-3.1.0-rc1.json`,
-`data/fixtures-3.1.0-rc1.json`, checked against its `sha256sums-3.1.0.txt`), for these tests only until 3.1.0 is
+The metadata and fixtures are those of the release candidate 3.1.0 rc3 (`data/metadata-3.1.0-rc3.json`,
+`data/fixtures-3.1.0-rc3.json`, checked against its `sha256sums-3.1.0.txt`), for these tests only until 3.1.0 is
 out: its labels may still change. Byte 6 reads `-` (0xff) on the test installation."""
 
 from __future__ import annotations
@@ -25,8 +25,8 @@ sys.path.insert(0, str(HERE))
 from test_bridge import FakePublisher  # noqa: E402
 from test_definitions_3 import METADATA, SCHEMA, Ebusd3  # noqa: E402
 
-METADATA_31 = HERE / "data" / "metadata-3.1.0-rc1.json"
-FIXTURES_31 = HERE / "data" / "fixtures-3.1.0-rc1.json"
+METADATA_31 = HERE / "data" / "metadata-3.1.0-rc3.json"
+FIXTURES_31 = HERE / "data" / "fixtures-3.1.0-rc3.json"
 from test_oil_boiler import OIL_ALONE, REFERENCE, _no_pause  # noqa: E402
 from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
 from weishaupt2mqtt.config import Config  # noqa: E402

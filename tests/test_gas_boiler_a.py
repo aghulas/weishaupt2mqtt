@@ -4,7 +4,7 @@ A scan that finds a gas automat with software 12.00 or 03.15 at 08 loads `08.w.g
 instead of the controller file. The status broadcast (`50 0a` from f1) is then decoded as `ga12/Status` or
 `ga315/Status` (byte 6 `storagetemp`), and `broadcast/KaStatus` stays empty there. Nothing is written to them.
 
-The metadata and fixtures are those of the release candidate 3.1.0 rc1, for these tests only until 3.1.0 is out.
+The metadata and fixtures are those of the release candidate 3.1.0 rc3, for these tests only until 3.1.0 is out.
 ebusd answers with the last status of each automat the fixtures hold (a WTC 45-A on 12.00, a WTC 25-A on 03.15 whose
 byte 6 reads a tank at 48.0) and with the 03.15 settings they hold."""
 
@@ -40,7 +40,7 @@ GA315_ALONE = {"08": "08.w.ga315.SW0315"}
 
 
 def metadata_ga(device_type: str = "gas_boiler_a") -> dict[str, Any]:
-    """The metadata 3.1.0 rc1, the device of the WTC-A automats under `device_type`."""
+    """The metadata 3.1.0 rc3, the device of the WTC-A automats under `device_type`."""
     out = json.loads(METADATA_31.read_text(encoding="utf-8"))
     out["devices"]["gas-boiler-a"]["type"] = device_type
     if device_type != "gas_boiler_a":
