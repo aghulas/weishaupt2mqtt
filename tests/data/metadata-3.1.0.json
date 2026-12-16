@@ -2,11 +2,11 @@
  "schema": 1,
  "definitions": {
   "version": "3.1.0",
-  "commit": "f873f38",
+  "commit": "5b90073",
   "messages": 790,
-  "csv_lines": 1142,
-  "loaded_by_ebusd": 1203,
-  "sidecar_sha256": "feb0cf520c5c05dc5024796fc7df3f9425fde666443f184d0d2a2345aa8e1d7f"
+  "csv_lines": 1143,
+  "loaded_by_ebusd": 1204,
+  "sidecar_sha256": "f4d7779f292cdda05ebc99206d6266244c1b9b11772203709201dcf227588994"
  },
  "languages": [
   "en",
@@ -20357,6 +20357,68 @@
     }
    ]
   },
+  "ka/DeCoupleMaxTemp": {
+   "circuit": "ka",
+   "name": "DeCoupleMaxTemp",
+   "address": "15",
+   "device": "manager",
+   "menu": "separator",
+   "kind": "setting",
+   "label": {
+    "en": "De-couple maximum",
+    "fr": "Température maximale casse-pression",
+    "de": "Maximale Vorlauftemperatur (Fühler B22)",
+    "nl": "Maximale vertrektemperatuur (voeler B22)"
+   },
+   "description": {
+    "en": "de-couple maximum temperature (parameter 553)",
+    "fr": "température maximale de la bouteille casse-pression (paramètre 553)",
+    "de": "maximale Vorlauftemperatur am Fühler B22 (Parameter 553)",
+    "nl": "maximale vertrektemperatuur aan voeler B22 (parameter 553)"
+   },
+   "read": true,
+   "passive": false,
+   "poll": "on_demand",
+   "poll_basis": "default",
+   "evidence": [
+    "survey-reads",
+    "settings-writes",
+    "register-write-crc",
+    "service-tool-control-variation-decouple-max",
+    "vendor-codes"
+   ],
+   "write": {
+    "source": "ff",
+    "runtime_checksum": true,
+    "risk": "regulation",
+    "proof": "change-observed",
+    "open": []
+   },
+   "vendor_codes": [
+    {
+     "code": "553",
+     "scheme": "wcm-ka-3",
+     "source": "system manager manual 83258404, p. 66, menu Hydraulic separator / exchanger; service tool form, register 64998"
+    }
+   ],
+   "fields": [
+    {
+     "name": "value",
+     "type": "UIN",
+     "divisor": 10,
+     "unit": "°C",
+     "min": 8,
+     "max": 78,
+     "step": 0.5,
+     "description": {
+      "en": "temperature",
+      "fr": "température",
+      "de": "Temperatur",
+      "nl": "temperatuur"
+     }
+    }
+   ]
+  },
   "ka/SupplyMaxTemp": {
    "circuit": "ka",
    "name": "SupplyMaxTemp",
@@ -21273,55 +21335,6 @@
       "fr": "différentiel de température",
       "de": "Differenztemperatur",
       "nl": "temperatuurverschil"
-     }
-    }
-   ]
-  },
-  "ka/DeCoupleMaxTemp": {
-   "circuit": "ka",
-   "name": "DeCoupleMaxTemp",
-   "address": "15",
-   "device": "manager",
-   "menu": "separator",
-   "kind": "setting",
-   "label": {
-    "en": "De-couple maximum",
-    "fr": "Température maximale casse-pression",
-    "de": "Maximale Vorlauftemperatur (Fühler B22)",
-    "nl": "Maximale vertrektemperatuur (voeler B22)"
-   },
-   "description": {
-    "en": "de-couple maximum temperature (parameter 553)",
-    "fr": "température maximale de la bouteille casse-pression (paramètre 553)",
-    "de": "maximale Vorlauftemperatur am Fühler B22 (Parameter 553)",
-    "nl": "maximale vertrektemperatuur aan voeler B22 (parameter 553)"
-   },
-   "read": true,
-   "passive": false,
-   "poll": "on_demand",
-   "poll_basis": "default",
-   "evidence": [
-    "survey-reads",
-    "vendor-codes"
-   ],
-   "vendor_codes": [
-    {
-     "code": "553",
-     "scheme": "wcm-ka-3",
-     "source": "system manager manual 83258404, p. 66, menu Hydraulic separator / exchanger; service tool form, register 64998"
-    }
-   ],
-   "fields": [
-    {
-     "name": "value",
-     "type": "UIN",
-     "divisor": 10,
-     "unit": "°C",
-     "description": {
-      "en": "temperature",
-      "fr": "température",
-      "de": "Temperatur",
-      "nl": "temperatuur"
      }
     }
    ]

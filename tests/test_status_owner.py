@@ -8,7 +8,7 @@
   boiler's meaning: no installation of that kind is on record. The bridge then reads neither, describes neither,
   and takes them out of the states an earlier run left retained.
 
-Metadata and fixtures of the release candidate 3.1.0 rc3, for these tests only."""
+Metadata and fixtures of 3.1.0."""
 
 from __future__ import annotations
 

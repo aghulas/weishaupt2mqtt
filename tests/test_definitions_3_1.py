@@ -5,9 +5,8 @@ half degrees (D1C), in `broadcast/KaStatus`, `ka/Boiler1Status`, `ka/Boiler2Stat
 with no `renamed_from`: the byte never carried the flue gas. The flue gas of the boilers (`bc1`/`bc2`
 `Temperatures`, i31) and of the fault histories keeps its name.
 
-The metadata and fixtures are those of the release candidate 3.1.0 rc3 (`data/metadata-3.1.0-rc3.json`,
-`data/fixtures-3.1.0-rc3.json`, checked against its `sha256sums-3.1.0.txt`), for these tests only until 3.1.0 is
-out: its labels may still change. Byte 6 reads `-` (0xff) on the test installation."""
+The metadata and fixtures are those of 3.1.0 (`data/metadata-3.1.0.json`, `data/fixtures-3.1.0.json`, checked
+against its `sha256sums-3.1.0.txt`). Byte 6 reads `-` (0xff) on the test installation."""
 
 from __future__ import annotations
 
@@ -25,8 +24,8 @@ sys.path.insert(0, str(HERE))
 from test_bridge import FakePublisher  # noqa: E402
 from test_definitions_3 import METADATA, SCHEMA, Ebusd3  # noqa: E402
 
-METADATA_31 = HERE / "data" / "metadata-3.1.0-rc3.json"
-FIXTURES_31 = HERE / "data" / "fixtures-3.1.0-rc3.json"
+METADATA_31 = HERE / "data" / "metadata-3.1.0.json"
+FIXTURES_31 = HERE / "data" / "fixtures-3.1.0.json"
 from test_oil_boiler import OIL_ALONE, REFERENCE, _no_pause  # noqa: E402
 from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
 from weishaupt2mqtt.config import Config  # noqa: E402
@@ -82,12 +81,13 @@ class Definitions31Case(unittest.IsolatedAsyncioTestCase):
     def test_metadata_renames_byte6_of_the_status_only(self) -> None:
         """3.1 is accepted. `storagetemp` replaces `fluegastemp` at the same place in the five status messages, with
         no former name; every other `fluegastemp` (bc `Temperatures`, the fault histories) is unchanged. Of the
-        messages of 3.0.2, only these five change; 3.1 adds those of the WTC-A automats and `fs1/SystemWeekday`."""
+        messages of 3.0.2, only these five change, and `ka/DeCoupleMaxTemp`, which becomes writable; 3.1 adds those of
+        the WTC-A automats and `fs1/SystemWeekday`."""
         self.assertTrue(accepts("3.1.0"))
         self.assertEqual(self.model.version, "3.1.0")
         old = Model.from_dict(self.raw_302)
         changed = sorted(k for k, m in self.raw_302["messages"].items() if self.raw["messages"].get(k) != m)
-        self.assertEqual(changed, sorted(STATUS))
+        self.assertEqual(changed, sorted(STATUS + ("ka/DeCoupleMaxTemp",)))
         added = set(self.raw["messages"]) - set(self.raw_302["messages"])
         self.assertEqual({k.split("/")[0] for k in added}, {"ga12", "ga315", "fs1"})
         for key in STATUS:
