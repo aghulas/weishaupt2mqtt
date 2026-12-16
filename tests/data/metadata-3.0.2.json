@@ -1,12 +1,12 @@
 {
  "schema": 1,
  "definitions": {
-  "version": "3.0.1",
-  "commit": "3a560bf",
+  "version": "3.0.2",
+  "commit": "e3ee4bb",
   "messages": 783,
   "csv_lines": 1135,
   "loaded_by_ebusd": 1195,
-  "sidecar_sha256": "eca7920cdf23e430d5caadac7947473813a417aee61851264e829c457c3359d0"
+  "sidecar_sha256": "844675d6f8474498766137fa758e49ef053a175fe4af35843a820f7d72552ce2"
  },
  "languages": [
   "en",
@@ -16860,10 +16860,10 @@
       }
      },
      "description": {
-      "en": "burner operating phase",
-      "fr": "phase de fonctionnement du brûleur",
-      "de": "Betriebsphase des Brenners",
-      "nl": "bedrijfsfase van de brander"
+      "en": "burner operating phase; on a WTC-A boiler (WTC 15-A to 32-A, vendor manual) 7 and 8 are the checks of gas valves V1 and V2 and 9 the post-purge",
+      "fr": "phase de fonctionnement du brûleur ; sur une chaudière de la série WTC-A (WTC 15-A à 32-A, notice du fabricant), 7 et 8 sont les contrôles des vannes gaz V1 et V2 et 9 la post-ventilation",
+      "de": "Betriebsphase des Brenners; bei einem Kessel der Reihe WTC-A (WTC 15-A bis 32-A, Herstelleranleitung) sind 7 und 8 die Prüfungen der Gasventile V1 und V2 und 9 die Nachbelüftung",
+      "nl": "bedrijfsfase van de brander; bij een ketel van de reeks WTC-A (WTC 15-A tot 32-A, handleiding van de fabrikant) zijn 7 en 8 de controles van de gasventielen V1 en V2 en 9 de naventilatie"
      },
      "label": {
       "en": "Operating phase",
@@ -17193,6 +17193,12 @@
        "de": "Ein",
        "nl": "Aan"
       }
+     },
+     "description": {
+      "en": "on a WTC-GB equal to Pump; on a single gas boiler WTC 25-A or 45-A on while the burner fires, not a circulation pump (seen on two other installations)",
+      "fr": "sur une WTC-GB, égal à Pump ; sur une chaudière gaz seule WTC 25-A ou 45-A, actif pendant que le brûleur fonctionne, pas une pompe de circulation (vu sur deux autres installations)",
+      "de": "bei einem WTC-GB gleich Pump; bei einem einzelnen Gaskessel WTC 25-A oder 45-A ein, solange der Brenner in Betrieb ist, keine Zirkulationspumpe (auf zwei anderen Anlagen gesehen)",
+      "nl": "bij een WTC-GB gelijk aan Pump; bij een alleenstaande gasketel WTC 25-A of 45-A aan zolang de brander in werking is, geen circulatiepomp (gezien op twee andere installaties)"
      },
      "label": {
       "en": "Circulation pump",
@@ -17573,10 +17579,10 @@
       }
      },
      "description": {
-      "en": "burner operating phase",
-      "fr": "phase de fonctionnement du brûleur",
-      "de": "Betriebsphase des Brenners",
-      "nl": "bedrijfsfase van de brander"
+      "en": "burner operating phase; on a WTC-A boiler (WTC 15-A to 32-A, vendor manual) 7 and 8 are the checks of gas valves V1 and V2 and 9 the post-purge",
+      "fr": "phase de fonctionnement du brûleur ; sur une chaudière de la série WTC-A (WTC 15-A à 32-A, notice du fabricant), 7 et 8 sont les contrôles des vannes gaz V1 et V2 et 9 la post-ventilation",
+      "de": "Betriebsphase des Brenners; bei einem Kessel der Reihe WTC-A (WTC 15-A bis 32-A, Herstelleranleitung) sind 7 und 8 die Prüfungen der Gasventile V1 und V2 und 9 die Nachbelüftung",
+      "nl": "bedrijfsfase van de brander; bij een ketel van de reeks WTC-A (WTC 15-A tot 32-A, handleiding van de fabrikant) zijn 7 en 8 de controles van de gasventielen V1 en V2 en 9 de naventilatie"
      },
      "label": {
       "en": "Operating phase",
@@ -17906,6 +17912,12 @@
        "de": "Ein",
        "nl": "Aan"
       }
+     },
+     "description": {
+      "en": "on a WTC-GB equal to Pump; on a single gas boiler WTC 25-A or 45-A on while the burner fires, not a circulation pump (seen on two other installations)",
+      "fr": "sur une WTC-GB, égal à Pump ; sur une chaudière gaz seule WTC 25-A ou 45-A, actif pendant que le brûleur fonctionne, pas une pompe de circulation (vu sur deux autres installations)",
+      "de": "bei einem WTC-GB gleich Pump; bei einem einzelnen Gaskessel WTC 25-A oder 45-A ein, solange der Brenner in Betrieb ist, keine Zirkulationspumpe (auf zwei anderen Anlagen gesehen)",
+      "nl": "bij een WTC-GB gelijk aan Pump; bij een alleenstaande gasketel WTC 25-A of 45-A aan zolang de brander in werking is, geen circulatiepomp (gezien op twee andere installaties)"
      },
      "label": {
       "en": "Circulation pump",
@@ -42929,7 +42941,8 @@
       "de": "Raumtemperatur",
       "nl": "Ruimtetemperatuur"
      },
-     "kind": "live"
+     "kind": "live",
+     "absent_below": -50.0
     },
     {
      "name": "ukn2_1",
@@ -49916,7 +49929,8 @@
       "de": "Raumtemperatur",
       "nl": "Ruimtetemperatuur"
      },
-     "kind": "live"
+     "kind": "live",
+     "absent_below": -50.0
     },
     {
      "name": "ukn2_1",
@@ -51356,7 +51370,8 @@
       "de": "Raumtemperatur",
       "nl": "Ruimtetemperatuur"
      },
-     "kind": "live"
+     "kind": "live",
+     "absent_below": -50.0
     },
     {
      "name": "ukn2_1",
@@ -84834,10 +84849,10 @@
       }
      },
      "description": {
-      "en": "burner operating phase",
-      "fr": "phase de fonctionnement du brûleur",
-      "de": "Betriebsphase des Brenners",
-      "nl": "bedrijfsfase van de brander"
+      "en": "burner operating phase; on a WTC-A boiler (WTC 15-A to 32-A, vendor manual) 7 and 8 are the checks of gas valves V1 and V2 and 9 the post-purge",
+      "fr": "phase de fonctionnement du brûleur ; sur une chaudière de la série WTC-A (WTC 15-A à 32-A, notice du fabricant), 7 et 8 sont les contrôles des vannes gaz V1 et V2 et 9 la post-ventilation",
+      "de": "Betriebsphase des Brenners; bei einem Kessel der Reihe WTC-A (WTC 15-A bis 32-A, Herstelleranleitung) sind 7 und 8 die Prüfungen der Gasventile V1 und V2 und 9 die Nachbelüftung",
+      "nl": "bedrijfsfase van de brander; bij een ketel van de reeks WTC-A (WTC 15-A tot 32-A, handleiding van de fabrikant) zijn 7 en 8 de controles van de gasventielen V1 en V2 en 9 de naventilatie"
      },
      "label": {
       "en": "Operating phase",
@@ -85167,6 +85182,12 @@
        "de": "Ein",
        "nl": "Aan"
       }
+     },
+     "description": {
+      "en": "on a WTC-GB equal to Pump; on a single gas boiler WTC 25-A or 45-A on while the burner fires, not a circulation pump (seen on two other installations)",
+      "fr": "sur une WTC-GB, égal à Pump ; sur une chaudière gaz seule WTC 25-A ou 45-A, actif pendant que le brûleur fonctionne, pas une pompe de circulation (vu sur deux autres installations)",
+      "de": "bei einem WTC-GB gleich Pump; bei einem einzelnen Gaskessel WTC 25-A oder 45-A ein, solange der Brenner in Betrieb ist, keine Zirkulationspumpe (auf zwei anderen Anlagen gesehen)",
+      "nl": "bij een WTC-GB gelijk aan Pump; bij een alleenstaande gasketel WTC 25-A of 45-A aan zolang de brander in werking is, geen circulatiepomp (gezien op twee andere installaties)"
      },
      "label": {
       "en": "Circulation pump",
