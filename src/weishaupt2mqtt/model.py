@@ -579,19 +579,33 @@ def _value_entities(model: Model) -> tuple[ValueEntity, ...]:
             name = label if single or not message.compose else composed
             drafts.append([message, fld, single, name, composed])
     device_type = {m.key: model.device_of(m).type for m in model.messages.values()}
+    scope = _name_scopes(model)
     # a field whose name is already used on its device is prefixed with the label of its message
     for _ in range(2):
-        used = Counter((message.device, name["en"]) for message, _, _, name, _ in drafts)
+        used = Counter((scope[message.circuit], name["en"]) for message, _, _, name, _ in drafts)
         for draft in drafts:
             message, _, single, name, composed = draft
-            if used[(message.device, name["en"])] > 1 and not single:
+            if used[(scope[message.circuit], name["en"])] > 1 and not single:
                 draft[3] = composed
     entities = []
     for message, fld, single, name, _ in drafts:
         key = f"{device_type[message.key]}_{message.name.lower()}" + ("" if single else f"_{fld.name.lower()}")
         entities.append(ValueEntity(message, fld, key, name))
-    _check_unique(entities)
+    _check_unique(entities, scope)
     return tuple(entities)
+
+
+def _name_scopes(model: Model) -> dict[str, str]:
+    """Circuit -> where the names of its values must be unique: its device, or the circuit alone where another
+    circuit of the device is at the same address. Those are files of which ebusd loads one (`gas_boiler_a`: `ga12`
+    or `ga315` at 08, definitions 3.1), never on the bus together; the circuits of the system manager (`ka` at 15,
+    `em1` at 50) are, and share one scope."""
+    out: dict[str, str] = {}
+    for device in model.devices.values():
+        at = Counter(c.address for c in device.circuits)
+        for c in device.circuits:
+            out[c.circuit] = f"{device.id}/{c.circuit}" if at[c.address] > 1 else device.id
+    return out
 
 
 def single_setting(message: Message) -> Field | None:
@@ -629,18 +643,19 @@ def _group_entities(model: Model) -> tuple[GroupEntity, ...]:
             continue
         prefix = "program" if group.family == "program" else model.devices[group.device].type
         entities.append(GroupEntity(group, f"{prefix}_{group.id}", group.label))
-    _check_unique(entities)
+    _check_unique(entities, _name_scopes(model))
     return tuple(entities)
 
 
-def _check_unique(entities) -> None:
+def _check_unique(entities, scope: dict[str, str]) -> None:
     names: dict[str, dict[str, str]] = {}
     for entity in entities:
         known = names.setdefault(entity.translation_key, entity.name)
         if known != entity.name:
             raise ValueError(f"translation key {entity.translation_key}: {known} and {entity.name}")
     per_device = Counter(
-        ((e.message.device if isinstance(e, ValueEntity) else e.group.device), e.name["en"]) for e in entities)
+        ((scope.get(e.message.circuit, e.message.device) if isinstance(e, ValueEntity)
+          else scope.get(e.group.circuit, e.group.device)), e.name["en"]) for e in entities)
     twice = [key for key, count in per_device.items() if count > 1]
     if twice:
         raise ValueError(f"names used twice on a device: {twice}")
