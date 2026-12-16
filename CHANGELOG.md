@@ -54,10 +54,11 @@ as a value (below).
   answered `internal_error` (nothing was sent either way).
 - **Results of a value-list setting:** `confirmation_required` gives `values` (the names) instead
   of `min` and `max`; a fraction is no longer taken as the entry of its whole part.
-- Tested on a simulated ebusd answering from the fixtures of the definitions 3.0.0 (the assets of
-  the pre-release weishaupt-3.0.0) and of 2.4.0, and checked with a dry build of 3.0.1 (German and
-  Dutch labels added, taken as they are; the heating curves, `curve_formulas` and `curves`, passed
-  on `bridge/metadata` as they are); not run on a bus with 3.x.
+- Tested on a simulated ebusd answering from the fixtures of the definitions 3.0.1 (the assets of
+  the release weishaupt-3.0.1) and of 2.4.0: German and Dutch labels taken as they are; the heating
+  curves, `curve_formulas` and `curves`, passed on `bridge/metadata` as they are; the room
+  temperature of a heating module (`HcMode` `roomtemp`), about -100 when the room unit sends none,
+  without bounds in the descriptor and published as it is. Not run on a bus with 3.x.
 - **The names of the regulations in the descriptor**, the only labels the bridge writes itself, have
   German and Dutch beside English and French, with the terms of the definitions (`Heizkreis`,
   `Stookkring`, `Kaskadenmanager`, `Cascademanager`…). Each is given in every language the metadata

@@ -478,8 +478,8 @@ The bridge 0.2.0 reads the definitions 2.x and 3.x. Of 3.x, load 3.0.1 or later:
 pre-release with the same ebusd files, and 3.0.1 adds German and Dutch to the labels (`languages`
 `en`, `fr`, `de`, `nl`). The names the bridge gives the regulations of the descriptor have the same
 four languages. 3.0.1 also describes the heating curve of the room units (`curve_formulas`,
-`curves`): the bridge passes it on `bridge/metadata` as it is, and does not evaluate it. What a client sees change with 3.x (the contract has the detail, *With the
-definitions 3.0.0 and later*):
+`curves`): the bridge passes it on `bridge/metadata` as it is, and does not evaluate it. What a
+client sees change with 3.x (the contract has the detail, *With the definitions 3.0.0 and later*):
 
 - `fs1`–`fs3/state`: `HolidayStartYear` and `HolidayEndYear` in place of `HolidayStartThird` and
   `HolidayEndThird`; `ControlVariation` is a name (`"Outside"`), no longer a number.
