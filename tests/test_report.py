@@ -107,6 +107,29 @@ class TestReportEngine(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("hex 08500003dfb21b", client.sent)  # read through its definition
 
 
+class TestReportHoldsTheReadingLoop(unittest.IsolatedAsyncioTestCase):
+    async def test_reading_loop_waits(self) -> None:
+        """While the report reads, a read of the reading loop waits for it: only the report's paced requests are
+        on the bus."""
+        helper = TestWeishaupt2Mqtt()
+        fake, _, engine, _ = await helper._make_bridge()
+        gate = asyncio.Event()
+
+        async def report():
+            await gate.wait()
+            return {}
+
+        engine._installation_report = report
+        task = asyncio.create_task(engine.installation_report())
+        await asyncio.sleep(0)
+        read = asyncio.create_task(engine._poll_read("ka", "OutsideTemp", 60))
+        await asyncio.sleep(0.05)
+        self.assertFalse(read.done())
+        gate.set()
+        await task
+        self.assertEqual(await read, ("7.5",))
+
+
 class TestReportCommand(unittest.IsolatedAsyncioTestCase):
     async def test_report_answered_on_bridge_result(self) -> None:
         helper = TestWeishaupt2Mqtt()

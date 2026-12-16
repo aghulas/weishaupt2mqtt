@@ -197,6 +197,9 @@ class WeishauptEngine:
         self._devices_asked = time.monotonic()  # last time ebusd was asked for its devices (`devices_due`)
         # Set by the reading loop for the length of a pass: awaited before each of its reads (see `_poll_read`)
         self.before_read: Callable[[], Awaitable[None]] | None = None
+        # held while the installation report reads: the reading loop waits, so that the report's paced requests
+        # are the only ones on the bus for those two to three minutes
+        self._report_lock = asyncio.Lock()
         self._health_reason: str | None = None
         self._health_since = _now_iso()
 
@@ -503,6 +506,9 @@ class WeishauptEngine:
         """One read of the reading loop: not while a clock broadcast is about to go out. An ebusd that does not
         answer is marked unreachable and ends the pass (EbusdConnectionError). `before_read`, when the reading loop
         set it, comes first."""
+        if self._report_lock.locked():
+            async with self._report_lock:
+                pass
         if self.before_read is not None:
             await self.before_read()
         await self._bus_free.wait()
@@ -1031,8 +1037,12 @@ class WeishauptEngine:
     async def installation_report(self) -> dict[str, Any]:
         """The installation report's fixed list (report_core.py), read once: through a loaded definition where ebusd
         has one, as `hex` otherwise (only an internal ebusd started with --enablehex, the option `report_raw_reads`,
-        takes it). One request every REPORT_GAP seconds; nothing but reads. The raw part of the report the
-        companion builds (`report` of `bridge/config/set`)."""
+        takes it). One request every REPORT_GAP seconds, the reading loop waiting meanwhile; nothing but reads.
+        The raw part of the report the companion builds (`report` of `bridge/config/set`)."""
+        async with self._report_lock:
+            return await self._installation_report()
+
+    async def _installation_report(self) -> dict[str, Any]:
         self.info = await self.client.info()
         slaves = [report_core.Slave(a.address, a.manufacturer, a.ident, a.software, a.hardware,
                                     tuple(report_core.circuit_of(f) for f in a.files))

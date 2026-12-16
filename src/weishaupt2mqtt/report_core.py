@@ -343,6 +343,10 @@ async def collect(ebusd: Ebusd, slaves: list[Slave], definitions: list[Definitio
                 entry["answer"] = answer
                 if master[2:] != telegram:
                     entry["note"] = "ebusd sent other bytes than the list's"
+                elif entry["error"]:
+                    entry["note"] = "bytes of an earlier read: this one failed"
+            else:
+                entry["note"] = "ebusd gave no bytes for this read"
             continue
         entry["via"] = "hex"
         if hex_state == "disabled":
