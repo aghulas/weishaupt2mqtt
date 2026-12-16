@@ -44,6 +44,9 @@ CONTROL_VARIATION = ("ConstantFlow", "Outside", "OutsideAndRoom", "Room")
 
 def write_definitions(circuit: str) -> list[Definition]:
     """Write lines of the release's CSV that the tests use, as `find -f -w -c <circuit>` gives them."""
+    if circuit == "ka":
+        return [Definition("w", "ka", "DeCoupleMaxTemp", "[WCRC] de-couple maximum temperature (parameter 553)",
+                           (FieldDefinition("value", "m", "UIN", "10", "°C"),), zz="15", pbsb="5023", id="dde6fd")]
     if circuit not in ("fs1", "fs2", "fs3"):
         return []
     zz = {"fs1": "35", "fs2": "75", "fs3": "f5"}[circuit]
@@ -415,6 +418,38 @@ class Definitions3Case(unittest.IsolatedAsyncioTestCase):
         _, _, engine, _ = await self._bridge(OIL_ALONE, writes_enabled=True, installer_writes_enabled=True)
         result = await engine.write_setting("ob", "PostPurgeTime", 40, topic_level="installer", confirm=True)
         self.assertEqual((result["status"], result["reason"]), ("refused", "read_only"))
+
+    # ---- DeCoupleMaxTemp, writable from 3.1.0 ---------------------------------------------------------------
+
+    async def test_decouple_max_temp_is_written_as_the_metadata_says(self) -> None:
+        """3.1.0 makes the manager's `DeCoupleMaxTemp` writable: 8 to 78 °C in steps of 0.5, regulation risk. The
+        bridge describes it on the installer level, refuses it on the user level, off its step and out of range,
+        asks for a confirmation, then writes the telegram the service tool sent for 77.5 (fixtures 3.1.0)."""
+        bus, pub, engine, _ = await self._bridge(REFERENCE, writes_enabled=True, installer_writes_enabled=True)
+        self.assertIn("DeCoupleMaxTemp", pub.last(f"{BASE}/ka/state"))
+        parameter = self._descriptor(pub)["parameters"]["ka/DeCoupleMaxTemp"]
+        self.assertEqual(parameter["write"]["mqtt_level"], "installer")
+        (fld,) = parameter["fields"]
+        self.assertEqual((fld["min"], fld["max"], fld["step"]), (8, 78, 0.5))
+        for value, level, reason in ((60, "user", "installer_topic_required"), (60.3, "installer", "invalid_step"),
+                                     (78.5, "installer", "out_of_range"), (7.5, "installer", "out_of_range")):
+            with self.subTest(value=value, level=level):
+                refused = await engine.write_setting("ka", "DeCoupleMaxTemp", value, topic_level=level, confirm=True)
+                self.assertEqual((refused["status"], refused["reason"]), ("refused", reason))
+        asked = await engine.write_setting("ka", "DeCoupleMaxTemp", 77.5, topic_level="installer")
+        self.assertEqual(asked["status"], "confirmation_required")
+        self.assertEqual(bus.writes, [])
+        bus.recorded["ka/DeCoupleMaxTemp"] = ("78.0",)
+
+        async def taken(circuit: str, telegram: str, source: str | None) -> str:
+            bus.writes.append((circuit, telegram, source))
+            bus.recorded["ka/DeCoupleMaxTemp"] = ("77.5",)
+            return "00"
+
+        bus.write_register = taken  # type: ignore[method-assign]
+        done = await engine.write_setting("ka", "DeCoupleMaxTemp", 77.5, topic_level="installer", confirm=True)
+        self.assertEqual((done["status"], done["before"], done["after"]), ("ok", 78, 77.5))
+        self.assertEqual(bus.writes, [("ka", "155023057be6fd0703", "ff")])  # register e6 fd, 775 = 03 07
 
     # ---- ControlVariation, a value list --------------------------------------------------------------------
 
