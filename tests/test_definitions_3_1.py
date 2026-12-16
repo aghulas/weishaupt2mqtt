@@ -5,15 +5,14 @@ half degrees (D1C), in `broadcast/KaStatus`, `ka/Boiler1Status`, `ka/Boiler2Stat
 with no `renamed_from`: the byte never carried the flue gas. The flue gas of the boilers (`bc1`/`bc2`
 `Temperatures`, i31) and of the fault histories keeps its name.
 
-No release 3.1 exists yet: the metadata here is that of 3.0.2 with this one change, made as the definitions make it.
-The fixtures are those of 3.0.2, whose byte 6 reads `-` (0xff) on the test installation."""
+The metadata and fixtures are those of the release candidate 3.1.0 rc1 (`data/metadata-3.1.0-rc1.json`,
+`data/fixtures-3.1.0-rc1.json`, checked against its `sha256sums-3.1.0.txt`), for these tests only until 3.1.0 is
+out: its labels may still change. Byte 6 reads `-` (0xff) on the test installation."""
 
 from __future__ import annotations
 
-import copy
 import json
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
@@ -25,6 +24,9 @@ sys.path.insert(0, str(HERE))
 
 from test_bridge import FakePublisher  # noqa: E402
 from test_definitions_3 import METADATA, SCHEMA, Ebusd3  # noqa: E402
+
+METADATA_31 = HERE / "data" / "metadata-3.1.0-rc1.json"
+FIXTURES_31 = HERE / "data" / "fixtures-3.1.0-rc1.json"
 from test_oil_boiler import OIL_ALONE, REFERENCE, _no_pause  # noqa: E402
 from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
 from weishaupt2mqtt.config import Config  # noqa: E402
@@ -41,18 +43,6 @@ STORAGE_LABEL = {"en": "Storage tank temperature", "fr": "Température du réser
                  "de": "Speichertemperatur", "nl": "Temperatuur opslagvat"}
 
 
-def metadata_3_1(raw: dict[str, Any]) -> dict[str, Any]:
-    """The metadata 3.0.2 (`raw`) as 3.1 gives it: `fluegastemp` (UCH) of the five status messages becomes
-    `storagetemp` (D1C, °C, label of the definitions), with no `renamed_from`."""
-    out = copy.deepcopy(raw)
-    out["definitions"]["version"] = "3.1.0"
-    for key in STATUS:
-        fld = next(f for f in out["messages"][key]["fields"] if f["name"] == "fluegastemp")
-        fld.update(name="storagetemp", type="D1C", unit="°C", label=dict(STORAGE_LABEL))
-        fld.pop("description", None)
-    return out
-
-
 def byte6(model: Model, key: str) -> int:
     return next(f.index for f in model.messages[key].fields if f.name == "storagetemp")
 
@@ -61,14 +51,8 @@ class Definitions31Case(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.raw_302 = json.loads(METADATA.read_text(encoding="utf-8"))
-        cls.raw = metadata_3_1(cls.raw_302)
-        cls.tmp = tempfile.TemporaryDirectory()
-        cls.metadata = Path(cls.tmp.name) / "metadata-3.1.0.json"
-        cls.metadata.write_text(json.dumps(cls.raw, ensure_ascii=False), encoding="utf-8")
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls.tmp.cleanup()
+        cls.raw = json.loads(METADATA_31.read_text(encoding="utf-8"))
+        cls.metadata = METADATA_31
 
     def setUp(self) -> None:
         patcher = mock.patch("weishaupt2mqtt.engine.asyncio.sleep", _no_pause)
@@ -77,7 +61,7 @@ class Definitions31Case(unittest.IsolatedAsyncioTestCase):
         self.model = Model.from_dict(self.raw)
 
     def _bus(self, files: dict[str, str], **more: Any) -> Ebusd3:
-        return Ebusd3(self.model, files, **more)
+        return Ebusd3(self.model, files, FIXTURES_31, **more)
 
     async def _bridge(self, bus: Ebusd3) -> tuple[FakePublisher, WeishauptEngine, MqttBridge]:
         config = Config(metadata_path=self.metadata, base_topic=BASE)
@@ -97,16 +81,23 @@ class Definitions31Case(unittest.IsolatedAsyncioTestCase):
 
     def test_metadata_renames_byte6_of_the_status_only(self) -> None:
         """3.1 is accepted. `storagetemp` replaces `fluegastemp` at the same place in the five status messages, with
-        no former name; every other `fluegastemp` (bc `Temperatures`, the fault histories) is unchanged."""
+        no former name; every other `fluegastemp` (bc `Temperatures`, the fault histories) is unchanged. Of the
+        messages of 3.0.2, only these five change; 3.1 adds those of the WTC-A automats and `fs1/SystemWeekday`."""
         self.assertTrue(accepts("3.1.0"))
         self.assertEqual(self.model.version, "3.1.0")
         old = Model.from_dict(self.raw_302)
+        changed = sorted(k for k, m in self.raw_302["messages"].items() if self.raw["messages"].get(k) != m)
+        self.assertEqual(changed, sorted(STATUS))
+        added = set(self.raw["messages"]) - set(self.raw_302["messages"])
+        self.assertEqual({k.split("/")[0] for k in added}, {"ga12", "ga315", "fs1"})
         for key in STATUS:
             names = [f.name for f in self.model.messages[key].fields]
             self.assertNotIn("fluegastemp", names)
             fld = self.model.messages[key].fields[byte6(self.model, key)]
             self.assertEqual((fld.type, fld.unit, fld.renamed_from), ("D1C", "°C", None))
             self.assertEqual(old.messages[key].fields[fld.index].name, "fluegastemp")
+            self.assertEqual([f.name for f in old.messages[key].fields if f.index != fld.index],
+                             [f.name for f in self.model.messages[key].fields if f.index != fld.index])
         flue = sorted(m.key for m in self.model.messages.values() if any(f.name == "fluegastemp" for f in m.fields))
         self.assertIn("bc1/Temperatures", flue)
         self.assertIn("bc2/Temperatures", flue)

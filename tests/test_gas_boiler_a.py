@@ -4,13 +4,12 @@ A scan that finds a gas automat with software 12.00 or 03.15 at 08 loads `08.w.g
 instead of the controller file. The status broadcast (`50 0a` from f1) is then decoded as `ga12/Status` or
 `ga315/Status` (byte 6 `storagetemp`), and `broadcast/KaStatus` stays empty there. Nothing is written to them.
 
-No release 3.1 exists yet: the metadata is that of 3.0.2 with what fork branch `defs31-automats` adds
-(`data/defs31-automats-delta.json`, built from that branch) and the `storagetemp` rename of 3.1. ebusd's answers
-are those the evidence records give for the telegrams of a WTC 45-A (12.00) and a WTC 25-A (03.15)."""
+The metadata and fixtures are those of the release candidate 3.1.0 rc1, for these tests only until 3.1.0 is out.
+ebusd answers with the last status of each automat the fixtures hold (a WTC 45-A on 12.00, a WTC 25-A on 03.15 whose
+byte 6 reads a tank at 48.0) and with the 03.15 settings they hold."""
 
 from __future__ import annotations
 
-import copy
 import json
 import sys
 import tempfile
@@ -26,8 +25,8 @@ sys.path.insert(0, str(HERE))
 import jsonschema  # noqa: E402
 
 from test_bridge import FakePublisher  # noqa: E402
-from test_definitions_3 import METADATA, SCHEMA, Ebusd3  # noqa: E402
-from test_definitions_3_1 import STORAGE_LABEL, metadata_3_1  # noqa: E402
+from test_definitions_3 import SCHEMA, Ebusd3  # noqa: E402
+from test_definitions_3_1 import FIXTURES_31, METADATA_31  # noqa: E402
 from test_oil_boiler import _no_pause  # noqa: E402
 from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
 from weishaupt2mqtt.config import Config  # noqa: E402
@@ -36,31 +35,13 @@ from weishaupt2mqtt.model import Model  # noqa: E402
 from weishaupt2mqtt.writes import WriteSpec  # noqa: E402
 
 BASE = "weishaupt"
-DELTA = HERE / "data" / "defs31-automats-delta.json"
 GA12_ALONE = {"08": "08.w.ga12.SW1200"}
 GA315_ALONE = {"08": "08.w.ga315.SW0315"}
-# The answers of ebusd, field by field, to the telegrams of the evidence records (fixtures of the fork branch):
-# 01 06 7f 42 1a 4c ff ff 00 09 de 0a 1f, a WTC 45-A burning at minimum load with no tank sensor (byte 6 ff), and
-# 01 06 7f 52 22 52 ff ff 00 03 02 03 2d, a WTC 25-A burning. Byte 6 0x60 (a tank at 48.0) for the second boiler
-# of the 03.15 record is a reading of another installation, given here as the tank temperature 3.1 decodes.
-GA12_STATUS = "1;BurnerInOperation;1;1;1;on;on;on;on;0;0;1;0;0;0;0;on;0;26;38.0;-;-;9.000;10.867;31"
-GA315_STATUS = "1;BurnerInOperation;1;1;1;on;on;on;on;0;0;1;0;1;0;0;on;0;34;41.0;48.0;-;3.000;3.008;45"
-GA315_READS = {"ga315/SupplyMinTemp": ("41",), "ga315/OutsideTempCorrection": ("-1",),
-               "ga315/InstallerParameters": ("0", "60", "70")}
 
 
-def metadata_ga(raw_302: dict[str, Any], device_type: str = "gas_boiler_a") -> dict[str, Any]:
-    """The metadata 3.1 as the tests see it: 3.0.2, the device and messages of the WTC-A automats, `storagetemp`."""
-    delta = json.loads(DELTA.read_text(encoding="utf-8"))
-    out = copy.deepcopy(raw_302)
-    out["devices"].update(copy.deepcopy(delta["devices"]))
-    out["menus"].update(copy.deepcopy(delta["menus"]))
-    out["messages"].update(copy.deepcopy(delta["messages"]))
-    for key in ("ga12/Status", "ga315/Status"):  # 3.1 renames byte 6 here too (the fork branch is not rebased)
-        fld = next(f for f in out["messages"][key]["fields"] if f["name"] == "fluegastemp")
-        fld.update(name="storagetemp", type="D1C", label=dict(STORAGE_LABEL))
-        fld.pop("description", None)
-    out = metadata_3_1(out)
+def metadata_ga(device_type: str = "gas_boiler_a") -> dict[str, Any]:
+    """The metadata 3.1.0 rc1, the device of the WTC-A automats under `device_type`."""
+    out = json.loads(METADATA_31.read_text(encoding="utf-8"))
     out["devices"]["gas-boiler-a"]["type"] = device_type
     if device_type != "gas_boiler_a":
         out["menus"][device_type] = out["menus"].pop("gas_boiler_a")
@@ -70,7 +51,6 @@ def metadata_ga(raw_302: dict[str, Any], device_type: str = "gas_boiler_a") -> d
 class GasBoilerACase(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.raw_302 = json.loads(METADATA.read_text(encoding="utf-8"))
         cls.tmp = tempfile.TemporaryDirectory()
 
     @classmethod
@@ -83,7 +63,9 @@ class GasBoilerACase(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(patcher.stop)
 
     def _metadata(self, device_type: str = "gas_boiler_a") -> tuple[Path, Model]:
-        raw = metadata_ga(self.raw_302, device_type)
+        if device_type == "gas_boiler_a":
+            return METADATA_31, Model.load(METADATA_31)
+        raw = metadata_ga(device_type)
         path = Path(self.tmp.name) / f"metadata-3.1.0-{device_type}.json"
         path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
         return path, Model.from_dict(raw)
@@ -91,10 +73,7 @@ class GasBoilerACase(unittest.IsolatedAsyncioTestCase):
     async def _bridge(self, files: dict[str, str], device_type: str = "gas_boiler_a", retained: dict[str, Any] | None = None,
                       **more: Any) -> tuple[Ebusd3, FakePublisher, WeishauptEngine, MqttBridge]:
         path, model = self._metadata(device_type)
-        bus = Ebusd3(model, files)
-        bus.recorded["ga12/Status"] = tuple(GA12_STATUS.split(";"))
-        bus.recorded["ga315/Status"] = tuple(GA315_STATUS.split(";"))
-        bus.recorded.update(GA315_READS)
+        bus = Ebusd3(model, files, FIXTURES_31)
         config = Config(metadata_path=path, base_topic=BASE, **more)
         engine = WeishauptEngine(config, client=bus)  # type: ignore[arg-type]
         await engine.start()
@@ -148,13 +127,13 @@ class GasBoilerACase(unittest.IsolatedAsyncioTestCase):
             with self.subTest(circuit=circuit):
                 bus, pub, _, _ = await self._bridge(files)
                 status = pub.last(f"{BASE}/{circuit}/state")["Status"]
-                self.assertEqual((status["operatingphase"], status["flame"], status["burnerrunning"]),
-                                 ("BurnerInOperation", "on", "on"))
+                self.assertEqual((status["operatingphase"], status["flame"], status["burnerrunning"], status["load"]),
+                                 ("BurnerOff", "off", "off", 0))
                 self.assertNotIn("fluegastemp", status)
                 self.assertNotIn("broadcast/KaStatus", bus.reads)
                 self.assertEqual(pub.all(f"{BASE}/broadcast/state"), [])
-        self.assertEqual(status["storagetemp"], 48)
-        self.assertEqual((status["supplytemp"], status["load"], status["supplysettemp"]), (41, 34, 45))
+        self.assertEqual((status["storagetemp"], status["dhwtemp"], status["supplytemp"], status["supplysettemp"]),
+                         (48, 52, 39, 8))
 
     async def test_on_demand_settings_of_the_0315_automat(self) -> None:
         """P30, P20, P42 and P43 of the 03.15 automat are read with the settings, as the display shows them."""

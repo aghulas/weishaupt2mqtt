@@ -34,9 +34,8 @@ A value a device sends for none, below the threshold the definitions 3.0.2 give,
   with no regulation.
 - Tested on a simulated ebusd answering from the fixtures of the definitions 3.0.2 (the assets of
   the release weishaupt-3.0.2) and of 2.4.0. Not run on a bus with 3.x. The definitions 3.1
-  are not released: their changes are tested on the metadata 3.0.2 with the status field renamed
-  and with the device and messages of the WTC-A automats as built from the fork branch, on the
-  status telegrams of the evidence records.
+  are not released: their changes are tested on the metadata and fixtures of the release
+  candidate 3.1.0 rc1, kept beside those of 3.0.2 for these tests only.
 
 **Home Assistant add-on.** The definitions 3.0.2 go into the add-on with this version:
 `DEFS_VERSION=3.0.2` and the SHA-256 of its archive and metadata, from the release's
