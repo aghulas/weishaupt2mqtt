@@ -59,7 +59,7 @@ if [ "${EBUSD_EXTERNAL}" != "true" ]; then
         --localhost \
         --port=8888 \
         --loglevel=notice \
-        "${EBUSD_EXTRA[@]}" &
+        ${EBUSD_EXTRA[@]+"${EBUSD_EXTRA[@]}"} &
     EBUSD_PID=$!
 
     echo "Waiting for internal ebusd on 127.0.0.1:8888..."
