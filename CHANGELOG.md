@@ -4,7 +4,7 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
-## 0.2.0 (not released)
+## 0.2.0 (2026-12-16)
 
 Reads the definitions 3.x (load 3.0.1 or later; 3.0.0 is a pre-release with the same ebusd files),
 and keeps reading 2.x. A minor version: with the definitions 3.x the payloads of `<circuit>/state`
