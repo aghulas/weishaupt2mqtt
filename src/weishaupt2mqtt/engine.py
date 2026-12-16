@@ -150,6 +150,7 @@ class WeishauptEngine:
         self.info: EbusdInfo | None = None
         self.present_circuits: list[str] = []  # circuits ebusd can read (it holds their definitions)
         self.waiting_circuits: list[str] = []  # circuits ebusd lists but cannot read yet
+        self._status_unread: list[str] = []  # status messages not read: a manager with an automat of its own status
         self.own_address: str | None = None
         self.checksum_capability: str = "unknown"
         self.specs: dict[str, WriteSpec] = {}
@@ -290,6 +291,12 @@ class WeishauptEngine:
         taken = {self.model.address_of(circuit) for circuit in self.present_circuits}
         waiting = [circuit for circuit in listed
                    if circuit not in self.present_circuits and self.model.address_of(circuit) not in taken]
+        unread = sorted(self.model.status_not_established(self.present_circuits))
+        if unread and unread != self._status_unread:
+            _LOGGER.warning("A system manager and a boiler automat with a status of its own are on the bus: ebusd "
+                            "decodes the manager's status broadcast with the boiler's meaning. This combination is not "
+                            "established; %s not read", ", ".join(unread))
+        self._status_unread = unread
         if waiting != self.waiting_circuits:
             if waiting:
                 _LOGGER.info("ebusd lists %s but holds no definitions of them yet (its scan of the device has not "

@@ -59,6 +59,12 @@ KASTATUS_FIELDS_UNDER_MANAGER = {
     "supplysettemp": "heatdemandtemp",
 }
 TAKEN_OVER_UNDER_MANAGER = ("ka/Status", "broadcast/KaStatus", KASTATUS_FIELDS_UNDER_MANAGER)
+# The status the system manager broadcasts from f1 (`ka/Status`) and the boiler automats whose file defines a status
+# of its own for the same telegram (`ob/Status` from 2.4.0, `ga12/Status` and `ga315/Status` from 3.1). ebusd keeps
+# one of them: on a bus with the manager and such an automat it loads the automat's file first and refuses
+# `ka/Status` (the last message of `15.w.ka` from 3.1; up to 3.0.2 the manager's file stopped there). The manager's
+# status then comes as the automat's message, with the boiler's meaning: neither is read (`Model.superseded`).
+OWN_STATUS_UNDER_MANAGER = ("ka/Status", ("ob/Status", "ga12/Status", "ga315/Status"))
 
 ON_OFF = {"0": "off", "1": "on"}
 NAME_SEPARATOR = " – "
@@ -408,12 +414,26 @@ class Model:
         return next((m.key for m in self.messages.values() if m.renamed_from == key), None)
 
     def superseded(self, circuits: set[str] | list[str]) -> set[str]:
-        """The broadcast messages ebusd leaves empty on this installation (`SUPERSEDED`): those another message of
-        the metadata takes over, on a circuit that is there. Empty with metadata before 3.0.0, which has none of
-        the messages that take over."""
+        """The status messages not read on this installation. The broadcast messages ebusd leaves empty
+        (`SUPERSEDED`): those another message of the metadata takes over, on a circuit that is there. And under a
+        system manager with a boiler automat that has a status of its own (`OWN_STATUS_UNDER_MANAGER`): ebusd
+        refuses `ka/Status` and gives the manager's status to the automat's message, decoded with the boiler's
+        meaning; neither is the state of its device. Empty with metadata before 3.0.0, which has none of these
+        messages."""
         present = set(circuits)
-        return {key for key, takers in SUPERSEDED.items() if key in self.messages
-                and any(t in self.messages and self.messages[t].circuit in present for t in takers)}
+        out = {key for key, takers in SUPERSEDED.items() if key in self.messages
+               and any(t in self.messages and self.messages[t].circuit in present for t in takers)}
+        return out | self.status_not_established(present)
+
+    def status_not_established(self, circuits: set[str] | list[str]) -> set[str]:
+        """`ka/Status` and the status of a boiler automat (`OWN_STATUS_UNDER_MANAGER`) where both circuits are
+        there: no installation of that kind is on record, and ebusd keeps one message for the telegram of both."""
+        present = set(circuits)
+        manager, automats = OWN_STATUS_UNDER_MANAGER
+        if manager not in self.messages or self.messages[manager].circuit not in present:
+            return set()
+        theirs = {k for k in automats if k in self.messages and self.messages[k].circuit in present}
+        return theirs | {manager} if theirs else set()
 
     def former_names(self, circuit: str, state: dict[str, Any], circuits: set[str] | list[str]) -> list[str]:
         """The keys of a `<circuit>/state` object (`Message`, or `Message.field`) that hold a value under a name the
