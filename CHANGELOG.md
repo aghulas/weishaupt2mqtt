@@ -4,7 +4,7 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
-## 0.2.1 (not released)
+## 0.2.1 (2026-12-16)
 
 A value a device sends for none, below the threshold the definitions 3.0.2 give, is `null`. Ready
 for the definitions 3.1.0: the storage tank temperature of the boiler status, the gas boilers of
