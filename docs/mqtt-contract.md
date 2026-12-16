@@ -484,6 +484,10 @@ sensor is fitted). It never carried the flue gas.
   bridge reads by position and publishes byte 6, decoded in whole degrees, as `storagetemp`,
   twice the value. Update ebusd's definitions with the metadata.
 
+**`DeCoupleMaxTemp` of the system manager is a setting** from 3.1.0, read-only before: 8 to 78 °C
+in steps of 0.5, heating engineer level (`ka/installer/set`, `"confirm": true`), described with
+its range and step in `bridge/descriptor`. Nothing in the bridge is particular to it.
+
 **The gas boilers of the WTC-A series** (device `gas-boiler-a`, type `gas_boiler_a`, from 3.1).
 A gas automat with software 12.00 or 03.15 at 08 gets the file `08.w.ga12.SW1200` or
 `08.w.ga315.SW0315` (one of them; neither `bc1` nor `ob` is then on the bus).
@@ -654,7 +658,8 @@ that the result stays strict JSON.
 ### Heating engineer level settings: `weishaupt/<circuit>/installer/set`
 
 Payload: one or more *Heating engineer level* `<MessageName>: <value>` pairs (e.g.
-`GradientCurve`, `SupplyMaxTemp`, `DeCoupleMinTemp`, cascade and legionella parameters) **with**
+`GradientCurve`, `SupplyMaxTemp`, `DeCoupleMinTemp`, from the definitions 3.1 `DeCoupleMaxTemp`,
+cascade and legionella parameters) **with**
 `"confirm": true`:
 
 ```json

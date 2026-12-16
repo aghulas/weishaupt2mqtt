@@ -6,7 +6,9 @@ release. What a published version does differently from the contract is kept in
 
 ## 0.2.1 (not released)
 
-A value a device sends for none, below the threshold the definitions 3.0.2 give, is `null`.
+A value a device sends for none, below the threshold the definitions 3.0.2 give, is `null`. Ready
+for the definitions 3.1.0: the storage tank temperature of the boiler status, the gas boilers of
+the WTC-A series, and the setting `DeCoupleMaxTemp`.
 
 - **A value below a field's `absent_below` is published as `null`**, as one equal to `absent` is.
   The definitions 3.0.2 add the key; it is set on `roomtemp` of `HcMode` (`em1`–`em3`) at -50.0: a
@@ -40,14 +42,19 @@ A value a device sends for none, below the threshold the definitions 3.0.2 give,
   with the boiler's meaning (0.2.0 published it as the oil boiler's status). The combination is
   not established; the bridge logs it, describes none of these messages and takes them out of
   retained states.
-- Tested on a simulated ebusd answering from the fixtures of the definitions 3.0.2 (the assets of
-  the release weishaupt-3.0.2) and of 2.4.0. Not run on a bus with 3.x. The definitions 3.1
-  are not released: their changes are tested on the metadata and fixtures of the release
-  candidate 3.1.0 rc3, kept beside those of 3.0.2 for these tests only.
+- **`DeCoupleMaxTemp` of the system manager is a setting** with the definitions 3.1.0 (8 to 78 °C,
+  step 0.5, heating engineer level, on `ka/installer/set` with `"confirm": true`). The bridge
+  takes it from the metadata with no change of its own.
+- Tested on a simulated ebusd answering from the fixtures of the definitions 3.1.0 (the assets of
+  the release weishaupt-3.1.0) and of 2.4.0; what 3.1 changes from 3.0.2 is checked against the
+  metadata of 3.0.2. Not run on a bus with 3.x.
 
-**Home Assistant add-on.** The definitions 3.0.2 go into the add-on with this version:
-`DEFS_VERSION=3.0.2` and the SHA-256 of its archive and metadata, from the release's
-`sha256sums-3.0.2.txt`. The default of the Dockerfile here is unchanged.
+**Home Assistant add-on.** The definitions 3.1.0 go into the add-on with this version:
+`DEFS_VERSION=3.1.0`, `DEFS_SHA256=53501c77891810557c152d5b09329f30701219919937d1eb2a250e6455bfbc97`
+(`weishaupt-ebusd-config-3.1.0.tar.gz`) and
+`DEFS_METADATA_SHA256=e206ba5d2bc7a005239096a7b32def3019eb4b48d8ac264bf27a2e9f7da00734`
+(`weishaupt-metadata-3.1.0.json`), from the release's `sha256sums-3.1.0.txt`. The default of the
+Dockerfile here is unchanged.
 
 ## 0.2.0 (2026-12-16)
 

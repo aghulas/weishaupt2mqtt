@@ -474,8 +474,8 @@ Watch the time shown on a room unit after the first use.
 
 ## Definitions 3.x
 
-The bridge 0.2.0 reads the definitions 2.x and 3.x. Of 3.x, load 3.0.1 or later: 3.0.0 is a
-pre-release with the same ebusd files, and 3.0.1 adds German and Dutch to the labels (`languages`
+The bridge 0.2.1 reads the definitions 2.x and 3.x, 3.1.0 included. Of 3.x, load 3.0.1 or later:
+3.0.0 is a pre-release with the same ebusd files, and 3.0.1 adds German and Dutch to the labels (`languages`
 `en`, `fr`, `de`, `nl`). The names the bridge gives the regulations of the descriptor have the same
 four languages. 3.0.1 also describes the heating curve of the room units (`curve_formulas`,
 `curves`): the bridge passes it on `bridge/metadata` as it is, and does not evaluate it. What a
@@ -494,6 +494,11 @@ client sees change with 3.x (the contract has the detail, *With the definitions 
   boiler without a manager keeps it.
 - `bridge/descriptor`: `ka/Status` and `ob/Status` are parameters, watched by the cascade and by
   the oil boiler; `broadcast/KaStatus` and then the device `system` are left out where superseded.
+
+With 3.1.0 byte 6 of the boiler status is `storagetemp`, a storage tank temperature, in place of
+`fluegastemp`; the gas boilers WTC-A (`ga12`, `ga315`) are read, never written; `ka/DeCoupleMaxTemp`
+is a heating engineer level setting (the contract has the detail, *With the definitions 3.1 and
+later*).
 
 A retained `<circuit>/state` left by an earlier version is republished at start without the keys
 under former names (the holiday years, the four fields of the manager's status, `broadcast/KaStatus`
