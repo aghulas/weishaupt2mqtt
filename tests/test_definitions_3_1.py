@@ -22,10 +22,10 @@ sys.path.insert(0, str(HERE.parent / "src"))
 sys.path.insert(0, str(HERE))
 
 from test_bridge import FakePublisher  # noqa: E402
-from test_definitions_3 import METADATA, SCHEMA, Ebusd3  # noqa: E402
+from test_definitions_3 import FIXTURES, METADATA, METADATA_302, SCHEMA, Ebusd3  # noqa: E402
 
-METADATA_31 = HERE / "data" / "metadata-3.1.0.json"
-FIXTURES_31 = HERE / "data" / "fixtures-3.1.0.json"
+METADATA_31 = METADATA  # the reference of the suite since 3.1.0
+FIXTURES_31 = FIXTURES
 from test_oil_boiler import OIL_ALONE, REFERENCE, _no_pause  # noqa: E402
 from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
 from weishaupt2mqtt.config import Config  # noqa: E402
@@ -49,7 +49,7 @@ def byte6(model: Model, key: str) -> int:
 class Definitions31Case(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.raw_302 = json.loads(METADATA.read_text(encoding="utf-8"))
+        cls.raw_302 = json.loads(METADATA_302.read_text(encoding="utf-8"))
         cls.raw = json.loads(METADATA_31.read_text(encoding="utf-8"))
         cls.metadata = METADATA_31
 

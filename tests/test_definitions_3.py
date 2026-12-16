@@ -1,10 +1,11 @@
-"""The definitions 3.0.2 on a simulated ebusd: the reference installation (two WTC-GB, a system manager, two heating
+"""The definitions 3.1.0 on a simulated ebusd: the reference installation (two WTC-GB, a system manager, two heating
 modules, three room units) and an oil boiler WTC-OB alone on its bus.
 
-ebusd answers from the readings of the release's fixtures (`fixtures-3.0.2.json`, passive readings included, each
+ebusd answers from the readings of the release's fixtures (`fixtures-3.1.0.json`, passive readings included, each
 taken only on the installations it was recorded for: `without`). The metadata and the fixtures are the assets of the
-release weishaupt-3.0.2 (`weishaupt-metadata-3.0.2.json`, `weishaupt-fixtures-3.0.2.json`, checked against its
-`sha256sums-3.0.2.txt`). The renames this module tests came with 3.0.0, the pre-release of the same ebusd files.
+release weishaupt-3.1.0 (`weishaupt-metadata-3.1.0.json`, `weishaupt-fixtures-3.1.0.json`, checked against its
+`sha256sums-3.1.0.txt`). The renames this module tests came with 3.0.0, the pre-release of the same ebusd files;
+what 3.1 changes is tested in `test_definitions_3_1`, against the metadata of 3.0.2 kept beside it.
 Nothing goes to a bus; the only writes are to the simulated ebusd.
 """
 from __future__ import annotations
@@ -32,8 +33,9 @@ from weishaupt2mqtt.engine import WeishauptEngine, decode_message  # noqa: E402
 from weishaupt2mqtt.model import Model, accepts  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
-METADATA = HERE / "data" / "metadata-3.0.2.json"
-FIXTURES = HERE / "data" / "fixtures-3.0.2.json"
+METADATA = HERE / "data" / "metadata-3.1.0.json"
+FIXTURES = HERE / "data" / "fixtures-3.1.0.json"
+METADATA_302 = HERE / "data" / "metadata-3.0.2.json"  # the release before: what 3.1 changes (`test_definitions_3_1`)
 METADATA_2 = HERE / "data" / "metadata-2.4.0.json"
 SCHEMA = HERE.parent / "docs" / "regulation-descriptor.schema.json"
 BASE = "weishaupt"
@@ -120,10 +122,10 @@ class Definitions3Case(unittest.IsolatedAsyncioTestCase):
     # ---- versions ------------------------------------------------------------------------------------------
 
     def test_versions_accepted(self) -> None:
-        self.assertEqual([accepts(v) for v in ("0.5.9", "0.6.0", "1.3.1", "2.5.0", "3.0.0", "3.0.1", "3.0.2", "3.9.1",
-                                                    "4.0.0", "x")],
-                         [False, True, True, True, True, True, True, True, False, False])
-        self.assertEqual(self.model.version, "3.0.2")
+        self.assertEqual([accepts(v) for v in ("0.5.9", "0.6.0", "1.3.1", "2.5.0", "3.0.0", "3.0.1", "3.0.2", "3.1.0",
+                                                    "3.9.1", "4.0.0", "x")],
+                         [False, True, True, True, True, True, True, True, True, False, False])
+        self.assertEqual(self.model.version, "3.1.0")
 
     async def test_room_temperature_of_a_module_has_no_range(self) -> None:
         """From 3.0.1 the room temperature a heating module broadcasts (`HcMode` `roomtemp`) has no bounds: about -100
@@ -274,7 +276,7 @@ class Definitions3Case(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("ka/Status", parameters)
 
     async def test_manager_status_from_an_older_ebusd(self) -> None:
-        """Metadata 3.0.2, ebusd on definitions 2.x (an external ebusd not yet updated): ebusd knows no `ka/Status`
+        """Metadata 3.1, ebusd on definitions 2.x (an external ebusd not yet updated): ebusd knows no `ka/Status`
         and decodes the manager's status as `broadcast/KaStatus`. The bridge reads it there and publishes it as
         `ka/Status`, under the names of the manager's fields."""
         files = REFERENCE
@@ -501,7 +503,7 @@ class Definitions3Case(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("HolidayStartThird", engine.states["fs1"])
 
     async def test_renamed_message_read_from_an_older_ebusd(self) -> None:
-        """Metadata 3.0.2, ebusd on 2.x definitions: it knows the holiday year by its former name only."""
+        """Metadata 3.1, ebusd on 2.x definitions: it knows the holiday year by its former name only."""
         known = {m.key for m in self.model.messages.values()} - {"fs1/HolidayStartYear"} | {"fs1/HolidayStartThird"}
         config = Config(metadata_path=METADATA, base_topic=BASE)
         bus = Ebusd3(self.model, REFERENCE, known=known)
