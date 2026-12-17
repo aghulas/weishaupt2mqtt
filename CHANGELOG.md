@@ -4,7 +4,7 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
-## 0.4.2 (unreleased)
+## 0.4.2 (2026-12-17)
 
 Ready for the definitions 3.3.0: **cascades of up to four boilers and eight heating circuits**.
 The add-on bundles 3.3.0 with it.
