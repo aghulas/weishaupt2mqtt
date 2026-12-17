@@ -4,6 +4,28 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.4.1 (2026-12-17)
+
+A safety correction: **a write switch turned on at run time no longer stays on after a restart.**
+
+- **The impact up to 0.4.0.** A write switch turned on while the bridge ran (the integration's
+  **Writes** switch, or `{"writes_enabled": true}` on `bridge/config/set`) was stored in the state
+  file (`/data/state.json` in the add-on) and **won over the options at every later start**. A
+  bridge restarted or updated with the option `writes_enabled: false` could therefore come up with
+  writes **on** (`bridge/info` `writes.enabled: true`), and stay so until switched off by hand. The
+  same held for `installer_writes_enabled`. This was the documented behaviour, but it let an
+  operator believe writes were off when they were not. Seen on an installation updated to 0.3.0.
+- **Now the options always decide at start.** Both switches start from their option, `false` by
+  default; a change at run time lasts until the next restart and is never stored. That also
+  holds the other way: with the option `true`, a switch turned off at run time is on again after
+  a restart.
+- **The stale file is cleared.** At start the bridge takes `writes_enabled` and
+  `installer_writes_enabled` out of the state file without using them (the file goes when nothing
+  else is left in it), with a warning in the log when a stored `true` is ignored. Going back to
+  0.4.0 or before therefore does not turn writes on again from the old file.
+- **What to check after updating:** `bridge/info` → `writes.enabled` and `writes.installer_enabled`
+  read what the options say. Nothing else changes; the definitions stay at 3.2.1.
+
 ## 0.4.0 (2026-12-17)
 
 Ready for the definitions 3.2.1: the manager's status next to a WTC-OB or a WTC-A, and the two

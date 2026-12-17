@@ -85,9 +85,10 @@ published add-on.
 | `room_unit_modules` | *(empty)* | For the regulation descriptor only: which heating module drives the circuit of each room unit, by ebusd circuit, `fs2=em2,fs3=em3`. Empty: each device is described on its own. It changes neither reads nor writes. |
 | `log_level` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`, for the bridge (ebusd logs at `notice`). |
 
-The two write switches can also be changed while the bridge runs (see [Writing](#writing)); the
-add-on then stores them in its data folder, and **the stored values win over these two options at
-the next start**. `bridge/info` shows what is in force.
+The two write switches can also be changed while the bridge runs (see [Writing](#writing)), until
+the next start: **at each start these two options decide**, whatever was switched at run time
+(before 0.4.1 a switch changed at run time was stored and won over the options). `bridge/info`
+shows what is in force.
 
 ## Install with Docker
 
@@ -109,8 +110,9 @@ Each add-on option is an environment variable here: `EBUS_DEVICE`, `EBUSD_ADDRES
 `POLL_FAULTS_INTERVAL` (3600: fault memory), `CLOCK_SYNC_INTERVAL` (1800). Give `-e MQTT_USERNAME=… -e MQTT_PASSWORD=…` where the broker asks for a login. Two
 differences from the add-on:
 
-- The write switches changed at run time are **not** kept over a restart unless you name a file
-  for them on a volume: `-v weishaupt2mqtt:/data -e WEISHAUPT_STATE_FILE=/data/state.json`.
+- `WEISHAUPT_STATE_FILE` is not needed. Up to 0.4.0 it named a file in which the write switches
+  changed at run time were kept over a restart; from 0.4.1 they never are, and the bridge only
+  takes them out of that file if it is still named.
 - A serial adapter can be passed with Docker's `--device`; that was not tried.
 - A container runs in UTC unless told otherwise: give `-e TZ=<your time zone>` (for example
   `Europe/Paris`) **before any use of the clock**, or the installation would be set to UTC.
@@ -322,8 +324,8 @@ The answer comes on `weishaupt/bridge/result` (`"status": "ok", "changed": {…}
 sends the first and the third of these; switching it off also switches the installer level off,
 and nothing in the integration switches the installer level on: send the second command yourself
 before changing an installer-level setting from the integration, and again after each time its
-**Writes** switch was off. The add-on option `installer_writes_enabled` only counts until the
-first change at run time.
+**Writes** switch was off. A switch changed this way lasts until the bridge restarts: then the
+options `writes_enabled` and `installer_writes_enabled` are in force again.
 
 ### Write a setting
 

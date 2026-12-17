@@ -99,7 +99,8 @@ class Config:
     clock_sync_enabled: bool = False
     clock_sync_interval: float = 1800.0
 
-    # Persistence of runtime switches (writes_enabled / installer_writes_enabled)
+    # File in which up to 0.4.0 the write switches changed at run time were kept. From 0.4.1 they are never
+    # kept: the bridge only takes them out of this file at start (the options decide).
     state_file: Path | None = None
 
     # Regulation descriptor: which heating module drives the circuit of a room unit, by ebusd circuit

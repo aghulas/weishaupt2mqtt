@@ -286,10 +286,12 @@ Accepted keys (one or more per payload, optional `correlation_id`):
 }
 ```
 
-- `writes_enabled` (`bool`): global write kill-switch for *End user level* writes (persisted by
-  the bridge). Turning it off also blocks *Heating engineer level* writes.
+- `writes_enabled` (`bool`): global write kill-switch for *End user level* writes. Turning it off
+  also blocks *Heating engineer level* writes.
 - `installer_writes_enabled` (`bool`): separate switch for *Heating engineer level* writes on
-  `/installer/set` (`false` by default, persisted by the bridge).
+  `/installer/set` (`false` by default).
+- Neither switch is kept over a restart: at each start both take the value of their option
+  (`writes_enabled`, `installer_writes_enabled`, `false` by default), whatever was sent here before.
 - `sync_clock` (`true`): broadcasts the date and time of the bridge's host at second `00` of the
   next minute, with the outside temperature of the clock master's last broadcast. Needs
   `writes_enabled`, and counts as one write in the hourly budget. The result comes once the
@@ -860,6 +862,16 @@ intended interface; until one side is changed, clients should expect the followi
   Settings and counters: every hour. Programs and the fault memory: from the devices once a day.
   A setting changed on a controller itself therefore shows up to an hour later; `refresh` reads
   it at once.
+
+### Where 0.4.0 and before differ from this contract
+
+Corrected in 0.4.1 (2026-12-17).
+
+- **The write switches were kept over a restart.** A switch changed on `bridge/config/set` was
+  stored in the state file (`WEISHAUPT_STATE_FILE`, `/data/state.json` in the add-on) and won over
+  the options at the next start: a write switch turned on once stayed on after a restart or an
+  update, even with its option `false`. 0.4.1 takes the switches out of that file at start and
+  never stores them again.
 
 ### Where 0.2.0 differs from this contract
 
