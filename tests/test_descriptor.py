@@ -859,6 +859,8 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         for full in (True, False):
             _, _, engine, _ = await self._bridge(full=full)
             document = json.loads(json.dumps(engine.descriptor()))
+            if full:
+                every = engine  # every device present: its `bridge/metadata` holds every message
             problems = level_problems(document)
             self.assertEqual(problems[1], [], full)
             self.assertEqual(problems[2], no_unit(document), full)
@@ -879,7 +881,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         # the values of kind `setting`: those of the metadata the bridge publishes with `bridge/metadata`, but the
         # three fields of the date and time broadcast, which is written only and is in no state
         values = setting_values(document["parameters"])
-        metadata = [(key, f["name"]) for key, m in engine.filtered_metadata()["messages"].items()
+        metadata = [(key, f["name"]) for key, m in every.filtered_metadata()["messages"].items()
                     if m["kind"] != "program_slot" for f in m["fields"]
                     if not f.get("skip") and not f.get("guard") and f.get("kind", m["kind"]) == "setting"]
         self.assertEqual((len(values), len(metadata)), (195, 198))

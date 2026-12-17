@@ -477,8 +477,15 @@ class WeishauptEngine:
         }
 
     def filtered_metadata(self) -> dict[str, Any]:
-        """Schema-1 metadata enriched with write access level (`user` / `installer` / `readonly`)."""
+        """Schema-1 metadata of the circuits present (`present_circuits`), each message enriched with its write access
+        level (`user` / `installer` / `readonly`). The messages and groups of the other circuits are left out: the
+        whole document of the definitions 3.3.0 (958 messages) is over 2 MB, the default packet limit of a Mosquitto
+        2.1 broker, which closes the connection of a client that sends more. Every other part is the document's."""
+        present = set(self.present_circuits)
         meta = json.loads(json.dumps(self.raw_metadata))
+        meta["messages"] = {key: msg for key, msg in meta.get("messages", {}).items() if msg.get("circuit") in present}
+        if isinstance(meta.get("groups"), list):
+            meta["groups"] = [group for group in meta["groups"] if group.get("circuit") in present]
         for key, msg in meta.get("messages", {}).items():
             spec = self.specs.get(key)
             if spec is not None:

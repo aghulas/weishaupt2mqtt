@@ -70,7 +70,8 @@ class Loop:
     whole message: a field of another kind is read-only (decision Q8). An actuator is a `(role, point)` pair.
 
     In the texts, `{c}` is the circuit of a device that has one, `{n}` the number at the end of the identifier of
-    the device (`room2`: 2), `{m}` the circuit of the heating module the configuration gives a room unit."""
+    the device (`room2`: 2), `{m}` the circuit of the heating module the configuration gives a room unit, `{b}` (in
+    `watch` only) each gas boiler of the cascade (`loops_of`)."""
 
     id: str
     kind: str  # heating_circuit, cascade, heat_generator, room, ventilation, dhw, other
@@ -137,9 +138,11 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
             measured="ka/DeCoupleTemp",  # sensor B22, hydraulic separator or secondary side of the exchanger
             actuators=(("modulation", "ka/ModulationStatus"),),  # the burner modulation the manager asks for (à valider)
             # `ka/Status`: the status the manager broadcasts (definitions 3.0.0 and later; before, `broadcast/KaStatus`)
+            # `{b}`: each gas boiler of the metadata (type `boiler`: `bc1` to `bc4` from the definitions 3.3.0), in
+            # its order; a boiler that does not answer is left out with its values. The manager reports the status
+            # and the load of the first two only (`ka/Boiler1…`, `ka/Boiler2…`).
             watch=("ka/Boiler1Status", "ka/Boiler1Power", "ka/Boiler2Status", "ka/Boiler2Power", "ka/ErrorStatus",
-                   "ka/OutsideTemp", "bc1/SupplyTemp", "bc1/ReturnTemp", "bc2/SupplyTemp", "bc2/ReturnTemp",
-                   "ka/Status"),
+                   "ka/OutsideTemp", "{b}/SupplyTemp", "{b}/ReturnTemp", "ka/Status"),
             circuits=("ka",),
             menus=("process", "boilers", "cascade", "separator", "buffer"),
         ),
@@ -218,11 +221,13 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
 MEMBER_KINDS = ("live", "setting", "state")  # of a loop; counters and diagnostics belong to the device only
 
 
-def loops_of(device: Device, modules: dict[str, str], present: set[str] | frozenset[str] = frozenset()) -> list[Loop]:
+def loops_of(device: Device, modules: dict[str, str], present: set[str] | frozenset[str] = frozenset(),
+             boilers: tuple[str, ...] = ()) -> list[Loop]:
     """The loops of a device, their texts filled in. `modules`: room unit circuit -> circuit of the heating module
     that drives its circuit (the option `room_unit_modules`); a loop follows and steers `linked_*` only for a
     circuit in it. `{c}` is the device's first circuit that is `present`, else its first: a device of two files
-    of which ebusd loads one (`gas_boiler_a`: `ga12` or `ga315`) is described under the one there."""
+    of which ebusd loads one (`gas_boiler_a`: `ga12` or `ga315`) is described under the one there. A run of watch
+    points with `{b}` is repeated for each circuit of `boilers`, in that order (`boiler_circuits`)."""
     circuit = next((c.circuit for c in device.circuits if c.circuit in present), device.circuits[0].circuit)
     number = re.search(r"\d+$", device.id)
     words = {"c": circuit, "n": number.group() if number else "", "m": modules.get(circuit, "")}
@@ -236,9 +241,22 @@ def loops_of(device: Device, modules: dict[str, str], present: set[str] | frozen
     def roles(values: tuple[tuple[str, str], ...]) -> tuple[tuple[str, str], ...]:
         return tuple((role, point.format(**words)) for role, point in values)
 
+    def per_boiler(values: tuple[str, ...]) -> tuple[str, ...]:
+        out: list[str] = []
+        run: list[str] = []
+        for value in values + ("",):
+            if "{b}" in value:
+                run.append(value)
+                continue
+            out += [entry.replace("{b}", boiler) for boiler in boilers for entry in run]
+            run = []
+            if value:
+                out.append(value)
+        return tuple(out)
+
     out = []
     for loop in LOOPS.get(device.type, ()):
-        watch = texts(loop.watch) + (texts(loop.linked_watch) if words["m"] else ())
+        watch = texts(per_boiler(loop.watch)) + (texts(loop.linked_watch) if words["m"] else ())
         actuators = roles(loop.actuators) + (roles(loop.linked_actuators) if words["m"] else ())
         out.append(replace(
             loop, id=text(loop.id), label={lang: text(value) for lang, value in loop.label.items()},
@@ -247,6 +265,13 @@ def loops_of(device: Device, modules: dict[str, str], present: set[str] | frozen
             linked_watch=(), linked_actuators=(), circuits=texts(loop.circuits),
             names=texts(loop.names), programs=texts(loop.programs)))
     return out
+
+
+def boiler_circuits(model: Model) -> tuple[str, ...]:
+    """The circuits of the gas boilers of a cascade (devices of type `boiler`), in the order of the metadata: `bc1`
+    and `bc2`, and `bc3` and `bc4` from the definitions 3.3.0. Not the automats that run alone (`ob`, `ga12`,
+    `ga315`): no system manager follows them."""
+    return tuple(c.circuit for d in model.devices.values() if d.type == "boiler" for c in d.circuits)
 
 
 def localized(label: dict[str, str], languages: tuple[str, ...]) -> dict[str, str]:
@@ -588,7 +613,7 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
             "bus": {"protocol": "ebus",
                     "circuits": [{"circuit": c.circuit, "address": c.address} for c in device.circuits]},
         })
-        own = loops_of(device, config.room_unit_modules, circuits)
+        own = loops_of(device, config.room_unit_modules, circuits, boiler_circuits(model))
         members: dict[str, list[str]] = {loop.id: [] for loop in own}
         for message in messages:
             loop = owner(message, own)

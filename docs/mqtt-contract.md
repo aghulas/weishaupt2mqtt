@@ -189,8 +189,10 @@ The pump and the two mixer outputs of a circuit, the burner load of a boiler, th
 boiler is asked for and the hot water pump are each one field of a message of several values, so they
 are field points (`em<n>/HcMode`, `bc<n>/Operation`, `bc<n>/PowerDemand`, `ka/Boiler<n>Status`). On a
 room unit's circuit the pump and mixer come from its heating module, filled only when
-`room_unit_modules` names it. The cascade follows the status and the load of each boiler and their
-flow and return temperatures. `parameters` of a regulation are the live values, states and settings
+`room_unit_modules` names it. The cascade follows the status and the load the manager reports
+(`ka/Boiler1…`, `ka/Boiler2…`), and the flow and return temperatures of every gas boiler of the metadata
+that answers (devices of type `boiler`: `bc1` to `bc4` from the definitions 3.3.0; before 0.4.2, `bc1`
+and `bc2` only). `parameters` of a regulation are the live values, states and settings
 of its loop; counters and diagnostics are in the document's `parameters` but in no regulation. A
 value shown under two circuits carries `same_as` (`em1/RoomNormalTemp` ↔ `ka/RoomNormalTemp`); a
 setting kept by another device carries `shared_with` and is `read_only` here.
@@ -844,7 +846,12 @@ intended interface; until one side is changed, clients should expect the followi
 
 - **`bridge/metadata`** is the whole metadata document, not filtered to the devices present, with
   one field added to each message: `"mqtt_level"` (`user`, `installer` or `readonly`). The devices
-  present are `"circuits"` in `bridge/info`; there is no `present_circuits`.
+  present are `"circuits"` in `bridge/info`; there is no `present_circuits`. **From 0.4.2** its
+  `messages` and `groups` are those of the circuits present (`circuits` of `bridge/info`), as above,
+  in compact JSON, published again when a circuit appears; every other part (`devices`, `menus`…) is
+  the whole document's. The whole document of the definitions 3.3.0 is over 2 MB, the default
+  packet limit of a Mosquitto 2.1 broker, which closes the connection of a client that publishes
+  more.
 - **Clock.** The date and time broadcast is written from the *End user level* switch
   (`writes_enabled`) and without a confirmation, although the definitions class it as a
   *Heating engineer level* setting. This version's broadcast was tested without a bus only.

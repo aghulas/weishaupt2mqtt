@@ -177,7 +177,7 @@ What must appear, all retained (they are there at once for a new subscriber):
 |---|---|
 | `weishaupt/bridge/state` | `online` while values are being read, `offline` otherwise |
 | `weishaupt/bridge/info` | versions, `"bus_signal"`, `"health"`, `"circuits"`, the write switches and the budget |
-| `weishaupt/bridge/metadata` | the metadata of the definitions (large) |
+| `weishaupt/bridge/metadata` | the metadata of the definitions, for the circuits present (large) |
 | `weishaupt/bridge/descriptor` | the regulation descriptor: the control loops of every device on the bus (heating circuits, cascade, hot water, boilers), and where each value is read and written (first version, see the contract) |
 | `weishaupt/<circuit>/state` | one JSON object per device code, keyed by message name, with `"_updated"` |
 | `weishaupt/<circuit>/program/<id>` | one per weekly program, by day |
@@ -294,7 +294,7 @@ Nothing is written unless a command arrives on a `set` topic **and** the matchin
 |---|---|---|---|
 | 1, user | room normal and setback temperature, hot-water setpoint (15 settings), weekly programs | `weishaupt/<circuit>/set`, `weishaupt/<circuit>/program/<id>/set` | `writes_enabled` |
 | 2, installer | every other writable setting of the system manager, heating modules and room units (heating curve, flow limits, holiday dates, legionella, cascade…) | `weishaupt/<circuit>/installer/set` | `writes_enabled` and `installer_writes_enabled`, and `"confirm": true` in the payload |
-| boilers | `bc1`, `bc2`, `ob`; from the definitions 3.1 `ga12`, `ga315` | none | read only, always |
+| boilers | `bc1`, `bc2`, `ob`; from the definitions 3.1 `ga12`, `ga315`; from 3.3 `bc3`, `bc4` | none | read only, always |
 
 The field `"mqtt_level"` of each message in `bridge/metadata` says `user`, `installer` or
 `readonly`. Six room-unit settings without an established range (`HolidayStartYear` and
@@ -480,7 +480,7 @@ Watch the time shown on a room unit after the first use.
 
 ## Definitions 3.x
 
-The bridge 0.4.0 reads the definitions 2.x and 3.x, 3.2.1 included (0.2.1: up to 3.1.x). Of 3.x, load 3.0.1 or later:
+The bridge 0.4.2 reads the definitions 2.x and 3.x, 3.3.0 included (0.2.1: up to 3.1.x). Of 3.x, load 3.0.1 or later:
 3.0.0 is a pre-release with the same ebusd files, and 3.0.1 adds German and Dutch to the labels (`languages`
 `en`, `fr`, `de`, `nl`). The names the bridge gives the regulations of the descriptor have the same
 four languages. 3.0.1 also describes the heating curve of the room units (`curve_formulas`,
@@ -513,6 +513,13 @@ system manager with a WTC-OB or a WTC-A, ebusd decodes the manager's status as `
 `Status`. With 3.2.1 `ka/DeCoupleMinTemp` is 8 to 78 °C, and the gas boilers' `Inputs` and
 `Outputs` are read on demand (the contract has the detail, *With the definitions 3.2 and later*).
 A bridge before 0.4.0 must not be given the metadata 3.2: it names neither case.
+
+With 3.3.0 a cascade has up to four gas boilers (`bc3` at 38 and `bc4` at 78, the file of `bc1` and
+`bc2`) and up to eight heating circuits (modules `em4` to `em8` at 53 to 57, settings read only).
+The bridge reads them by their device type, as the others: `boiler3`, `boiler4`, `module4` to
+`module8` in the descriptor, never a write to `bc3` or `bc4`. From 0.4.2 the cascade of the
+descriptor watches the flow and return temperatures of every boiler that answers; the manager
+itself reports the status and load of the first two only (`ka/Boiler1…`, `ka/Boiler2…`).
 
 A retained `<circuit>/state` left by an earlier version is republished at start without the keys
 under former names (the oil boiler's two pressures of 3.2.0, the holiday years, the four fields of the manager's status, `broadcast/KaStatus`

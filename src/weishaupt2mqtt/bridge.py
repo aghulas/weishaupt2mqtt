@@ -34,6 +34,7 @@ class MqttBridge:
         self._state: str | None = None  # last `bridge/state` published
         self._info: str | None = None  # last `bridge/info` published
         self._descriptor: str | None = None  # last `bridge/descriptor` published ("" when it was cleared)
+        self._metadata: str | None = None  # last `bridge/metadata` published
         self._stated: set[str] = set()  # circuits whose `<circuit>/state` was published on this connection
         # `<circuit>/state` retained by the broker from an earlier run, while this connection has not published it
         self._retained: dict[str, dict[str, Any]] = {}
@@ -52,17 +53,21 @@ class MqttBridge:
         ]
 
     async def publish_startup(self) -> None:
-        self._state = self._info = self._descriptor = None
+        self._state = self._info = self._descriptor = self._metadata = None
         self._stated = set()
         self._retained = {}
         await self.publish_health()
-        await self.pub.publish(
-            self.topic("bridge/metadata"),
-            json.dumps(self.engine.filtered_metadata(), ensure_ascii=False),
-            retain=True,
-            qos=1,
-        )
+        await self.publish_metadata()
         await self.publish_descriptor()
+
+    async def publish_metadata(self) -> None:
+        """Publish `bridge/metadata` if it changed (at startup, and when a circuit appears): the metadata of the
+        circuits present, in compact JSON. A broker refuses a packet over its limit (Mosquitto 2.1: 2 MB by default)
+        by closing the connection, so the document is kept to what the installation has."""
+        payload = json.dumps(self.engine.filtered_metadata(), ensure_ascii=False, separators=(",", ":"))
+        if payload != self._metadata:
+            self._metadata = payload
+            await self.pub.publish(self.topic("bridge/metadata"), payload, retain=True, qos=1)
 
     async def publish_descriptor(self) -> None:
         """Publish `bridge/descriptor` if it changed (at startup, and when a circuit appears: its write levels
@@ -133,6 +138,7 @@ class MqttBridge:
             new = await engine.refresh_devices()
             if new or engine.checksum_capability != checksum:
                 await self.publish_bridge_info()
+                await self.publish_metadata()
                 await self.publish_descriptor()
             self._first_read += [circuit for circuit in new if circuit not in self._first_read]
 

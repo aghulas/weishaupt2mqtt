@@ -470,7 +470,7 @@ which point. A point is a parameter, or a field of a message of several values (
 | room unit *n* (`fs<n>`) | `heating_circuit_<n>`, `heating_circuit` | `RoomSetpointTemp` | `RoomNormalTemp` | `RoomTemp` | from its module when mapped: pump/open/close → `em<m>/HcMode#…` | `SupplyHCSetTemp`, `HeatDemandTemp`, `OutsideTemp` |
 | heating module *n* (`em<n>`) | `module_circuit_<n>`, `heating_circuit` | `SupplyHCSetTemp` | — | `SupplyHCTemp` | pump/open/close → `HcMode#pump`/`valveopening`/`valveclosing` | `HcMode` |
 | system manager (`em1`, its own circuit) | `manager_circuit`, `heating_circuit` | `em1/HcMode#supplyhcsettemp` | — | `em1/HcMode#supplyhctemp` | pump/open/close → `em1/HcMode#…` | `em1/HcMode` |
-| system manager (`ka`) | `cascade`, `cascade` | `HeatDemandTemp` | — | `DeCoupleTemp` | modulation → `ModulationStatus` | `Boiler<n>Status`, `Boiler<n>Power`, `ErrorStatus`, `OutsideTemp`, `bc<n>/SupplyTemp`, `bc<n>/ReturnTemp`, `Status` (definitions 3.0.0 and later) |
+| system manager (`ka`) | `cascade`, `cascade` | `HeatDemandTemp` | — | `DeCoupleTemp` | modulation → `ModulationStatus` | `Boiler<n>Status`, `Boiler<n>Power`, `ErrorStatus`, `OutsideTemp`, `bc<n>/SupplyTemp`, `bc<n>/ReturnTemp` of each gas boiler that answers (`bc1` to `bc4`), `Status` (definitions 3.0.0 and later) |
 | system manager (`ka`) | `dhw`, `dhw` | `DHWSetValue` | `DHWSetpoint` | `DHWTemp` | pump → `Boiler<n>Status#dhwpump` (per boiler) | `Boiler<n>Status` |
 | boiler *n* (`bc<n>`) | `boiler_<n>`, `heat_generator` | `PowerDemand#heatdemandtemp` | — | `SupplyTemp` | modulation → `Operation#load` | `ReturnTemp`, `PowerDemand`, `Operation` |
 
