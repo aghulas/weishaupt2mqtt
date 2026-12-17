@@ -4,7 +4,7 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
-## 0.3.0 (unreleased)
+## 0.3.0 (2026-12-17)
 
 The installation report: on `{"report": true}` (`bridge/config/set`), the bridge reads a fixed list of
 read requests once and answers the raw bytes next to the decoded values, for the companion's
