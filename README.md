@@ -459,13 +459,13 @@ Watch the time shown on a room unit after the first use.
 - **A program:** note the retained `weishaupt/<circuit>/program/<id>` before you write, and send
   its `"days"` back.
 - **Stop all writing:** `{"writes_enabled": false}` on `weishaupt/bridge/config/set`, then check
-  `"writes"` in `bridge/info`. Setting the add-on option to `false` is not enough once the switch
-  was changed at run time (the stored value wins).
+  `"writes"` in `bridge/info`. Set the add-on option to `false` as well, so that writes stay off
+  after the next start (the options decide at each start; before 0.4.1 a stored value won).
 - **Stop the bridge:** stop the add-on or the container. Nothing stays on the heating system: the
   controllers go on by themselves with the settings they hold. The retained topics stay in the
   broker with their last values and `bridge/state` turns `offline`.
 - **Remove the bridge:** stop and uninstall the add-on (or remove the container and its volume);
-  that also deletes the stored switches. To clear the retained topics from the broker:
+  that also deletes its data folder. To clear the retained topics from the broker:
   `mosquitto_sub -h <broker-address> -t 'weishaupt/#' --remove-retained -W 5` (it clears every
   retained message it receives during five seconds; the option exists in the Mosquitto 2 tools,
   and was not run against the test installation). The add-on repository can then be removed from
