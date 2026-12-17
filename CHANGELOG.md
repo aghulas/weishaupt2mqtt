@@ -4,6 +4,32 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.4.3 (Unreleased)
+
+Ready for the definitions 3.4.0: **the WRSol 2.0 solar controller**. The add-on bundles 3.4.0 with it.
+
+- **The solar controller is read.** The definitions 3.4.0 add the file `tem/15..sol.SW2522`
+  (manufacturer TEM, software 2522), circuit `sol` at address 15, device `solar`: buffer top and
+  bottom, collector and collector maximum (every minute), partial yield (kWh), total yield (MWh)
+  and collector pump hours (every hour). The bridge publishes them on `weishaupt/sol/state` and
+  describes the device in `bridge/descriptor`, with no regulation. Nothing new in the reading
+  itself: the device comes from the metadata, and the file ebusd loaded at 15 tells it from the
+  system manager, which has the same address.
+- **Nothing is written to it.** The definitions give its values no write: a command on
+  `sol/set` or `sol/installer/set` is refused `read_only` whatever the switches, and no write
+  path opens in the descriptor.
+- **Counters with no polling class are read.** The metadata leaves `poll` null on counters no
+  record gives a class to: the yields and pump hours of the WRSol, and the boilers'
+  `BurnerServiceHours`. The bridge read only the classes passive, cyclic and on_demand, so these
+  were never read, published or described. A counter with no class is now read with the
+  settings, every `poll_program_interval` (one hour by default), as the integration reads its
+  counters. `bc1/state` and `bc2/state` therefore gain `BurnerServiceHours`. Other messages with
+  no class (the heating modules' `MixerPump`, `H1Status`) are still not read.
+- `bridge/metadata` on an installation with the WRSol (WTC 25-A, WRSol, a heating module, two
+  room units): 0.67 MB. The largest installation is still four boilers under a system manager,
+  1.71 MB on 3.4.0: the WRSol and a system manager never share a bus.
+- Tests on the metadata and fixtures of weishaupt-3.4.0 (checked against `sha256sums-3.4.0.txt`).
+
 ## 0.4.2 (2026-12-17)
 
 Ready for the definitions 3.3.0: **cascades of up to four boilers and eight heating circuits**.
