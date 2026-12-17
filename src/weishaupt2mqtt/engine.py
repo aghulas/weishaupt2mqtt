@@ -23,7 +23,7 @@ from .ebusd import (
     EbusdNotFound,
 )
 from .guard import WriteGuard, WriteRefused
-from .model import ACCEPTED_DEFINITIONS, Field, Message, Model, accepts, loaded_circuits
+from .model import ACCEPTED_DEFINITIONS, OWN_STATUS_UNDER_MANAGER, Field, Message, Model, accepts, loaded_circuits
 from .programs import (
     DayError,
     Program,
@@ -168,6 +168,9 @@ class WeishauptEngine:
         self.present_circuits: list[str] = []  # circuits ebusd can read (it holds their definitions)
         self.waiting_circuits: list[str] = []  # circuits ebusd lists but cannot read yet
         self._status_unread: list[str] = []  # status messages not read: a manager with an automat of its own status
+        # ebusd lists `ka/Status` next to an automat with a status of its own (definitions 3.2.0 and later): the
+        # manager's broadcast is decoded as the manager's status, the automat's stays empty (`Model.superseded`)
+        self.manager_status = False
         self.own_address: str | None = None
         self.checksum_capability: str = "unknown"
         self.specs: dict[str, WriteSpec] = {}
@@ -296,6 +299,23 @@ class WeishauptEngine:
             _LOGGER.debug("Could not list the definitions of %s: %s", circuit, err)
             return False
 
+    async def _manager_status_listed(self) -> bool:
+        """Whether ebusd lists the manager's status (`ka/Status`) where a system manager and a boiler automat with a
+        status of its own are both present (`find -f -c ka`, nothing sent to the bus). From the definitions 3.2.0
+        ebusd loads it from the broadcast file and prints its circuit `Ka`: only the name is compared. False on any
+        other bus, and where ebusd cannot be asked (the earlier answer is kept then)."""
+        manager = OWN_STATUS_UNDER_MANAGER[0]
+        if not self.model._own_status_under_manager(set(self.present_circuits)):
+            return False
+        circuit, name = manager.split("/")
+        try:
+            return any(d.name == name for d in await self.client.definitions(circuit))
+        except EbusdConnectionError:
+            raise
+        except EbusdError as err:
+            _LOGGER.debug("Could not list the definitions of %s: %s", circuit, err)
+            return self.manager_status
+
     async def _take_circuits(self) -> list[str]:
         """Add to `present_circuits` the listed circuits ebusd can now read; the others wait (`waiting_circuits`)
         and are asked again at each refresh of the devices. Returns the circuits added."""
@@ -311,7 +331,8 @@ class WeishauptEngine:
         taken = {self.model.address_of(circuit) for circuit in self.present_circuits}
         waiting = [circuit for circuit in listed
                    if circuit not in self.present_circuits and self.model.address_of(circuit) not in taken]
-        unread = sorted(self.model.status_not_established(self.present_circuits))
+        self.manager_status = await self._manager_status_listed()
+        unread = sorted(self.model.status_not_established(self.present_circuits, self.manager_status))
         if unread and unread != self._status_unread:
             _LOGGER.warning("A system manager and a boiler automat with a status of its own are on the bus: ebusd "
                             "decodes the manager's status broadcast with the boiler's meaning. This combination is not "
@@ -440,6 +461,7 @@ class WeishauptEngine:
             "health": self.health(),
             "circuits": list(self.present_circuits),
             "circuits_waiting": list(self.waiting_circuits),
+            "manager_status": self.manager_status,
             "writes": {
                 "enabled": self.guard.writes_enabled,
                 "installer_enabled": self.guard.installer_writes_enabled,
@@ -491,6 +513,7 @@ class WeishauptEngine:
             self.raw_metadata,
             self.config,
             circuits=self.present_circuits,
+            manager_status=self.manager_status,
             specs=specs,
             programs=programs,
             max_per_hour=self.guard.max_per_hour,
@@ -543,7 +566,7 @@ class WeishauptEngine:
         """Poll messages matching `poll_classes` across present circuits (or `circuits` of them). Returns changed
         circuits."""
         changed: list[str] = []
-        superseded = self.model.superseded(self.present_circuits)  # left empty by ebusd here: not read
+        superseded = self.model.superseded(self.present_circuits, self.manager_status)  # left empty here: not read
         for circuit in self._of_present(circuits):
             circuit_state = self.states.setdefault(circuit, {})
             circuit_changed = False

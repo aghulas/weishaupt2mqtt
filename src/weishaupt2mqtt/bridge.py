@@ -263,7 +263,7 @@ class MqttBridge:
         state = self._retained.get(circuit)
         if state is None or circuit in self._stated:
             return
-        stale = self.engine.model.former_names(circuit, state, self.engine.present_circuits)
+        stale = self.engine.model.former_names(circuit, state, self.engine.present_circuits, self.engine.manager_status)
         if not stale:
             return
         for name in stale:
