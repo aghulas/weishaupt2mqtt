@@ -10,12 +10,14 @@ if [ -f "${OPTIONS_FILE}" ]; then
     EBUS_DEVICE="${EBUS_DEVICE:-$(jq -r '.ebus_device // ""' "${OPTIONS_FILE}")}"
     EBUSD_ADDRESS="${EBUSD_ADDRESS:-$(jq -r '.ebusd_address // "31"' "${OPTIONS_FILE}")}"
     LOG_LEVEL="${LOG_LEVEL:-$(jq -r '.log_level // "INFO"' "${OPTIONS_FILE}")}"
+    REPORT_RAW_READS="${REPORT_RAW_READS:-$(jq -r '.report_raw_reads // false' "${OPTIONS_FILE}")}"
     export WEISHAUPT_STATE_FILE="${WEISHAUPT_STATE_FILE:-/data/state.json}"
 else
     EBUSD_EXTERNAL="${EBUSD_EXTERNAL:-false}"
     EBUS_DEVICE="${EBUS_DEVICE:-}"
     EBUSD_ADDRESS="${EBUSD_ADDRESS:-31}"
     LOG_LEVEL="${LOG_LEVEL:-INFO}"
+    REPORT_RAW_READS="${REPORT_RAW_READS:-false}"
 fi
 
 EBUSD_PID=""
@@ -40,6 +42,13 @@ if [ "${EBUSD_EXTERNAL}" != "true" ]; then
         echo "ERROR: EBUS_DEVICE is required unless EBUSD_EXTERNAL=true" >&2
         exit 1
     fi
+    # The installation report's reads without a definition go out as `hex`, which ebusd answers only with
+    # --enablehex. Off by default: the port is bound to loopback, and the bridge sends only the reads of its fixed
+    # list (report_core.py), but any other local client could then send raw telegrams too.
+    EBUSD_EXTRA=()
+    if [ "${REPORT_RAW_READS}" = "true" ]; then
+        EBUSD_EXTRA+=(--enablehex)
+    fi
     # Start internal ebusd bound to loopback only, with native ebusd MQTT disabled.
     /usr/bin/ebusd \
         --foreground \
@@ -49,7 +58,8 @@ if [ "${EBUSD_EXTERNAL}" != "true" ]; then
         --configpath=/etc/weishaupt/config \
         --localhost \
         --port=8888 \
-        --loglevel=notice &
+        --loglevel=notice \
+        ${EBUSD_EXTRA[@]+"${EBUSD_EXTRA[@]}"} &
     EBUSD_PID=$!
 
     echo "Waiting for internal ebusd on 127.0.0.1:8888..."

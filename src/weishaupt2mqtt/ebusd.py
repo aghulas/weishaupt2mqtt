@@ -3,8 +3,9 @@
 Generic: nothing here knows a manufacturer. It sends the three commands that read (`info`, `find`, `read`), and
 one narrow form of `write`: a register write given as bytes and checked by ebusd against a write definition it
 loaded (`write [-s QQ] -c <circuit> -h <ZZ PB SB NN data>`, see `REGISTER_WRITE`). Every other command is refused
-before anything is sent: no `hex`, no `write` by name, no `-def`, no other length or command bytes. One connection
-per command, one command at a time.
+before anything is sent: no `write` by name, no `-def`, no other length or command bytes, and `hex` only through
+`report_hex`, for a read of the installation report's fixed list (`report_core.allowed`). One connection per command,
+one command at a time.
 
 Formats as answered by ebusd 26.1 (recorded in tests/data/ebusd-golden.json):
 
@@ -27,6 +28,8 @@ import io
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+
+from . import report_core
 
 DEFAULT_PORT = 8888
 PROBE_CIRCUIT = "weishaupt-probe"  # a circuit name no definition uses
@@ -80,6 +83,13 @@ def check_command(command: str) -> None:
     if command.startswith("write ") and (REGISTER_WRITE.match(command) or CLOCK_WRITE.match(command)):
         return
     check_read_only(command)
+
+
+def check_report_hex(command: str) -> None:
+    """Raise CommandRefused unless the command is `hex` with a read of the report's list (`report_core.allowed`)."""
+    verb, _, telegram = command.partition(" ")
+    if verb != "hex" or not report_core.allowed(telegram):
+        raise CommandRefused(f"refused, not a read of the report's list: {command!r}")
 
 
 def check_read_only(command: str) -> None:
@@ -209,10 +219,11 @@ class EbusdClient:
     def __init__(self, host: str, port: int = DEFAULT_PORT, timeout: float = 10.0) -> None:
         self.host, self.port, self.timeout = host, port, timeout
         self._lock = asyncio.Lock()
-        self.requests: dict[str, int] = dict.fromkeys(sorted(READ_VERBS | {"write"}), 0)
+        self.requests: dict[str, int] = dict.fromkeys(sorted(READ_VERBS | {"write", "hex"}), 0)
 
-    async def _command(self, text: str, in_time: Callable[[], bool] | None = None) -> str:
-        check_command(text)
+    async def _command(self, text: str, in_time: Callable[[], bool] | None = None,
+                       check: Callable[[str], None] = check_command) -> str:
+        check(text)
         async with self._lock:
             if in_time is not None and not in_time():
                 raise EbusdLate(f"not sent, too late: {text}")
@@ -284,6 +295,16 @@ class EbusdClient:
             return "matched"
         except EbusdNotFound:
             return "not found"
+
+    async def report_hex(self, telegram: str) -> str:
+        """A read of the installation report's list sent as raw bytes (`hex`): ebusd answers the slave's bytes, or
+        an error when it was started without `--enablehex`. Any other telegram is refused before anything is
+        sent."""
+        return await self._command(f"hex {telegram}", check=check_report_hex)
+
+    async def command(self, text: str) -> str:
+        """A reading command (`check_read_only`) as text, its answer as text."""
+        return await self._command(text, check=check_read_only)
 
     async def read(self, circuit: str, name: str, max_age: int) -> tuple[str, ...]:
         """Field values of a message. ebusd answers from its cache when its value is younger than `max_age`

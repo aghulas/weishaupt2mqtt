@@ -8,7 +8,7 @@ from typing import Any, Protocol
 
 from . import descriptor
 from .config import Config
-from .engine import WeishauptEngine
+from .engine import WeishauptEngine, _now_iso as _now
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -26,6 +26,7 @@ class MqttBridge:
         self.pub = publisher
         self.base = config.base_topic.strip("/")
         self.tick = 0  # reading passes done on this connection
+        self._report_task: asyncio.Task[None] | None = None  # the installation report being read (`report`)
         # circuits ebusd became able to read since the start, still to be read in full (settings, programs, faults)
         self._first_read: list[str] = []
         # errors of the MQTT connection itself: they leave `handle_message` and the reading loop (reconnection)
@@ -304,6 +305,31 @@ class MqttBridge:
                 qos=1,
             )
 
+    async def _start_report(self, payload: dict[str, Any]) -> None:
+        """`{"report": true}`: the installation report's list read once, answered on `bridge/result` with
+        `report` when done. Nothing of the request is read but `true`: the list is the bridge's own."""
+        corr = payload.get("correlation_id")
+        base = {"timestamp": _now(), "correlation_id": corr, "kind": "bridge_config"}
+        if payload["report"] is not True or set(payload) - {"report", "correlation_id"}:
+            reason, detail = "invalid_payload", "report must be true, alone with an optional correlation_id"
+        elif self._report_task is not None and not self._report_task.done():
+            reason, detail = "report_running", "an installation report is being read"
+        else:
+            self._report_task = asyncio.create_task(self._run_report(base), name="installation report")
+            return
+        await self.pub.publish(self.topic("bridge/result"),
+                               json.dumps({**base, "status": "refused", "reason": reason, "detail": detail}),
+                               retain=False, qos=1)
+
+    async def _run_report(self, base: dict[str, Any]) -> None:
+        try:
+            raw = await self.engine.installation_report()
+            result = {**base, "status": "ok", "changed": {}, "report": raw}
+        except Exception as err:  # noqa: BLE001 - answered, never left without a result
+            _LOGGER.exception("Installation report failed")
+            result = {**base, "status": "error", "reason": "report_failed", "detail": f"{type(err).__name__}: {err}"}
+        await self.pub.publish(self.topic("bridge/result"), json.dumps(result, ensure_ascii=False), retain=False, qos=1)
+
     async def _dispatch(self, topic: str, raw_payload: str | bytes) -> None:
         prefix = self.base + "/"
         if not topic.startswith(prefix):
@@ -337,7 +363,10 @@ class MqttBridge:
             )
             return
 
-        # 1. bridge/config/set
+        # 1. bridge/config/set; `report` alone, read in the background (two to three minutes)
+        if parts == ["bridge", "config", "set"] and "report" in payload:
+            await self._start_report(payload)
+            return
         if parts == ["bridge", "config", "set"]:
             res = await self.engine.handle_bridge_config(payload)
             await self.pub.publish(self.topic("bridge/result"), json.dumps(res, ensure_ascii=False), retain=False, qos=1)
