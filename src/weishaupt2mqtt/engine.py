@@ -588,12 +588,12 @@ class WeishauptEngine:
                     continue
                 if msg.kind == "program_slot" or msg.family == "fault_history":
                     continue
-                if msg.poll not in poll_classes:
+                if msg.reading_class not in poll_classes:
                     continue
                 try:
                     if msg.passive:
                         max_age = 3600
-                    elif msg.poll == "cyclic":
+                    elif msg.reading_class == "cyclic":
                         max_age = int(self.config.poll_cyclic_interval)
                     else:
                         max_age = int(self.config.poll_program_interval)
@@ -605,7 +605,7 @@ class WeishauptEngine:
                 except EbusdError as err:
                     _LOGGER.debug("Read %s failed: %s", msg.key, err)
                     continue
-                if msg.poll == "on_demand":
+                if msg.reading_class == "on_demand":
                     await asyncio.sleep(0.05)
                 valid, decoded = decode_message(msg, raw)
                 if not valid:

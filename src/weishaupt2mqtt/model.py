@@ -174,6 +174,15 @@ class Message:
         return self.write is not None
 
     @property
+    def reading_class(self) -> str | None:
+        """How the reading loop reads the message: its `poll`, except a counter the definitions give no class
+        (`poll` null: the boilers' service hours, from 3.4.0 the yields and pump hours of the WRSol), read with the
+        settings, every `poll_program_interval`. Up to 0.4.2 such a counter was never read."""
+        if self.poll is None and self.kind == "counter":
+            return "on_demand"
+        return self.poll
+
+    @property
     def guard(self) -> Field | None:
         return next((f for f in self.fields if f.guard), None)
 
