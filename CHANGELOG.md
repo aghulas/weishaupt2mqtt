@@ -4,6 +4,29 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.4.2 (unreleased)
+
+Ready for the definitions 3.3.0: **cascades of up to four boilers and eight heating circuits**.
+The add-on bundles 3.3.0 with it.
+
+- **Boilers C and D, heating modules 4 to 8.** The definitions 3.3.0 add `bc3` (address 38) and
+  `bc4` (78), the file of `bc1` and `bc2`, and the heating modules `em4` to `em8` (53 to 57),
+  their settings read only. The bridge reads and publishes them as the others
+  (`weishaupt/bc3/state`, `weishaupt/em5/state`…) and describes them (`boiler3`, `boiler4`,
+  `module4` to `module8`). Nothing new in the reading itself: the devices come from the metadata.
+- **Nothing is written to `bc3` or `bc4`.** The boilers are read only by their device type
+  (`boiler`, `oil_boiler`, `gas_boiler_a`), not by a list of circuits: a write to them is refused
+  `read_only` whatever the switches, the definitions or ebusd allow. Tests on the metadata 3.3.0
+  hold it for both, and for a setting of `em5` (no write conditions: refused).
+- **The cascade follows every boiler.** The regulation `cascade` of `bridge/descriptor` watched the
+  flow and return temperatures of `bc1` and `bc2` only. It now watches those of every gas boiler
+  of the metadata, in its order, and names only those that answer. The status and load the
+  manager reports stay those of the first two boilers (`ka/Boiler1…`, `ka/Boiler2…`): the
+  definitions have no message for a third or fourth.
+- Tests on the metadata and fixtures of weishaupt-3.3.0 (checked against `sha256sums-3.3.0.txt`).
+  The fixtures hold no reading of the new circuits; the tests answer them with those of the same
+  file at its first address.
+
 ## 0.4.1 (2026-12-17)
 
 A safety correction: **writes turned on at run time no longer come back on after a restart**, neither from the state file nor from a retained command.

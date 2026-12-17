@@ -189,8 +189,10 @@ The pump and the two mixer outputs of a circuit, the burner load of a boiler, th
 boiler is asked for and the hot water pump are each one field of a message of several values, so they
 are field points (`em<n>/HcMode`, `bc<n>/Operation`, `bc<n>/PowerDemand`, `ka/Boiler<n>Status`). On a
 room unit's circuit the pump and mixer come from its heating module, filled only when
-`room_unit_modules` names it. The cascade follows the status and the load of each boiler and their
-flow and return temperatures. `parameters` of a regulation are the live values, states and settings
+`room_unit_modules` names it. The cascade follows the status and the load the manager reports
+(`ka/Boiler1…`, `ka/Boiler2…`), and the flow and return temperatures of every gas boiler of the metadata
+that answers (devices of type `boiler`: `bc1` to `bc4` from the definitions 3.3.0; before 0.4.2, `bc1`
+and `bc2` only). `parameters` of a regulation are the live values, states and settings
 of its loop; counters and diagnostics are in the document's `parameters` but in no regulation. A
 value shown under two circuits carries `same_as` (`em1/RoomNormalTemp` ↔ `ka/RoomNormalTemp`); a
 setting kept by another device carries `shared_with` and is `read_only` here.
