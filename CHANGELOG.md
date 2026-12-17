@@ -4,6 +4,34 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.4.0 (unreleased)
+
+Ready for the definitions 3.2.1: the manager's status next to a WTC-OB or a WTC-A, and the two
+renamed names of the oil boiler. The add-on bundles 3.2.1 with it.
+
+- **The manager's status next to any automat.** From the definitions 3.2.0, ebusd decodes the
+  status broadcast of a system manager as `ka/Status` also next to a WTC-OB or a WTC-A 12.00 /
+  03.15 ("proposal B" of the definitions), where up to 3.1.x it refused `ka/Status` and the bridge
+  read neither status (logged as not established). The bridge asks ebusd whether it lists
+  `ka/Status` there (`find -f -c ka`; ebusd prints its circuit `Ka`), and then reads it and
+  describes it, and no longer reads the automat's `Status`, which ebusd leaves empty (a retained
+  one is taken out). With an ebusd on files before 3.2.0 nothing changes. New key
+  `manager_status` of `bridge/info`, for the clients (the Home Assistant integration 2.3.0 reads
+  it).
+- **The oil boiler's water pressure**, renamed by 3.2.0 with `renamed_from`:
+  `SensorValues.waterpressure` and `WaterPressureMin` on `ob/state`, in place of
+  `SensorValues.systempressure` and `SystemPressureMin`. Nothing particular in the bridge: a
+  retained `ob/state` with the former names is republished without them, and an external ebusd
+  still on 3.1.x is read under the former message name. Tested on the release's metadata and
+  fixtures.
+- **3.2.1**: `DeCoupleMinTemp` of the manager is guarded and described with 8.0 to 78.0 °C (0 to
+  50 before), from the metadata; `Inputs` and `Outputs` of `bc1` and `bc2` are read as diagnostics
+  polled on demand. No change of code for either.
+
+Give the bridge 0.4.0 the metadata 3.2.x together with ebusd's files of the same release (the
+add-on does). With the Home Assistant integration, update the add-on first or with the
+integration 2.3.0, not after it.
+
 ## 0.3.0 (2026-12-17)
 
 The installation report: on `{"report": true}` (`bridge/config/set`), the bridge reads a fixed list of
