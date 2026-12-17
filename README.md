@@ -384,6 +384,9 @@ know, and for any setting while the device was not found), `shared_with` (the va
 another device: write it there), `invalid_payload`.
 
 Results and the journal are **not retained**: a subscriber that connects later does not see them.
+Publish commands unretained (no `-r` with `mosquitto_pub`): from 0.4.1 a command the broker keeps
+retained is not carried out when the bridge connects; it is cleared from the broker, with a
+warning in the log.
 
 ### Write a weekly program
 

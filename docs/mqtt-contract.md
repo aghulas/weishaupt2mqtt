@@ -45,6 +45,11 @@ supervision tools — operates the heating installation exclusively through this
 
 QoS 1 is recommended for all command (`/set`) and result (`/result`, `/journal`) topics.
 
+Commands (`sub` above) are published **unretained**. A command the broker delivers as retained,
+kept from before the bridge's connection, is not carried out: the bridge logs a warning and
+clears it from the broker (an empty retained message on its topic), and answers nothing. An empty
+message on a command topic is no command and gets no answer.
+
 ---
 
 ## Bridge topics
@@ -872,6 +877,10 @@ Corrected in 0.4.1 (2026-12-17).
   the options at the next start: a write switch turned on once stayed on after a restart or an
   update, even with its option `false`. 0.4.1 takes the switches out of that file at start and
   never stores them again.
+- **A retained command was carried out at each start.** A retained `{"writes_enabled": true}` on
+  `bridge/config/set` (and any other retained command) was delivered by the broker at every
+  connection and carried out, with the same effect. 0.4.1 refuses and clears retained commands. An
+  empty message on a command topic was answered `invalid_payload`; it gets no answer now.
 
 ### Where 0.2.0 differs from this contract
 

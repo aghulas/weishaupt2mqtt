@@ -6,7 +6,7 @@ release. What a published version does differently from the contract is kept in
 
 ## 0.4.1 (2026-12-17)
 
-A safety correction: **a write switch turned on at run time no longer stays on after a restart.**
+A safety correction: **writes turned on at run time no longer come back on after a restart**, neither from the state file nor from a retained command.
 
 - **The impact up to 0.4.0.** A write switch turned on while the bridge ran (the integration's
   **Writes** switch, or `{"writes_enabled": true}` on `bridge/config/set`) was stored in the state
@@ -23,6 +23,14 @@ A safety correction: **a write switch turned on at run time no longer stays on a
   `installer_writes_enabled` out of the state file without using them (the file goes when nothing
   else is left in it), with a warning in the log when a stored `true` is ignored. Going back to
   0.4.0 or before therefore does not turn writes on again from the old file.
+- **A retained command is no longer carried out.** A command published retained (for example
+  `mosquitto_pub -r … bridge/config/set -m '{"writes_enabled": true}'`) was kept by the broker,
+  delivered again at every connection of the bridge, and carried out each time: writes on after
+  every restart, the same effect as the state file. Commands are published unretained (the
+  contract always said so). Now the bridge does not carry out a command the broker delivers as
+  retained, on any command topic (`bridge/config/set`, `/set`, `/installer/set`,
+  `/program/<id>/set`): it logs a warning and clears it from the broker. An empty message on a
+  command topic gets no answer (it was answered `invalid_payload`).
 - **What to check after updating:** `bridge/info` → `writes.enabled` and `writes.installer_enabled`
   read what the options say. Nothing else changes; the definitions stay at 3.2.1.
 

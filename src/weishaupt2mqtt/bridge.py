@@ -288,10 +288,15 @@ class MqttBridge:
             self._retained[circuit] = state
             await self.clean_retained(circuit)
 
-    async def handle_message(self, topic: str, raw_payload: str | bytes) -> None:
+    async def handle_message(self, topic: str, raw_payload: str | bytes, *, retained: bool = False) -> None:
         """Handle an incoming MQTT command. No exception of a handler leaves this method (only a failure of the
-        MQTT connection does): it is logged and answered as `status: "error", reason: "internal_error"`."""
+        MQTT connection does): it is logged and answered as `status: "error", reason: "internal_error"`.
+
+        `retained`: the broker delivered a message it kept from before this connection. A command is never taken
+        from one (see `_refuse_retained_command`); only the retained states are read."""
         try:
+            if retained and await self._refuse_retained_command(topic, raw_payload):
+                return
             await self._dispatch(topic, raw_payload)
         except self.transport_errors:
             raise
@@ -304,6 +309,21 @@ class MqttBridge:
                 retain=False,
                 qos=1,
             )
+
+    async def _refuse_retained_command(self, topic: str, raw_payload: str | bytes) -> bool:
+        """A command the broker kept retained (`bridge/config/set`, `<circuit>/set`, `/installer/set`,
+        `/program/<id>/set`) is not carried out: commands are published unretained, and a retained one would be
+        carried out again at every start (from 0.4.1; up to 0.4.0 a retained `{"writes_enabled": true}` turned
+        writes on at each start, whatever the options). It is logged and taken out of the broker (an empty retained
+        message on its topic). Returns whether the message was such a command."""
+        if not topic.startswith(self.base + "/") or topic.endswith("/state"):
+            return False
+        if not raw_payload:
+            return True  # the broker only keeps a retained message with a payload: nothing to clear
+        _LOGGER.warning("Retained command on %s ignored and cleared from the broker: commands must be published "
+                        "unretained", topic)
+        await self.pub.publish(topic, "", retain=True, qos=1)
+        return True
 
     async def _start_report(self, payload: dict[str, Any]) -> None:
         """`{"report": true}`: the installation report's list read once, answered on `bridge/result` with
@@ -341,6 +361,8 @@ class MqttBridge:
             return
 
         text = raw_payload.decode("utf-8", errors="replace") if isinstance(raw_payload, bytes) else raw_payload
+        if not text:
+            return  # an empty message clears a retained one (also the bridge's own clearing): no command
         try:
             payload = json.loads(text)
         except ValueError as err:
@@ -518,7 +540,7 @@ async def run_forever(config: Config) -> None:
 
                 async def listen() -> None:
                     async for message in client.messages:
-                        await bridge.handle_message(str(message.topic), message.payload)
+                        await bridge.handle_message(str(message.topic), message.payload, retained=message.retain)
 
                 tasks = {
                     asyncio.create_task(bridge.poll_loop(), name="reading loop"),
