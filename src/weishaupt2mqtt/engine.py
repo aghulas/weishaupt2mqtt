@@ -49,6 +49,8 @@ CLOCK_REGISTER = "fe:0700"  # key of the clock broadcast in the write guard
 CLOCK_QUIET = 1.0  # seconds before second 00 during which the reading loop sends nothing to ebusd
 REPORT_GAP = report_core.DEFAULT_GAP  # seconds between two requests of the installation report
 STALL_AFTER = 300.0  # seconds without any reading activity after which the reading loop counts as stalled
+# the write switches stored in the state file up to 0.4.0: taken out at start, never used (see `_clear_persisted_switches`)
+SWITCH_KEYS = frozenset({"writes_enabled", "installer_writes_enabled"})
 
 
 def _now_iso() -> str:
@@ -162,7 +164,7 @@ class WeishauptEngine:
             installer_writes_enabled=config.installer_writes_enabled,
             max_per_hour=config.max_writes_per_hour,
         )
-        self._load_persisted_switches()
+        self._clear_persisted_switches()  # the options decide at start, never a stored value
 
         self.info: EbusdInfo | None = None
         self.present_circuits: list[str] = []  # circuits ebusd can read (it holds their definitions)
@@ -212,7 +214,14 @@ class WeishauptEngine:
             if group.family in ("program", "dhw_program", "circ_program"):
                 self._groups_by_circuit.setdefault(group.circuit, {})[group.id] = group
 
-    def _load_persisted_switches(self) -> None:
+    def _clear_persisted_switches(self) -> None:
+        """Take the write switches out of the state file of an earlier version, without using them.
+
+        Up to 0.4.0 a switch changed at run time was stored there and won over the options at the next
+        start, so that a write switch turned on once stayed on over restarts and updates. The options
+        decide at start now; the stored values are removed so that going back to 0.4.0 or before does
+        not turn writes on again from the stale file.
+        """
         path = self.config.state_file
         if path is None or not path.is_file():
             return
@@ -220,29 +229,20 @@ class WeishauptEngine:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
-        if isinstance(data.get("writes_enabled"), bool):
-            self.guard.writes_enabled = data["writes_enabled"]
-        if isinstance(data.get("installer_writes_enabled"), bool):
-            self.guard.installer_writes_enabled = data["installer_writes_enabled"]
-
-    def _save_persisted_switches(self) -> None:
-        path = self.config.state_file
-        if path is None:
+        if not isinstance(data, dict) or not (SWITCH_KEYS & data.keys()):
             return
+        for key in sorted(SWITCH_KEYS & data.keys()):
+            if data[key] is True and not getattr(self.guard, key):
+                _LOGGER.warning("The state file %s held %s = true from an earlier run: ignored, the option "
+                                "(false) is in force", path, key)
+        rest = {k: v for k, v in data.items() if k not in SWITCH_KEYS}
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(
-                json.dumps(
-                    {
-                        "writes_enabled": self.guard.writes_enabled,
-                        "installer_writes_enabled": self.guard.installer_writes_enabled,
-                    },
-                    indent=2,
-                ),
-                encoding="utf-8",
-            )
+            if rest:
+                path.write_text(json.dumps(rest, indent=2), encoding="utf-8")
+            else:
+                path.unlink()
         except OSError as err:
-            _LOGGER.warning("Could not persist switch state to %s: %s", path, err)
+            _LOGGER.warning("Could not take the write switches out of %s: %s", path, err)
 
     async def start(self, *, wait_for_slaves: bool = False) -> None:
         """Query ebusd info, load definitions for present circuits, and probe write capability."""
@@ -1097,14 +1097,12 @@ class WeishauptEngine:
                 return {**base, "status": "refused", "reason": "invalid_payload", "detail": "writes_enabled must be bool"}
             self.guard.writes_enabled = payload["writes_enabled"]
             changed["writes_enabled"] = self.guard.writes_enabled
-            self._save_persisted_switches()
 
         if "installer_writes_enabled" in payload:
             if not isinstance(payload["installer_writes_enabled"], bool):
                 return {**base, "status": "refused", "reason": "invalid_payload", "detail": "installer_writes_enabled must be bool"}
             self.guard.installer_writes_enabled = payload["installer_writes_enabled"]
             changed["installer_writes_enabled"] = self.guard.installer_writes_enabled
-            self._save_persisted_switches()
 
         if "refresh" in payload:
             targets = payload["refresh"]
