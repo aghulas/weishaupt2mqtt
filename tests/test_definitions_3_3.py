@@ -52,6 +52,24 @@ LARGE = {**REFERENCE, "38": "38.w.bc3.SW1104", "78": "78.w.bc4.SW1104",
 COPIED = {"bc3": "bc1", "bc4": "bc2", **{f"em{n}": "em3" for n in range(4, 9)}}
 
 
+# The packet limit of a Mosquitto 2.1 broker by default (no `max_packet_size` set): a client that publishes more is
+# disconnected ("oversize packet"), and the bridge never comes online. A retained document must stay well under it.
+BROKER_LIMIT = 2_000_000
+CEILING = 1_850_000
+
+
+class RawPublisher(FakePublisher):
+    """FakePublisher that also keeps the bytes handed to the broker, per topic (the last)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.raw: dict[str, int] = {}
+
+    async def publish(self, topic: str, payload: str, *, retain: bool = False, qos: int = 1) -> None:
+        self.raw[topic] = len(payload.encode("utf-8"))
+        await super().publish(topic, payload, retain=retain, qos=qos)
+
+
 class Ebusd33(Ebusd3):
     def __init__(self, model: Model, files: dict[str, str], fixtures: Path) -> None:
         super().__init__(model, files, fixtures)
@@ -74,12 +92,12 @@ class Definitions33Case(unittest.IsolatedAsyncioTestCase):
         self.model = Model.from_dict(self.raw)
 
     async def _bridge(self, files: dict[str, str], **more: Any
-                      ) -> tuple[Ebusd33, FakePublisher, WeishauptEngine, MqttBridge]:
+                      ) -> tuple[Ebusd33, RawPublisher, WeishauptEngine, MqttBridge]:
         config = Config(metadata_path=METADATA_33, base_topic=BASE, **more)
         bus = Ebusd33(self.model, files, FIXTURES_33)
         engine = WeishauptEngine(config, client=bus)  # type: ignore[arg-type]
         await engine.start()
-        pub = FakePublisher()
+        pub = RawPublisher()
         bridge = MqttBridge(config, engine, pub)
         await bridge.publish_startup()
         await bridge.handle_message(f"{BASE}/bridge/state", "online")
@@ -145,6 +163,41 @@ class Definitions33Case(unittest.IsolatedAsyncioTestCase):
         _, pub, _, _ = await self._bridge(REFERENCE)
         cascade = next(r for r in self._descriptor(pub)["regulations"] if r["id"] == "cascade")
         self.assertFalse([k for k in cascade["watch"] if k.startswith(("bc3/", "bc4/"))])
+
+    # ---- what the broker takes ---------------------------------------------------------------------------------
+
+    async def test_retained_documents_fit_a_broker(self) -> None:
+        """The whole metadata of 3.3.0 with the write levels is over 2 MB: published as it was up to 0.4.1, a
+        Mosquitto 2.1 broker closed the bridge's connection at every start (bench, profile
+        four-wtc-gb-manager-seven-em). `bridge/metadata` is the metadata of the circuits present, in compact JSON:
+        on the largest installation of the definitions it stays well under the limit."""
+        _, pub, engine, _ = await self._bridge(LARGE)
+        whole = len(json.dumps(self.raw, ensure_ascii=False).encode())
+        self.assertGreater(whole, BROKER_LIMIT)  # what 0.4.1 would have sent, without the write levels
+        for topic in ("bridge/metadata", "bridge/descriptor"):
+            with self.subTest(topic=topic):
+                self.assertLess(pub.raw[f"{BASE}/{topic}"], CEILING)
+        metadata = pub.last(f"{BASE}/bridge/metadata")
+        self.assertEqual({m["circuit"] for m in metadata["messages"].values()}, set(engine.present_circuits))
+        self.assertEqual({g["circuit"] for g in metadata["groups"]} - set(engine.present_circuits), set())
+        self.assertEqual(set(metadata), set(self.raw))  # every part of the document, its messages filtered
+        self.assertEqual(metadata["devices"], self.raw["devices"])
+
+    async def test_metadata_follows_the_circuits_present(self) -> None:
+        """Published again when a circuit appears, with its messages; not again when nothing changed."""
+        bus, pub, engine, bridge = await self._bridge({a: f for a, f in LARGE.items() if a != "78"})
+        self.assertFalse([k for k in pub.last(f"{BASE}/bridge/metadata")["messages"] if k.startswith("bc4/")])
+        before = len(pub.all(f"{BASE}/bridge/metadata"))
+        await bridge.poll_pass()
+        self.assertEqual(len(pub.all(f"{BASE}/bridge/metadata")), before)
+        bus.files["78"] = LARGE["78"]
+        bus.circuits.add("bc4")
+        for _ in range(3):
+            await bridge.poll_pass()
+            if "bc4" in engine.present_circuits:
+                break
+        self.assertIn("bc4", engine.present_circuits)
+        self.assertIn("bc4/SupplyTemp", pub.last(f"{BASE}/bridge/metadata")["messages"])
 
     # ---- nothing is written to boilers C and D ---------------------------------------------------------------
 

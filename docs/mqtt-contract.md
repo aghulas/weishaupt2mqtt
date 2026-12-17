@@ -846,7 +846,12 @@ intended interface; until one side is changed, clients should expect the followi
 
 - **`bridge/metadata`** is the whole metadata document, not filtered to the devices present, with
   one field added to each message: `"mqtt_level"` (`user`, `installer` or `readonly`). The devices
-  present are `"circuits"` in `bridge/info`; there is no `present_circuits`.
+  present are `"circuits"` in `bridge/info`; there is no `present_circuits`. **From 0.4.2** its
+  `messages` and `groups` are those of the circuits present (`circuits` of `bridge/info`), as above,
+  in compact JSON, published again when a circuit appears; every other part (`devices`, `menus`…) is
+  the whole document's. The whole document of the definitions 3.3.0 is over 2 MB, the default
+  packet limit of a Mosquitto 2.1 broker, which closes the connection of a client that publishes
+  more.
 - **Clock.** The date and time broadcast is written from the *End user level* switch
   (`writes_enabled`) and without a confirmation, although the definitions class it as a
   *Heating engineer level* setting. This version's broadcast was tested without a bus only.

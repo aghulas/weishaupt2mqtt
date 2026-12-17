@@ -23,6 +23,14 @@ The add-on bundles 3.3.0 with it.
   of the metadata, in its order, and names only those that answer. The status and load the
   manager reports stay those of the first two boilers (`ka/Boiler1…`, `ka/Boiler2…`): the
   definitions have no message for a third or fourth.
+- **`bridge/metadata` holds the circuits present, in compact JSON.** Published whole as up to
+  0.4.1, the metadata of 3.3.0 with the write levels is 2.13 MB: over the default packet limit of
+  a Mosquitto 2.1 broker (2 000 000 bytes), which closes the connection of a client that publishes
+  more, so the bridge never came online (seen on the bench with Mosquitto 2.1.4). Its `messages`
+  and `groups` are now those of the circuits present, as the contract always said, and the
+  document is published again when a circuit appears; every other part is the whole document's.
+  1.71 MB on four boilers and eight heating circuits, 1.37 MB on two boilers. A broker with a
+  lower limit (1 MB) still refuses it. The integration ha-weishaupt does not read this topic.
 - Tests on the metadata and fixtures of weishaupt-3.3.0 (checked against `sha256sums-3.3.0.txt`).
   The fixtures hold no reading of the new circuits; the tests answer them with those of the same
   file at its first address.

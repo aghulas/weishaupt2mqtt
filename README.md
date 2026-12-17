@@ -177,7 +177,7 @@ What must appear, all retained (they are there at once for a new subscriber):
 |---|---|
 | `weishaupt/bridge/state` | `online` while values are being read, `offline` otherwise |
 | `weishaupt/bridge/info` | versions, `"bus_signal"`, `"health"`, `"circuits"`, the write switches and the budget |
-| `weishaupt/bridge/metadata` | the metadata of the definitions (large) |
+| `weishaupt/bridge/metadata` | the metadata of the definitions, for the circuits present (large) |
 | `weishaupt/bridge/descriptor` | the regulation descriptor: the control loops of every device on the bus (heating circuits, cascade, hot water, boilers), and where each value is read and written (first version, see the contract) |
 | `weishaupt/<circuit>/state` | one JSON object per device code, keyed by message name, with `"_updated"` |
 | `weishaupt/<circuit>/program/<id>` | one per weekly program, by day |
