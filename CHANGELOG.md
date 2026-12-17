@@ -4,7 +4,7 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
-## 0.4.0 (unreleased)
+## 0.4.0 (2026-12-17)
 
 Ready for the definitions 3.2.1: the manager's status next to a WTC-OB or a WTC-A, and the two
 renamed names of the oil boiler. The add-on bundles 3.2.1 with it.
