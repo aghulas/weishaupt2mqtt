@@ -80,6 +80,7 @@ Published at startup and whenever any field changes (looked at after each readin
   },
   "circuits": ["bc1", "bc2", "ka", "em1", "em2", "em3", "fs1", "fs2", "fs3"],
   "circuits_waiting": [],
+  "manager_status": false,
   "writes": {
     "enabled": true,
     "installer_enabled": false,
@@ -111,6 +112,11 @@ Published at startup and whenever any field changes (looked at after each readin
   (it answers their reads `ERR: element not found` until its scan of the device succeeds). They are
   not read; each minute the bridge asks ebusd again, and a circuit that becomes readable moves to
   `circuits` and is read in full at once (live values, settings, programs, fault memory).
+- `manager_status` (from 0.4.0): `true` where a system manager and a boiler automat with a status
+  of its own (WTC-OB, WTC-A 12.00 / 03.15) are both present and ebusd lists the manager's status
+  `ka/Status` (definitions 3.2.0 and later): the bridge reads `ka/Status` and not the automat's
+  `Status`. `false` on any other bus, and where ebusd runs files before 3.2.0 (neither is read
+  there). See "Who decodes the status broadcast from f1". A bridge before 0.4.0 has no key.
 - `health.ok`: what `bridge/state` shows as `online`. When `false`, `health.reason` is one of:
 
   | `reason` | Meaning |
@@ -529,9 +535,46 @@ only when none is loaded.
 | No manager, another boiler | `KaStatus` | – |
 | System manager and a WTC-A 12.00 / 03.15 or a WTC-OB | none | `ka/Status` (ebusd does not load it), the automat's `Status` (the manager's status with the boiler's meaning), `KaStatus` |
 
-The last combination is not established (no installation of that kind is on record): the bridge
-logs a warning, reads no status broadcast there, and takes these messages out of the states an
-earlier run left retained. The manager's other values and the automat's other values are read.
+The last combination, with definitions before 3.2.0, is not established (no installation of that
+kind is on record): the bridge logs a warning, reads no status broadcast there, and takes these
+messages out of the states an earlier run left retained. The manager's other values and the
+automat's other values are read.
+
+#### With the definitions 3.2 and later
+
+**The manager's status next to any automat.** From 3.2.0 `ka/Status` is defined in ebusd's
+broadcast file, available where a Kromschröder device answered the scan at 15, and ebusd decodes
+the manager's broadcast with it next to a WTC-OB or a WTC-A too (it prints its circuit `Ka`; its
+commands take `-c ka`). From 0.4.0 the bridge asks ebusd (`find -f -c ka`) whether it lists
+`ka/Status` there, and does not go by the version of the metadata: an external ebusd may run older
+files.
+
+| Installation | Read and published | Not read, not described |
+|---|---|---|
+| System manager and a WTC-A 12.00 / 03.15 or a WTC-OB, ebusd lists `ka/Status` (`manager_status` true) | `ka/Status` | the automat's `Status` (ebusd leaves it empty), `KaStatus` |
+| The same, ebusd on files before 3.2.0 | none, as above | `ka/Status`, the automat's `Status`, `KaStatus` |
+
+A retained `Status` of the automat is taken out at the start. The topic stays `ka/state`.
+
+**Two names of the oil boiler WTC-OB change**, both with `renamed_from` (same registers, units and
+values):
+
+| Topic | Up to 3.1.2 | From 3.2.0 |
+|---|---|---|
+| `ob/state` | `SensorValues.systempressure` | `SensorValues.waterpressure` |
+| `ob/state` | `SystemPressureMin` | `WaterPressureMin` |
+
+A retained `ob/state` of an earlier run holding the former names is republished without them at
+the start; the values come under the new names with the next reading. With an external ebusd still
+on 3.1.x the bridge reads `SystemPressureMin` there and publishes it as `WaterPressureMin`, and reads
+`SensorValues` by position. An MQTT client that names the former keys is to be edited.
+
+**3.2.1**: `DeCoupleMinTemp` of the system manager is 8.0 to 78.0 °C (0 to 50 before), step 0.5,
+heating engineer level, guarded and described with that range; `Inputs` and `Outputs` of `bc1` and
+`bc2` (the input and output bits of the gas boiler: air pressure switch, flame; gas valves,
+ignition, MFA1) are diagnostics polled `on_demand`, read as the other messages of that class (the
+pass of the settings, and `refresh` of `bridge/config/set`). The other bits are `skip` and not
+published.
 
 ### `weishaupt/<circuit>/program/<program_id>` (retained)
 

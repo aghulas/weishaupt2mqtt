@@ -14,6 +14,7 @@ import json
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -59,6 +60,10 @@ def write_definitions(circuit: str) -> list[Definition]:
     ]
 
 
+def _before_3_2(version: str) -> bool:
+    return tuple(int(part) for part in version.split(".")[:2]) < (3, 2)
+
+
 class Ebusd3(FixtureEbusd):
     """The simulated ebusd of `test_oil_boiler`, with the passive readings of the fixtures (the last one recorded
     for the installation), the write definitions above, and the run-time checksum (`probe_write`)."""
@@ -84,7 +89,14 @@ class Ebusd3(FixtureEbusd):
     async def definitions(self, circuit: str, write: bool = False) -> list[Definition]:
         if write:
             return write_definitions(circuit) if circuit in self.circuits else []
-        return await super().definitions(circuit)
+        found = await super().definitions(circuit)
+        if circuit == "ka" and self.circuits & {"ob", "ga12", "ga315"}:
+            if _before_3_2(self.model.version):
+                # ebusd loads the automat's file first and refuses `ka/Status` (same source, target and ID)
+                return [d for d in found if d.name != "Status"]
+            # 3.2.0 and later: `ka/Status` comes from the broadcast file, its circuit printed as written there
+            return [replace(d, circuit="Ka") if d.name == "Status" else d for d in found]
+        return found
 
     async def probe_write(self, telegram: str) -> str:
         self.probes.append(telegram)

@@ -475,7 +475,7 @@ Watch the time shown on a room unit after the first use.
 
 ## Definitions 3.x
 
-The bridge 0.2.1 reads the definitions 2.x and 3.x, 3.1.0 included. Of 3.x, load 3.0.1 or later:
+The bridge 0.4.0 reads the definitions 2.x and 3.x, 3.2.1 included (0.2.1: up to 3.1.x). Of 3.x, load 3.0.1 or later:
 3.0.0 is a pre-release with the same ebusd files, and 3.0.1 adds German and Dutch to the labels (`languages`
 `en`, `fr`, `de`, `nl`). The names the bridge gives the regulations of the descriptor have the same
 four languages. 3.0.1 also describes the heating curve of the room units (`curve_formulas`,
@@ -501,11 +501,19 @@ With 3.1.0 byte 6 of the boiler status is `storagetemp`, a storage tank temperat
 is a heating engineer level setting (the contract has the detail, *With the definitions 3.1 and
 later*).
 
+With 3.2.0 two names of the oil boiler WTC-OB change: `SensorValues.systempressure` is
+`SensorValues.waterpressure`, `SystemPressureMin` is `WaterPressureMin` (on `ob/state`). And under a
+system manager with a WTC-OB or a WTC-A, ebusd decodes the manager's status as `ka/Status` from
+3.2.0: the bridge 0.4.0 reads it there (`manager_status` of `bridge/info`) and not the automat's
+`Status`. With 3.2.1 `ka/DeCoupleMinTemp` is 8 to 78 °C, and the gas boilers' `Inputs` and
+`Outputs` are read on demand (the contract has the detail, *With the definitions 3.2 and later*).
+A bridge before 0.4.0 must not be given the metadata 3.2: it names neither case.
+
 A retained `<circuit>/state` left by an earlier version is republished at start without the keys
-under former names (the holiday years, the four fields of the manager's status, `broadcast/KaStatus`
+under former names (the oil boiler's two pressures of 3.2.0, the holiday years, the four fields of the manager's status, `broadcast/KaStatus`
 where it is taken over); every other key stays, and a device that does not answer keeps its state as
 it was. With the Home Assistant integration, use a version that reads the definitions 3.x (2.0.0 or
-later) together with this bridge and these definitions.
+later; for 3.2, 2.3.0 or later) together with this bridge and these definitions.
 
 An external ebusd still on 2.x definitions keeps working for reads: the bridge reads a renamed
 message by its former name, and the manager's status from `broadcast/KaStatus`. **On an oil boiler

@@ -64,6 +64,11 @@ TAKEN_OVER_UNDER_MANAGER = ("ka/Status", "broadcast/KaStatus", KASTATUS_FIELDS_U
 # one of them: on a bus with the manager and such an automat it loads the automat's file first and refuses
 # `ka/Status` (the last message of `15.w.ka` from 3.1; up to 3.0.2 the manager's file stopped there). The manager's
 # status then comes as the automat's message, with the boiler's meaning: neither is read (`Model.superseded`).
+# From the definitions 3.2.0 `ka/Status` is a message of the broadcast file, which ebusd reads before any scan file,
+# available where a Kromschroeder device answered the scan at 15 ("proposal B"): ebusd lists it next to the automat's
+# `Status` and decodes the manager's broadcast with it, the automat's `Status` staying empty. The bridge knows which
+# case it is from ebusd (`find -f -c ka` lists `Status` or not), not from the version of the metadata: an external
+# ebusd may run older files than the metadata (`manager_status` of `Model.superseded`).
 OWN_STATUS_UNDER_MANAGER = ("ka/Status", ("ob/Status", "ga12/Status", "ga315/Status"))
 
 ON_OFF = {"0": "off", "1": "on"}
@@ -413,36 +418,45 @@ class Model:
             return key
         return next((m.key for m in self.messages.values() if m.renamed_from == key), None)
 
-    def superseded(self, circuits: set[str] | list[str]) -> set[str]:
+    def superseded(self, circuits: set[str] | list[str], manager_status: bool = False) -> set[str]:
         """The status messages not read on this installation. The broadcast messages ebusd leaves empty
         (`SUPERSEDED`): those another message of the metadata takes over, on a circuit that is there. And under a
-        system manager with a boiler automat that has a status of its own (`OWN_STATUS_UNDER_MANAGER`): ebusd
-        refuses `ka/Status` and gives the manager's status to the automat's message, decoded with the boiler's
-        meaning; neither is the state of its device. Empty with metadata before 3.0.0, which has none of these
-        messages."""
+        system manager with a boiler automat that has a status of its own (`OWN_STATUS_UNDER_MANAGER`): with
+        `manager_status` (ebusd lists `ka/Status` there, definitions 3.2.0 and later) the automat's status, which
+        ebusd leaves empty; without it (definitions before 3.2.0) ebusd refuses `ka/Status` and gives the
+        manager's status to the automat's message, decoded with the boiler's meaning, and neither is the state of
+        its device. Empty with metadata before 3.0.0, which has none of these messages."""
         present = set(circuits)
         out = {key for key, takers in SUPERSEDED.items() if key in self.messages
                and any(t in self.messages and self.messages[t].circuit in present for t in takers)}
-        return out | self.status_not_established(present)
+        both = self._own_status_under_manager(present)
+        return out | (both - {OWN_STATUS_UNDER_MANAGER[0]} if manager_status else both)
 
-    def status_not_established(self, circuits: set[str] | list[str]) -> set[str]:
+    def status_not_established(self, circuits: set[str] | list[str], manager_status: bool = False) -> set[str]:
         """`ka/Status` and the status of a boiler automat (`OWN_STATUS_UNDER_MANAGER`) where both circuits are
-        there: no installation of that kind is on record, and ebusd keeps one message for the telegram of both."""
-        present = set(circuits)
+        there and ebusd does not list `ka/Status` (`manager_status` false, definitions before 3.2.0): no
+        installation of that kind is on record, and ebusd keeps one message for the telegram of both. Empty where
+        ebusd lists `ka/Status`: it decodes the manager's broadcast as the manager's status."""
+        return set() if manager_status else self._own_status_under_manager(set(circuits))
+
+    def _own_status_under_manager(self, present: set[str]) -> set[str]:
+        """`ka/Status` and the statuses of the boiler automats of `OWN_STATUS_UNDER_MANAGER` where the manager and
+        such an automat are both there; empty otherwise."""
         manager, automats = OWN_STATUS_UNDER_MANAGER
         if manager not in self.messages or self.messages[manager].circuit not in present:
             return set()
         theirs = {k for k in automats if k in self.messages and self.messages[k].circuit in present}
         return theirs | {manager} if theirs else set()
 
-    def former_names(self, circuit: str, state: dict[str, Any], circuits: set[str] | list[str]) -> list[str]:
+    def former_names(self, circuit: str, state: dict[str, Any], circuits: set[str] | list[str],
+                     manager_status: bool = False) -> list[str]:
         """The keys of a `<circuit>/state` object (`Message`, or `Message.field`) that hold a value under a name the
         metadata no longer gives it: a message renamed (`renamed_from`), a field renamed (`renamed_from`, and the
         four `ka/Status` fields `KASTATUS_FIELDS_UNDER_MANAGER` names), a broadcast message another one takes over
         on this installation (`superseded`). Every other key is left alone, a message the metadata no longer knows
         included: only what this metadata publishes under another name is named."""
         out: list[str] = []
-        superseded = self.superseded(circuits)
+        superseded = self.superseded(circuits, manager_status)
         for name, value in state.items():
             key = f"{circuit}/{name}"
             if key in superseded or (key not in self.messages and self.current_key(key) is not None):
