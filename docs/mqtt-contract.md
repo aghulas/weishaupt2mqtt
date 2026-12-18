@@ -601,6 +601,18 @@ is refused `read_only`, and the descriptor describes the device with no regulati
 From 0.4.3 the boilers' `BurnerServiceHours` (a counter with no polling class too) is read every
 hour and published on `bc1/state`, `bc2/state`…; up to 0.4.2 it was never read.
 
+#### With the definitions 3.5 and later
+
+**`HcMode` of the heating modules** (`em1`…`em8`, passive `50 14`): the room unit's part is read one
+byte later. `supplyhcsettemp` is in whole degrees and 1/256 (three decimals, e.g. `49.301`),
+`roomtemp` in signed whole degrees; a room unit without a sensor sends exactly -100, published as
+`null` (`absent_below` -50 as before). Same keys in `<em>/state` as with 3.4. An ebusd running
+other definitions than the metadata's differs on `HcMode`, which is then not used.
+
+**Two settings of the automat 03.15** (`ga315`, menu `specialist`), read with the settings and never
+written: `InstallerParameters2` (`outsidetempcorrection`, K, P20) and `InstallerParameters3`
+(`supplymintemp`, °C, P30), on `ga315/state`. A command is refused `read_only`.
+
 ### `weishaupt/<circuit>/program/<program_id>` (retained)
 
 Weekly schedule aggregated from the 21 slot registers (3 slots × 7 days, `"1"` = Monday … `"7"` =
