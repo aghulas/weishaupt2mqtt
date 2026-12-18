@@ -504,7 +504,7 @@ def _parameter(model: Model, message: Message, config: Config, specs: dict[str, 
     out["kind"] = message.kind
     # One value: `key` points at it. Several: `key` points at the object that holds them, each field at its own.
     out["read"] = {"topic": f"{base}/{message.circuit}/state", "key": pointer(message.name)}
-    period, age = reading_period(config, message.poll), max_age(config, message.poll)
+    period, age = reading_period(config, message.reading_class), max_age(config, message.reading_class)
     if period is not None:
         out["read"]["cadence_s"] = _number(period)
     if age is not None:
@@ -529,7 +529,7 @@ def _published(message: Message) -> bool:
     the slots of a program, not the slots of a fault memory, and only a message with a reading class that ebusd
     can read or hear (the date and time broadcast is written only)."""
     return (message.kind != "program_slot" and message.family != "fault_history"
-            and message.poll in INTERVALS and (message.read or message.passive)
+            and message.reading_class in INTERVALS and (message.read or message.passive)
             and any(fld.shown for fld in message.fields))
 
 

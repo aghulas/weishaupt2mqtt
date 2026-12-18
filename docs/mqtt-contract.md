@@ -585,6 +585,22 @@ ignition, MFA1) are diagnostics polled `on_demand`, read as the other messages o
 pass of the settings, and `refresh` of `bridge/config/set`). The other bits are `skip` and not
 published.
 
+#### With the definitions 3.4 and later
+
+**The WRSol 2.0 solar controller** (device `solar`, type `solar`, circuit `sol` at 15, file
+`tem/15..sol.SW2522`: manufacturer TEM, software 2522, any device ID). A system manager answers at
+15 too; the file ebusd loaded there decides which device is present, and a bus has one or the other.
+
+| Topic | Values | Read |
+|---|---|---|
+| `sol/state` | `BufferTopTemp`, `BufferBottomTemp`, `CollectorTemp`, `CollectorMaxTemp` (°C) | every minute (`cyclic`) |
+| `sol/state` | `YieldPartial` (kWh), `YieldTotal` (MWh), `CollectorPumpHours` (h) | every hour: counters with no polling class, from 0.4.3 |
+
+Nothing is written: no value has write conditions, a command on `sol/set` or `sol/installer/set`
+is refused `read_only`, and the descriptor describes the device with no regulation and no write.
+From 0.4.3 the boilers' `BurnerServiceHours` (a counter with no polling class too) is read every
+hour and published on `bc1/state`, `bc2/state`…; up to 0.4.2 it was never read.
+
 ### `weishaupt/<circuit>/program/<program_id>` (retained)
 
 Weekly schedule aggregated from the 21 slot registers (3 slots × 7 days, `"1"` = Monday … `"7"` =

@@ -480,7 +480,7 @@ Watch the time shown on a room unit after the first use.
 
 ## Definitions 3.x
 
-The bridge 0.4.2 reads the definitions 2.x and 3.x, 3.3.0 included (0.2.1: up to 3.1.x). Of 3.x, load 3.0.1 or later:
+The bridge 0.4.3 reads the definitions 2.x and 3.x, 3.4.0 included (0.2.1: up to 3.1.x). Of 3.x, load 3.0.1 or later:
 3.0.0 is a pre-release with the same ebusd files, and 3.0.1 adds German and Dutch to the labels (`languages`
 `en`, `fr`, `de`, `nl`). The names the bridge gives the regulations of the descriptor have the same
 four languages. 3.0.1 also describes the heating curve of the room units (`curve_formulas`,
@@ -520,6 +520,13 @@ The bridge reads them by their device type, as the others: `boiler3`, `boiler4`,
 `module8` in the descriptor, never a write to `bc3` or `bc4`. From 0.4.2 the cascade of the
 descriptor watches the flow and return temperatures of every boiler that answers; the manager
 itself reports the status and load of the first two only (`ka/Boiler1…`, `ka/Boiler2…`).
+
+With 3.4.0 the WRSol 2.0 solar controller is read (file `tem/15..sol.SW2522`, circuit `sol` at 15,
+device `solar`): buffer top and bottom, collector and its daily maximum every minute, partial and
+total yield and the collector pump hours every hour, on `weishaupt/sol/state`. It has no write and
+no regulation in the descriptor. A system manager is at 15 too: the file ebusd loaded there decides
+which device is present. From 0.4.3 a counter the definitions give no polling class (these three,
+and the boilers' `BurnerServiceHours`) is read with the settings; up to 0.4.2 it was never read.
 
 A retained `<circuit>/state` left by an earlier version is republished at start without the keys
 under former names (the oil boiler's two pressures of 3.2.0, the holiday years, the four fields of the manager's status, `broadcast/KaStatus`
