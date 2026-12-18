@@ -4,6 +4,21 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## Unreleased
+
+No change to what the bridge publishes.
+
+- **Level 3 of the regulation descriptor, the remaining 23 explained.** On a real bus with the
+  definitions 3.4.0, the descriptor reaches level 2 and lacks a manual code on 23 settings of the
+  manager, its direct circuit, the two modules and the three room units. The bridge carries every
+  code of the metadata and adds none: these 23 are what the definitions leave without a code. 19
+  are listed open in the metadata (a code is expected, but no screen of the room unit has shown it,
+  or the candidate number does not fit), 4 are numbered in no menu of the manuals. The definitions
+  3.5.0 settle none of them. The list and the reason of each are now in
+  `docs/regulation-descriptor.md`, "Level".
+- A test holds it on the metadata of 3.4.0: level 3 lacks exactly these 23, each either open in the
+  metadata or one of the four with no number, and every code the metadata gives is carried.
+
 ## 0.4.3 (2026-12-18)
 
 Ready for the definitions 3.4.0: **the WRSol 2.0 solar controller**. The add-on bundles 3.4.0 with it.

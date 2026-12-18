@@ -569,7 +569,31 @@ of each boiler): the bridge carries `unit: null` (unknown) rather than make one 
 and `null` fails level 2. Without the boilers the document reaches level 2. Level 3 lacks `vendor_codes` on the
 settings the definitions give no code: 155 parameters with the definitions 1.3.1, where only the parameters of the
 boilers carry theirs (152 of the 162 of kind `setting`, and the three `HcMode`, for the limits a module reports);
-23 with the definitions 2.0.0. `factory_value` is given nowhere.
+23 with the definitions 2.0.0, and still 23 with 3.4.0 on a cascade with three heating circuits (the manager,
+its own circuit, two modules, three room units); 3.5.0 gives none of them a code. The bridge carries every code of the metadata and adds
+none; those 23 are what the definitions leave without a code, so a release of the definitions is what lowers the
+count:
+
+- 19 are listed in `open.vendor_codes` of the metadata: a code is expected but not established.
+  - 13 settings of a circuit whose screen was not read on the room unit: `DHWLoadingPriority`, `SupplyMaxTemp`
+    and `BoilerMCBoostTemp` of `fs1`; `DHWLoadingPriority`, `SupplyMaxTemp` and `SupplyMinTemp` of `fs2`;
+    `SupplyMaxTemp` and `SupplyMinTemp` of `em2`; `HeatingCircuitType`, `GradientCurve` and
+    `SummerWinterChangeOverTemp` of `fs3`; `GradientCurve` and `SummerWinterChangeOverTemp` of `em3`. The manual
+    of the room unit and module (83277504, 3/2012-10, pp. 32, 36–38) prints a number for each (P423, P422, P424;
+    P463, P462, P461; P313, P117, P119), but a room unit read on site shows the user-level settings of its second
+    circuit one number off the manual, so the definitions publish a number only once a screen has shown it.
+  - `OperatingMode` of `fs1`, `fs2`, `fs3`, `em2`, `em3`: candidate P111 (*Mode Fct Chauf*), whose tie to the
+    register is not established.
+  - `ka/DHWLoadingPriority`: the number the study pointed at (571) is another setting. The manual of the system
+    manager (83258404, 1/2013-04, p. 99) has the hot-water priority set on the room unit (*Service ECS*), not on
+    the manager.
+- 4 are numbered in no menu of the manuals: `em1/BoilerMCBoostTemp` (the direct circuit has no mixer), and the
+  mode telegram `HcMode` of `em1`, `em2` and `em3`, whose fields of kind `setting` are the flow limits and the boost
+  a module reports, not settings of their own.
+
+The format has no way to say that a code is expected but not established: a code with a doubt written in its
+`source` would count for level 3 and be shown as a code, so these stay absent. `factory_value` is given nowhere:
+the metadata of the definitions has no factory values, although the manuals print most of them.
 
 **Settings.** The descriptor carries 195 values of kind `setting` (162 parameters, and the fields of kind
 `setting` of the parameters of several values). `bridge/metadata` has 198: the three more are the fields of the

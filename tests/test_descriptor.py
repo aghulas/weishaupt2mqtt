@@ -43,6 +43,13 @@ SCHEMA_FILE = DOCS / "regulation-descriptor.schema.json"
 SPECIFICATION = DOCS / "regulation-descriptor.md"
 METADATA_2 = HERE / "data" / "metadata-2.0.0.json"
 METADATA_2_2 = HERE / "data" / "metadata-2.2.0.json"  # the metadata file of the release weishaupt-2.2.0
+METADATA_3_4 = HERE / "data" / "metadata-3.4.0.json"  # the metadata file of the release weishaupt-3.4.0
+# The settings of the nine circuits below that the definitions 3.4.0 give no manual code and do not list in
+# `open.vendor_codes` either: no menu of the manuals numbers them (evidence `vendor-codes.md` of the definitions,
+# "No number in any menu" and "Left open"). The direct circuit of the system manager has no mixer, so no boost;
+# `HcMode` is the mode telegram of a module, whose fields of kind `setting` are the flow limits and the boost it
+# reports, not a setting of its own.
+NO_MANUAL_NUMBER = ("em1/BoilerMCBoostTemp", "em1/HcMode", "em2/HcMode", "em3/HcMode")
 # The circuits of the definitions and the address their device answers at.
 ADDRESSES = {"bc1": "08", "bc2": "18", "ka": "15", "em1": "50", "em2": "51", "em3": "52",
              "fs1": "35", "fs2": "75", "fs3": "f5"}
@@ -1007,6 +1014,35 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((len(values), len(coded)), (200, 171))
         self.assertEqual(len(problems[3]), 23)
         self.assertTrue(all(problem.endswith(": no vendor_code") for problem in problems[3]))
+
+    async def test_level_3_lacks_only_what_the_definitions_leave_open(self) -> None:
+        """With the definitions 3.4.0 and every device of a cascade with three heating circuits on the bus, level 3
+        lacks the code of 23 settings, and of no other value. The bridge takes every code from the metadata and
+        adds none: 19 of the 23 are listed in `open.vendor_codes` of the metadata (a code is expected, not
+        established: a screen was not read, or the manual's number does not fit), the 4 others are numbered in no
+        menu of the manuals (`NO_MANUAL_NUMBER`). A release of the definitions that settles one of them is what
+        moves this list."""
+        _, _, engine, _ = await self._bridge(metadata_path=METADATA_3_4)
+        document = json.loads(json.dumps(engine.descriptor()))
+        self.assertEqual(document["bridge"]["content_version"], "3.4.0")
+        problems = level_problems(document)
+        self.assertEqual((_schema_errors(document), problems[1], problems[2]), ([], [], []))
+        lacking = [problem.removesuffix(": no vendor_code") for problem in problems[3]]
+        self.assertEqual(len(lacking), 23)
+        self.assertTrue(all(problem.endswith(": no vendor_code") for problem in problems[3]))
+        left_open = set(engine.raw_metadata["open"]["vendor_codes"])
+        self.assertEqual(sorted(key for key in lacking if key not in left_open), sorted(NO_MANUAL_NUMBER))
+        self.assertEqual(len([key for key in lacking if key in left_open]), 19)
+        # the circuits of the 23: the manager, its own circuit, the two modules and the three room units
+        self.assertEqual(Counter(key.split("/")[0] for key in lacking),
+                         {"ka": 1, "em1": 2, "em2": 4, "em3": 4, "fs1": 4, "fs2": 4, "fs3": 4})
+        # every code the metadata gives a published parameter is carried as it is (a message the metadata gives no
+        # code may still carry the one written at the end of its label, `(P12)`)
+        messages = engine.raw_metadata["messages"]
+        for key, parameter in document["parameters"].items():
+            if messages.get(key, {}).get("vendor_codes"):
+                self.assertEqual([c["code"] for c in parameter["vendor_codes"]],
+                                 [c["code"] for c in messages[key]["vendor_codes"]], key)
 
     def _metadata_with_boiler_units(self) -> Path:
         """The 2.0.0 metadata carrying the six boiler units as the definitions 2.2.0 write them (`BOILER_UNITS`),
