@@ -4,8 +4,26 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
-## Unreleased
+## 0.4.5 (Unreleased)
 
+Ready for the definitions 3.7.0, and the installation report's list 2. The add-on bundles 3.7.0 with
+it.
+
+- **The WRSol under its new circuit.** The definitions 3.7.0 name the WRSol's circuit `wrsol` (files
+  `tem/15..wrsol.SW2522`, and `tem/fc..wrsol.SW2422` for the WRSol 2.40 at `fc`), and its tank
+  temperatures `StorageTopTemp` / `StorageBottomTemp` (sensors TSO / TSU) where 3.4 to 3.6 had
+  `BufferTopTemp` / `BufferBottomTemp`. The values move from `sol/state` to `wrsol/state`; the
+  other five keep their names. Every message carries `renamed_from`, which the Home Assistant
+  integration follows: its entities keep their history. At start the bridge clears a retained
+  `sol/state` of an earlier run (an empty retained payload) once all of it is under `wrsol`,
+  rather than republishing it with its time alone. Run the bridge with the definitions it ships
+  with: beside an ebusd still on 3.6 or older the WRSol is not set up.
+- **Five settings of the WTC-A automats, read only.** `ga12/InstallerParameters2` (P34, P11,
+  P43) and `InstallerParameters3` (P36 to P38), `ga315/InstallerParameters0` (P31),
+  `InstallerParameters4` (P41) and `InstallerParameters5` (P36, P37): read with the settings,
+  published on `ga12/state` / `ga315/state`, refused `read_only`.
+- **Operating mode 20.** `OperatingMode` of the room units and heating modules may read
+  `BoilerStandby`.
 - **Installation report, list 2: the WRSol 2.0 reads.** The report's list (`report_core.py`, the
   same file as the companion's) asks a WRSol 2.0 at 15 for 26 memory reads instead of 4: the seven
   registers of its file (read through the definitions), the values still being identified (pump
@@ -17,6 +35,10 @@ release. What a published version does differently from the contract is kept in
   once, on demand: two to four minutes, while the reading loop waits.
 - **`list_fingerprint`** in the report: a hash of the list, which the companion compares with its
   own copy's. Both repositories pin it for each list version in their tests.
+- Tests on the metadata and fixtures of weishaupt-3.7.0 (checked against `sha256sums-3.7.0.txt`),
+  among them the upgrade from 3.5.0 on the bench installation with a WRSol: the values of
+  `sol/state` are on `wrsol/state` under the new names, `sol/state` is cleared, the other
+  circuits keep their topics.
 
 ## 0.4.4 (2026-12-18)
 

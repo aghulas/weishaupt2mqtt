@@ -279,6 +279,13 @@ class MqttBridge:
             else:
                 state.pop(message, None)
         _LOGGER.info("Retained %s/state of an earlier run: former names taken out: %s", circuit, ", ".join(stale))
+        if not [k for k in state if not k.startswith("_")] and not any(
+                m.circuit == circuit for m in self.engine.model.messages.values()):
+            # a circuit the metadata no longer has (definitions 3.7.0: `sol` became `wrsol`), every value of it under
+            # its new name: the retained topic is cleared rather than left with its time alone
+            _LOGGER.info("Retained %s/state of an earlier run: the circuit is renamed, topic cleared", circuit)
+            await self.pub.publish(self.topic(f"{circuit}/state"), "", retain=True, qos=0)
+            return
         await self.pub.publish(self.topic(f"{circuit}/state"), json.dumps(state, ensure_ascii=False), retain=True, qos=0)
 
     async def _retained_state(self, circuit: str, raw_payload: str | bytes) -> None:

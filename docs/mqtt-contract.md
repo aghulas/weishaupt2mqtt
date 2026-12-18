@@ -616,6 +616,31 @@ publishes its own decoding under these keys, so both must be of the same release
 written: `InstallerParameters2` (`outsidetempcorrection`, K, P20) and `InstallerParameters3`
 (`supplymintemp`, °C, P30), on `ga315/state`. A command is refused `read_only`.
 
+#### With the definitions 3.7 and later
+
+**The WRSol's circuit is `wrsol`** (files `tem/15..wrsol.SW2522`, and `tem/fc..wrsol.SW2422` for the
+WRSol 2.40 at `fc`), and the two tank temperatures are renamed after the vendor's sensors TSO / TSU:
+
+| Up to 3.6 (`sol/state`) | From 3.7 (`wrsol/state`) |
+|---|---|
+| `BufferTopTemp`, `BufferBottomTemp` | `StorageTopTemp`, `StorageBottomTemp` |
+| `CollectorTemp`, `CollectorMaxTemp`, `YieldPartial`, `YieldTotal`, `CollectorPumpHours` | the same names |
+
+Every message carries `renamed_from` in `bridge/metadata` (`sol/BufferTopTemp`…). From 0.4.5 a
+retained `sol/state` of an earlier run is cleared at start (an empty retained payload) once the
+WRSol's values are all under the new circuit. The bridge and ebusd must run the same release: a
+bridge on 3.7 beside an ebusd on 3.6 or older finds no `wrsol` file and does not set the WRSol up.
+
+**Five settings of the WTC-A automats**, menu `specialist`, read with the settings and never
+written (a command is refused `read_only`): `ga12/InstallerParameters2` (`burnerblockingtime` min
+P34, `gastype` P11, `pumploadmax` % P43), `ga12/InstallerParameters3` (`loadmin`, `loadmaxheating`,
+`loadmaxdhw` %, P36 to P38), `ga315/InstallerParameters0` (`supplymaxtemp` °C, P31),
+`ga315/InstallerParameters4` (`pumprunonheating` min, P41), `ga315/InstallerParameters5` (`loadmin`,
+`loadmaxheating` %, P36 and P37); each with `firstbyte`, a diagnostic of the answer.
+
+**Operating mode 20**: `OperatingMode` of the room units and heating modules may read
+`BoilerStandby` (20).
+
 ### `weishaupt/<circuit>/program/<program_id>` (retained)
 
 Weekly schedule aggregated from the 21 slot registers (3 slots × 7 days, `"1"` = Monday … `"7"` =
