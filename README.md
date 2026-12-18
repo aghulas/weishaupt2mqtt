@@ -480,7 +480,7 @@ Watch the time shown on a room unit after the first use.
 
 ## Definitions 3.x
 
-The bridge 0.4.3 reads the definitions 2.x and 3.x, 3.4.0 included (0.2.1: up to 3.1.x). Of 3.x, load 3.0.1 or later:
+The bridge 0.4.4 reads the definitions 2.x and 3.x, 3.5.0 included (0.2.1: up to 3.1.x). Of 3.x, load 3.0.1 or later:
 3.0.0 is a pre-release with the same ebusd files, and 3.0.1 adds German and Dutch to the labels (`languages`
 `en`, `fr`, `de`, `nl`). The names the bridge gives the regulations of the descriptor have the same
 four languages. 3.0.1 also describes the heating curve of the room units (`curve_formulas`,
@@ -527,6 +527,13 @@ total yield and the collector pump hours every hour, on `weishaupt/sol/state`. I
 no regulation in the descriptor. A system manager is at 15 too: the file ebusd loaded there decides
 which device is present. From 0.4.3 a counter the definitions give no polling class (these three,
 and the boilers' `BurnerServiceHours`) is read with the settings; up to 0.4.2 it was never read.
+
+With 3.5.0 the heating modules' `HcMode` is read with its corrected layout: `supplyhcsettemp` in
+whole degrees and 1/256, `roomtemp` in whole degrees (-100, published as `null`, when the room unit
+has no sensor). The keys are the same; the values shift slightly. Run the bridge with the
+definitions it ships with: across 3.4 and 3.5, `HcMode` differs and is not used. 3.5.0 also adds two
+read-only settings of the automat 03.15, `ga315/InstallerParameters2` (P20) and
+`InstallerParameters3` (P30).
 
 A retained `<circuit>/state` left by an earlier version is republished at start without the keys
 under former names (the oil boiler's two pressures of 3.2.0, the holiday years, the four fields of the manager's status, `broadcast/KaStatus`

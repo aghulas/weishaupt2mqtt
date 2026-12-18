@@ -4,6 +4,28 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.4.4 (Unreleased)
+
+Ready for the definitions 3.5.0. The add-on bundles 3.5.0 with it. No change to the bridge's code.
+
+- **The heating modules' `HcMode` with its corrected layout.** The definitions 3.5.0 read the
+  room unit's part of `em1`…`em8/HcMode` one byte later: `supplyhcsettemp` (the requested flow
+  setpoint) in whole degrees and 1/256, `roomtemp` in signed whole degrees. The field names are
+  the same, so `<em>/state` keeps its keys; the values shift slightly: the setpoint gains a
+  fraction (49.301 where 3.4 gave 49), the room temperature becomes a whole number (27). A room
+  unit without a sensor now sends exactly -100, still published as `null` (`absent_below`).
+  The bridge compares the definitions ebusd loaded with its metadata message by message: an
+  ebusd on 3.4 and the 3.5 metadata (or the reverse) differ on `HcMode`, which is then not
+  used. The bridge and the definitions it runs with go together, as the add-on ships them.
+- **Two more settings of the WTC 25-A automat 03.15, read only.** `ga315/InstallerParameters2`
+  (P20, outside sensor correction) and `ga315/InstallerParameters3` (P30, minimum flow
+  temperature), read from the automat's EEPROM with the other settings (every hour by default)
+  and published on `ga315/state`. The definitions give them no write: a command is refused
+  `read_only` and the descriptor opens no write path.
+- `bridge/metadata`: 1.71 MB on the largest installation (four boilers under a system manager),
+  1.37 MB on the reference one, 0.67 MB with the WRSol, on 3.5.0.
+- Tests on the metadata and fixtures of weishaupt-3.5.0 (checked against `sha256sums-3.5.0.txt`).
+
 ## 0.4.3 (2026-12-18)
 
 Ready for the definitions 3.4.0: **the WRSol 2.0 solar controller**. The add-on bundles 3.4.0 with it.
