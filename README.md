@@ -35,8 +35,8 @@ the manufacturer for an installation changed this way. Writes are off until you 
 
 ## What you need
 
-- An eBUS adapter on the bus of the WCM controllers, reachable **over the network** (the Home
-  Assistant add-on passes no serial device to the container; see [Known limits](#known-limits)).
+- An eBUS adapter on the bus of the WCM controllers, on the network or, from the add-on 0.5.0, on
+  USB (a USB adapter was not tried on a bus; see [Known limits](#known-limits)).
 - An MQTT broker (in Home Assistant: the **Mosquitto broker** add-on and the MQTT integration).
 - No other ebusd on the same adapter: stop an ebusd add-on or service that uses it. Running two
   was not tried.
@@ -49,8 +49,11 @@ the manufacturer for an installation changed this way. Writes are off until you 
 
 The add-on is published from the branch `weishaupt` of
 [aghulas/ha-addons](https://github.com/aghulas/ha-addons/tree/weishaupt), folder `weishaupt2mqtt`
-(a copy of this repository at the same version). The folder `addon/` of this repository is not the
-published add-on.
+(a copy of this repository's `src/` and `pyproject.toml`, from the tag of the bridge's version).
+That folder is where the add-on is made: its `config.yaml`, `DOCS.md`, `CHANGELOG.md` and
+translations live only there. The `Dockerfile` and `docker/` of this repository are copies of the
+add-on's, for [Install with Docker](#install-with-docker). The add-on's version can differ from the
+bridge's: the add-on 0.5.1 (USB adapters, ebusd and bridge watched) bundles the bridge 0.4.6 and the definitions 3.8.0.
 
 1. *Settings → Add-ons → Add-on store → ⋮ → Repositories*, add
    `https://github.com/aghulas/ha-addons#weishaupt`. The `#weishaupt` selects the branch and is for
@@ -60,16 +63,21 @@ published add-on.
    machine, which downloads the ebusd executable and the definitions from their GitHub releases
    (each checked against a SHA-256) and takes several minutes.
 3. On the **Configuration** tab set `ebus_device` to your adapter, as ebusd writes a device
-   (`ens:<address>:9999` for an enhanced-protocol network adapter). Leave the rest as it is for a
-   first start: with the Mosquitto add-on, the broker address and credentials are found by
-   themselves.
+   (`ens:<address>:9999` for an enhanced-protocol network adapter, `enh:/dev/serial/by-id/…` for
+   an enhanced USB adapter), or pick a USB adapter in `ebus_usb_device` (enhanced protocol by
+   default, `ebus_usb_protocol`). Leave the
+   rest as it is for a first start: with the Mosquitto add-on, the broker address and credentials
+   are found by themselves. Turn the add-on's **Watchdog** on: from 0.5.0 the add-on exits when
+   ebusd or the bridge does, and the watchdog starts it again.
 4. Start the add-on and open its **Log** tab. See [First start](#first-start).
 
 ### Options
 
 | Option | Default | Meaning |
 |---|---|---|
-| `ebus_device` | *(empty)* | The adapter, in ebusd's `--device` form. Required unless `ebusd_external` is on: with it empty the add-on stops with `ERROR: EBUS_DEVICE is required unless EBUSD_EXTERNAL=true`. |
+| `ebus_device` | *(empty)* | The adapter, in ebusd's `--device` form (network, or USB with its protocol: `enh:/dev/serial/by-id/…`). Wins over `ebus_usb_device` when both are set. With both empty, ebusd looks for an adapter by mDNS, which most likely finds nothing from the add-on's network: from 0.5.0 the add-on tries again every minute (up to 0.4.5 it stopped with `ERROR: EBUS_DEVICE is required unless EBUSD_EXTERNAL=true`). |
+| `ebus_usb_device` | *(none)* | Add-on 0.5.0 and later: a USB or serial adapter picked from the list, used when `ebus_device` is empty. The add-on waits up to 60 s for it at start and uses its `/dev/serial/by-id/` name when it has one. Home Assistant refuses to start the add-on while the picked device is missing: for an adapter that appears late after a boot, write its path in `ebus_device` instead. |
+| `ebus_usb_protocol` | `enhanced` | Add-on 0.5.0 and later: `enhanced` (passed as `enh:<path>`) or `standard` (the bare path, ebusd's plain protocol). |
 | `ebusd_address` | `31` | ebusd's own bus address. Keep `31`: the settings proven from ebusd's own address are refused from another (`source_not_own`). |
 | `ebusd_external` | `false` | `true`: do not start the bundled ebusd; use the one at `ebusd_host`:`ebusd_port`, which must have these definitions loaded (`--scanconfig --configpath=…`). |
 | `ebusd_host`, `ebusd_port` | `127.0.0.1`, `8888` | Where ebusd answers. Leave as is with the bundled ebusd. |
@@ -101,11 +109,12 @@ docker build -t weishaupt2mqtt .
 docker run -d --name weishaupt2mqtt --restart unless-stopped -e EBUS_DEVICE=ens:<adapter-address>:9999 -e MQTT_HOST=<broker-address> weishaupt2mqtt
 ```
 
-Each add-on option is an environment variable here: `EBUS_DEVICE`, `EBUSD_ADDRESS`,
+Each add-on option is an environment variable here: `EBUS_DEVICE`, `EBUS_USB_DEVICE`,
+`EBUS_USB_PROTOCOL`, `EBUSD_ADDRESS`,
 `EBUSD_EXTERNAL`, `EBUSD_HOST`, `EBUSD_PORT`, `MQTT_HOST` (default `127.0.0.1`), `MQTT_PORT`,
 `MQTT_USERNAME`, `MQTT_PASSWORD`, `WEISHAUPT_BASE_TOPIC`, `WRITES_ENABLED`,
 `INSTALLER_WRITES_ENABLED`, `ALLOW_STOCK_EBUSD`, `MAX_WRITES_PER_HOUR`, `CLOCK_SYNC_ENABLED`,
-`ROOM_UNIT_MODULES`, `LOG_LEVEL`. Only as environment variables, in seconds: `POLL_PASSIVE_INTERVAL` (15),
+`ROOM_UNIT_MODULES`, `REPORT_RAW_READS`, `SCAN_ADDRESSES` (default `08`), `LOG_LEVEL`. Only as environment variables, in seconds: `POLL_PASSIVE_INTERVAL` (15),
 `POLL_CYCLIC_INTERVAL` (60), `POLL_PROGRAM_INTERVAL` (3600: settings, counters and programs),
 `POLL_FAULTS_INTERVAL` (3600: fault memory), `CLOCK_SYNC_INTERVAL` (1800). Give `-e MQTT_USERNAME=… -e MQTT_PASSWORD=…` where the broker asks for a login. Two
 differences from the add-on:
@@ -113,7 +122,10 @@ differences from the add-on:
 - `WEISHAUPT_STATE_FILE` is not needed. Up to 0.4.0 it named a file in which the write switches
   changed at run time were kept over a restart; from 0.4.1 they never are, and the bridge only
   takes them out of that file if it is still named.
-- A serial adapter can be passed with Docker's `--device`; that was not tried.
+- A serial adapter can be passed with Docker's `--device` and named in `EBUS_DEVICE`
+  (`enh:/dev/ttyUSB0` for the enhanced protocol); that was not tried.
+- The container exits when ebusd or the bridge does; `--restart unless-stopped` starts it again.
+  Its Docker health check asks the bundled ebusd for `info` every minute once the bridge runs.
 - A container runs in UTC unless told otherwise: give `-e TZ=<your time zone>` (for example
   `Europe/Paris`) **before any use of the clock**, or the installation would be set to UTC.
 
@@ -480,7 +492,7 @@ Watch the time shown on a room unit after the first use.
 
 ## Definitions 3.x
 
-The bridge 0.4.5 reads the definitions 2.x and 3.x, 3.7.0 included (0.2.1: up to 3.1.x). Of 3.x, load 3.0.1 or later:
+The bridge 0.4.6 reads the definitions 2.x and 3.x, 3.8.0 included (0.2.1: up to 3.1.x). Of 3.x, load 3.0.1 or later:
 3.0.0 is a pre-release with the same ebusd files, and 3.0.1 adds German and Dutch to the labels (`languages`
 `en`, `fr`, `de`, `nl`). The names the bridge gives the regulations of the descriptor have the same
 four languages. 3.0.1 also describes the heating curve of the room units (`curve_formulas`,
@@ -543,6 +555,10 @@ state on `sol/state` under the former names, read only, for the integration 2.4 
 (`ga12/InstallerParameters2` and `3`, `ga315/InstallerParameters0`, `4` and `5`), and the operating
 mode `BoilerStandby` (20) of the room units and heating modules.
 
+3.8.0 adds the WRSol's solar pump speed (`CollectorPumpSpeed`, %, on `wrsol/state`) and the oil
+automat's own warning and fault list (`wtc-ob-faults`): the descriptor's fault block of the oil boiler
+carries its codes and labels in `catalogue`, as the history's `number` names them.
+
 A retained `<circuit>/state` left by an earlier version is republished at start without the keys
 under former names (the oil boiler's two pressures of 3.2.0, the holiday years, the four fields of the manager's status, `broadcast/KaStatus`
 where it is taken over); every other key stays, and a device that does not answer keeps its state as
@@ -574,7 +590,10 @@ automat's names, so its operating phases would be published under the wrong name
   does not change it: its values simply stop moving (`"_updated"`).
 - **Settings are read once an hour** (every 5 minutes up to 0.1.3, by mistake): a change made on a
   controller shows late unless you ask for a `refresh`.
-- **Network adapters only as an add-on**; no TLS to the broker; no MQTT discovery.
+- **USB adapters not tried on a bus.** The add-on 0.5.0 passes the serial devices to the
+  container and has `ebus_usb_device`; it was run with a simulated network adapter only. mDNS
+  discovery (both device options empty) most likely finds nothing from the add-on's network.
+- No TLS to the broker; no MQTT discovery.
 - **Integration:** versions before 1.5.0 cannot create their entry with the bridge alone.
 - **Room unit 2, two copies of each circuit setting, absent sensors, the vendor's service tool:**
   the limits of the definitions apply as their release notice gives them.

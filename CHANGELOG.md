@@ -4,6 +4,26 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.4.6 (2026-12-18)
+
+Ready for the definitions 3.8.0; no change to the bridge's code. The image built from this repository
+bundles 3.8.0.
+
+- **Definitions 3.8.0** (compatible with 3.7.0): the WRSol's solar pump speed `CollectorPumpSpeed` on
+  `wrsol/state`, and the oil automat's warning and fault list `wtc-ob-faults`, which the descriptor's
+  fault block of the oil boiler now carries in `catalogue` (F30 is the flow sensor there, not what the
+  gas boilers' list says). Tests on the release's metadata and fixtures.
+- **Packaging in line with the add-on 0.5.x** (aghulas/ha-addons, branch `weishaupt`, folder
+  `weishaupt2mqtt`, which is where the add-on is made):
+
+  - `Dockerfile`: the definitions and their metadata, checked by SHA-256 (it still bundled
+    1.3.1); a Docker health check (`docker/healthcheck.sh`).
+  - `docker/run.sh`: the start-up scan of `SCAN_ADDRESSES` (add-on 0.4.2), `EBUS_USB_DEVICE` and
+    `EBUS_USB_PROTOCOL` (`enhanced` by default; the `/dev/serial/by-id/` name preferred; a wait of up
+    to 60 s for a late adapter), no device = mDNS retried every minute instead of an error, and the
+    container exits when ebusd or the bridge does.
+  - The folder `addon/`, an add-on configuration left at 0.1.0, is removed.
+
 ## 0.4.5 (2026-12-18)
 
 Ready for the definitions 3.7.0, and the installation report's list 2. The add-on bundles 3.7.0 with
