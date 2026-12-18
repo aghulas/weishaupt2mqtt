@@ -240,6 +240,19 @@ class MqttBridge:
                 retain=True,
                 qos=0,
             )
+            aliases = self.engine.model.circuit_aliases()
+            if circuit in aliases:
+                # deprecated, removed in 0.6.0: the same state under the former circuit and names, for the clients
+                # of the earlier release (definitions 3.4 to 3.6: `sol/state`, `BufferTopTemp`); read only
+                former, names = aliases[circuit]
+                self._stated.add(former)
+                self._retained.pop(former, None)
+                await self.pub.publish(
+                    self.topic(f"{former}/state"),
+                    json.dumps({names.get(k, k): v for k, v in state.items()}, ensure_ascii=False),
+                    retain=True,
+                    qos=0,
+                )
 
     async def publish_program(self, circuit: str, program_id: str) -> None:
         prog = self.engine.programs_state.get(circuit, {}).get(program_id)
@@ -267,7 +280,8 @@ class MqttBridge:
         what it holds under `HolidayStartThird`, or a `broadcast/KaStatus` that `ka/Status` or `ob/Status` takes
         over, is not shown as current next to the values under their new names."""
         state = self._retained.get(circuit)
-        if state is None or circuit in self._stated:
+        if state is None or circuit in self._stated or circuit in self.engine.alias_circuits().values():
+            # (the former circuit of one present: published again under it, `publish_circuit_state`)
             return
         stale = self.engine.model.former_names(circuit, state, self.engine.present_circuits, self.engine.manager_status)
         if not stale:
@@ -279,6 +293,13 @@ class MqttBridge:
             else:
                 state.pop(message, None)
         _LOGGER.info("Retained %s/state of an earlier run: former names taken out: %s", circuit, ", ".join(stale))
+        if not [k for k in state if not k.startswith("_")] and not any(
+                m.circuit == circuit for m in self.engine.model.messages.values()):
+            # a circuit the metadata no longer has (definitions 3.7.0: `sol` became `wrsol`), every value of it under
+            # its new name: the retained topic is cleared rather than left with its time alone
+            _LOGGER.info("Retained %s/state of an earlier run: the circuit is renamed, topic cleared", circuit)
+            await self.pub.publish(self.topic(f"{circuit}/state"), "", retain=True, qos=0)
+            return
         await self.pub.publish(self.topic(f"{circuit}/state"), json.dumps(state, ensure_ascii=False), retain=True, qos=0)
 
     async def _retained_state(self, circuit: str, raw_payload: str | bytes) -> None:

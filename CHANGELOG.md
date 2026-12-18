@@ -4,6 +4,47 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.4.5 (2026-12-18)
+
+Ready for the definitions 3.7.0, and the installation report's list 2. The add-on bundles 3.7.0 with
+it.
+
+- **The WRSol under its new circuit.** The definitions 3.7.0 name the WRSol's circuit `wrsol` (files
+  `tem/15..wrsol.SW2522`, and `tem/fc..wrsol.SW2422` for the WRSol 2.40 at `fc`), and its tank
+  temperatures `StorageTopTemp` / `StorageBottomTemp` (sensors TSO / TSU) where 3.4 to 3.6 had
+  `BufferTopTemp` / `BufferBottomTemp`. The values move from `sol/state` to `wrsol/state`; the
+  other five keep their names. Every message carries `renamed_from`, which the Home Assistant
+  integration follows: its entities keep their history. Run the bridge with the definitions it
+  ships with: beside an ebusd still on 3.6 or older the WRSol is not set up.
+- **`sol/state` kept as an alias (deprecated).** For the clients of 3.4 to 3.6 (the Home Assistant
+  integration 2.4, which reads `sol`), the bridge also publishes the WRSol's state on `sol/state`
+  under the former names (`BufferTopTemp`…), with the same retain flag and QoS, and `bridge/info`
+  lists `sol` after the circuits present. The alias is read only: nothing of it is in the
+  descriptor, a command to `sol/set` is refused, a refresh of `sol/<former name>` reads the message
+  of now. The integration 2.5 reads `wrsol` and ignores the alias. It is kept through the 0.5
+  series and removed in 0.6.0.
+- **Five settings of the WTC-A automats, read only.** `ga12/InstallerParameters2` (P34, P11,
+  P43) and `InstallerParameters3` (P36 to P38), `ga315/InstallerParameters0` (P31),
+  `InstallerParameters4` (P41) and `InstallerParameters5` (P36, P37): read with the settings,
+  published on `ga12/state` / `ga315/state`, refused `read_only`.
+- **Operating mode 20.** `OperatingMode` of the room units and heating modules may read
+  `BoilerStandby`.
+- **Installation report, list 2: the WRSol 2.0 reads.** The report's list (`report_core.py`, the
+  same file as the companion's) asks a WRSol 2.0 at 15 for 26 memory reads instead of 4: the seven
+  registers of its file (read through the definitions), the values still being identified (pump
+  speed and average speed, collector power, the low part of the total yield, flow rate, the clock,
+  the fault area) and nine 12-byte blocks. All but the seven need the option `report_raw_reads`.
+- **No report is cut short silently.** At most 120 requests (80 before); the largest installation
+  the list targets plans 99. Past the cap, the device with the longest list gives up its last
+  requests first, never a whole device, and `not_sent_over_cap` names them. One request every 2 s,
+  once, on demand: two to four minutes, while the reading loop waits.
+- **`list_fingerprint`** in the report: a hash of the list, which the companion compares with its
+  own copy's. Both repositories pin it for each list version in their tests.
+- Tests on the metadata and fixtures of weishaupt-3.7.0 (checked against `sha256sums-3.7.0.txt`),
+  among them the upgrade from 3.5.0 on the bench installation with a WRSol: the values of
+  `sol/state` are on `wrsol/state` under the new names and on the alias `sol/state` under the
+  former ones, the other circuits keep their topics.
+
 ## 0.4.4 (2026-12-18)
 
 Ready for the definitions 3.5.0. The add-on bundles 3.5.0 with it. No change to the bridge's code.

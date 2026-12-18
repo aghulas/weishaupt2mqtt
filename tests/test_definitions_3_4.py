@@ -186,12 +186,16 @@ class Definitions34Case(unittest.IsolatedAsyncioTestCase):
             'address 15: slave #3, scanned "MF=TEM;ID=19146;SW=2522;HW=1112", loaded "tem/15..sol.SW2522.csv"')
         self.assertEqual(slaves, [rc.Slave("15", "TEM", "19146", "2522", "1112", ("sol",))])
         asked = [r.id for _, r in rc.plan(slaves)]
-        self.assertEqual([i for i in asked if i.startswith("wrsol_")],
+        self.assertEqual([i for i in asked if i.startswith("wrsol_")][:4],
                          ["wrsol_f48a_09_02", "wrsol_f48a_09_00", "wrsol_f484_09_02", "wrsol_f484_09_00"])
-        reading = next(r for r in json.loads(FIXTURES_34.read_text(encoding="utf-8"))["readings"]
-                       if r.get("circuit") == "sol" and r["message"] == "BufferTopTemp")
-        request = next(r for r in rc.REQUESTS if r.id == "wrsol_f48a_09_00")
-        self.assertEqual(request.telegram("15"), reading["telegram"][2:].split("/")[0])
+        # every register of the file, as the fixtures of the release read it, is a request of the list: the report
+        # reads all seven through their definitions
+        telegrams = {r.telegram("15") for r in rc.REQUESTS if r.target == "wrsol"}
+        readings = [r for r in json.loads(FIXTURES_34.read_text(encoding="utf-8"))["readings"]
+                    if r.get("circuit") == "sol"]
+        self.assertEqual(len({r["message"] for r in readings}), 7)
+        for reading in readings:
+            self.assertIn(reading["telegram"][2:].split("/")[0], telegrams, reading["message"])
 
 
 if __name__ == "__main__":

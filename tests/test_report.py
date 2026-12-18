@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -69,6 +70,40 @@ class TestReportList(unittest.TestCase):
                 check_report_hex(f"hex {telegram}")
         with self.assertRaises(CommandRefused):
             check_command("hex 08502203d85010")  # the reading loop and the writes never send `hex`
+
+
+# LIST_VERSION -> list_fingerprint(): the same table as the companion's tests/test_report_requests.py. A list changed
+# without its version raised, or one copy changed and not the other, fails here or there.
+FINGERPRINTS = {2: "0d03679007ee81c0"}
+COMPANION_COPY = Path(__file__).resolve().parents[2] / "ha-weishaupt" / "custom_components" / "weishaupt" / "report_core.py"
+
+
+class TestReportListIsTheCompanions(unittest.TestCase):
+    def test_the_list_is_pinned(self) -> None:
+        self.assertEqual(rc.list_fingerprint(), FINGERPRINTS[rc.LIST_VERSION])
+
+    @unittest.skipUnless(COMPANION_COPY.is_file(), "no checkout of ha-weishaupt beside this one")
+    def test_the_companion_copy_of_the_same_version_is_the_same_file(self) -> None:
+        text = COMPANION_COPY.read_text(encoding="utf-8")
+        version = re.search(r"^LIST_VERSION = (\d+)", text, re.M)
+        if version is None or int(version.group(1)) != rc.LIST_VERSION:
+            self.skipTest("the companion's checkout carries another list version")
+        self.assertEqual(text, Path(rc.__file__).read_text(encoding="utf-8"))
+
+    def test_wrsol_reads_and_the_cap(self) -> None:
+        wrsol = {r.body for r in rc.REQUESTS if r.target == "wrsol"}
+        self.assertEqual(len(wrsol), 26)
+        self.assertTrue({"0900038af402", "09000328f502", "09000300fc04", "09000330f40c"} <= wrsol)
+        slaves = [rc.Slave("08", "Kromschroeder", "W", "0500", "5103", ("ob",)),
+                  rc.Slave("18", "Kromschroeder", "W", "0315", "0301"),
+                  rc.Slave("15", "TEM", "19146", "2522", "1112")]
+        slaves += [rc.Slave(a, "Kromschroeder", "W") for a in ("35", "75", "f5", "50", "51", "52", "53")]
+        planned = rc.plan(slaves)
+        self.assertEqual(len(planned), 99)
+        self.assertEqual(rc.cap(planned), (planned, []))
+        kept, left = rc.cap(planned, 60)
+        self.assertEqual((len(kept), len(left)), (60, 39))
+        self.assertFalse({a for a, _ in left} & {"50", "51", "52", "53"})  # the short lists stay whole
 
 
 class TestReportEngine(unittest.IsolatedAsyncioTestCase):

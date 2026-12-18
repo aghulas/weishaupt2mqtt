@@ -450,6 +450,13 @@ class WeishauptEngine:
             self._health_reason, self._health_since = reason, _now_iso()
         return {"ok": reason is None, "reason": reason, "detail": detail, "since": self._health_since}
 
+    def alias_circuits(self) -> dict[str, str]:
+        """Circuit present -> its former name, under which its state is also published (`Model.circuit_aliases`):
+        `wrsol` -> `sol` from definitions 3.7.0, for the clients of 3.4 to 3.6 (the Home Assistant integration 2.4).
+        Deprecated: kept through the bridge 0.5 series, removed in 0.6.0. Read only: nothing is written to it."""
+        aliases = self.model.circuit_aliases()
+        return {c: aliases[c][0] for c in self.present_circuits if c in aliases}
+
     def bridge_info(self) -> dict[str, Any]:
         """Payload for `weishaupt/bridge/info`."""
         return {
@@ -459,7 +466,8 @@ class WeishauptEngine:
             "run_time_checksum": self.checksum_capability,
             "bus_signal": bool(self.ebusd_reachable and self.info and self.info.signal),
             "health": self.health(),
-            "circuits": list(self.present_circuits),
+            # with, for a circuit a release renamed, its former name (`alias_circuits`), read only
+            "circuits": list(self.present_circuits) + [former for former in self.alias_circuits().values()],
             "circuits_waiting": list(self.waiting_circuits),
             "manager_status": self.manager_status,
             "writes": {

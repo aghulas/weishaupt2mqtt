@@ -480,7 +480,7 @@ Watch the time shown on a room unit after the first use.
 
 ## Definitions 3.x
 
-The bridge 0.4.4 reads the definitions 2.x and 3.x, 3.5.0 included (0.2.1: up to 3.1.x). Of 3.x, load 3.0.1 or later:
+The bridge 0.4.5 reads the definitions 2.x and 3.x, 3.7.0 included (0.2.1: up to 3.1.x). Of 3.x, load 3.0.1 or later:
 3.0.0 is a pre-release with the same ebusd files, and 3.0.1 adds German and Dutch to the labels (`languages`
 `en`, `fr`, `de`, `nl`). The names the bridge gives the regulations of the descriptor have the same
 four languages. 3.0.1 also describes the heating curve of the room units (`curve_formulas`,
@@ -535,6 +535,13 @@ definitions it ships with: it takes the values in the order ebusd answers them a
 that ebusd loaded the same release. 3.5.0 also adds two
 read-only settings of the automat 03.15, `ga315/InstallerParameters2` (P20) and
 `InstallerParameters3` (P30).
+
+With 3.7.0 the WRSol's circuit is `wrsol` (on `weishaupt/wrsol/state`), and its tank temperatures are
+`StorageTopTemp` and `StorageBottomTemp` (sensors TSO / TSU) where 3.4 to 3.6 had `BufferTopTemp` and
+`BufferBottomTemp`; the other five keep their names. Until 0.6.0 the bridge also publishes the same
+state on `sol/state` under the former names, read only, for the integration 2.4 (deprecated alias). 3.7.0 also adds five read-only settings of the WTC-A automats
+(`ga12/InstallerParameters2` and `3`, `ga315/InstallerParameters0`, `4` and `5`), and the operating
+mode `BoilerStandby` (20) of the room units and heating modules.
 
 A retained `<circuit>/state` left by an earlier version is republished at start without the keys
 under former names (the oil boiler's two pressures of 3.2.0, the holiday years, the four fields of the manager's status, `broadcast/KaStatus`
