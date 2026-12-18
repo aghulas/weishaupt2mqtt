@@ -53,7 +53,7 @@ The add-on is published from the branch `weishaupt` of
 That folder is where the add-on is made: its `config.yaml`, `DOCS.md`, `CHANGELOG.md` and
 translations live only there. The `Dockerfile` and `docker/` of this repository are copies of the
 add-on's, for [Install with Docker](#install-with-docker). The add-on's version can differ from the
-bridge's: the add-on 0.5.0 (USB adapters, ebusd and bridge watched) bundles the bridge 0.4.5.
+bridge's: the add-on 0.5.1 (USB adapters, ebusd and bridge watched) bundles the bridge 0.4.6 and the definitions 3.8.0.
 
 1. *Settings → Add-ons → Add-on store → ⋮ → Repositories*, add
    `https://github.com/aghulas/ha-addons#weishaupt`. The `#weishaupt` selects the branch and is for
@@ -492,7 +492,7 @@ Watch the time shown on a room unit after the first use.
 
 ## Definitions 3.x
 
-The bridge 0.4.5 reads the definitions 2.x and 3.x, 3.7.0 included (0.2.1: up to 3.1.x). Of 3.x, load 3.0.1 or later:
+The bridge 0.4.6 reads the definitions 2.x and 3.x, 3.8.0 included (0.2.1: up to 3.1.x). Of 3.x, load 3.0.1 or later:
 3.0.0 is a pre-release with the same ebusd files, and 3.0.1 adds German and Dutch to the labels (`languages`
 `en`, `fr`, `de`, `nl`). The names the bridge gives the regulations of the descriptor have the same
 four languages. 3.0.1 also describes the heating curve of the room units (`curve_formulas`,
@@ -554,6 +554,10 @@ With 3.7.0 the WRSol's circuit is `wrsol` (on `weishaupt/wrsol/state`), and its 
 state on `sol/state` under the former names, read only, for the integration 2.4 (deprecated alias). 3.7.0 also adds five read-only settings of the WTC-A automats
 (`ga12/InstallerParameters2` and `3`, `ga315/InstallerParameters0`, `4` and `5`), and the operating
 mode `BoilerStandby` (20) of the room units and heating modules.
+
+3.8.0 adds the WRSol's solar pump speed (`CollectorPumpSpeed`, %, on `wrsol/state`) and the oil
+automat's own warning and fault list (`wtc-ob-faults`): the descriptor's fault block of the oil boiler
+carries its codes and labels in `catalogue`, as the history's `number` names them.
 
 A retained `<circuit>/state` left by an earlier version is republished at start without the keys
 under former names (the oil boiler's two pressures of 3.2.0, the holiday years, the four fields of the manager's status, `broadcast/KaStatus`
