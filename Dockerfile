@@ -29,11 +29,9 @@ RUN set -e; \
     echo "${sha}  /usr/bin/ebusd" | sha256sum -c -; \
     chmod 755 /usr/bin/ebusd
 
-# Pinned Weishaupt CSV definitions verified by SHA-256. From 0.2.0 the bridge reads the definitions 0.6.0 up to, not
-# including, 4.0.0: to bundle 3.0.1, pass DEFS_VERSION=3.0.1, DEFS_SHA256 and DEFS_METADATA_SHA256 from the release's
-# sha256sums-3.0.1.txt (weishaupt-ebusd-config-3.0.1.tar.gz and weishaupt-metadata-3.0.1.json).
-ARG DEFS_VERSION=1.3.1
-ARG DEFS_SHA256=0516e3b148fed6232365942c32428dc7d0082f0aad1ec47ec8168c5d38f6b439
+# Pinned Weishaupt CSV definitions verified by SHA-256
+ARG DEFS_VERSION=3.7.0
+ARG DEFS_SHA256=cc85ea1403fea4dc4d3ede14760851fdf7e8cf76b2e524b1639aec57b39f33ad
 RUN set -e; \
     mkdir -p /etc/weishaupt/config; \
     curl -fsSL -o /tmp/defs.tar.gz \
@@ -46,26 +44,27 @@ WORKDIR /app
 COPY pyproject.toml README.md /app/
 COPY src /app/src
 COPY data /app/data
-# The metadata file must be the one of the definitions release. The bundled one (data/metadata.json) is that of the
-# default DEFS_VERSION; for another release, give the SHA-256 of its metadata asset (weishaupt-metadata-<version>.json)
-# and the build downloads and checks it. A mismatch of versions stops the build rather than the bridge.
-ARG DEFS_METADATA_SHA256=""
+# The metadata file must be the one of the definitions release (weishaupt-metadata-<version>.json, checked by SHA-256);
+# a mismatch of versions stops the build rather than the bridge.
+ARG DEFS_METADATA_SHA256=e975cd8cdf24e2ad46adcbb51013e72e5c90db64c0718da02be1fdaaada52d3d
 RUN set -e; \
     mkdir -p /etc/weishaupt; \
-    cp /app/data/metadata.json /etc/weishaupt/metadata.json; \
-    if [ -n "${DEFS_METADATA_SHA256}" ]; then \
-      curl -fsSL -o /tmp/metadata.json \
-        "https://github.com/aghulas/ebusd-configuration/releases/download/weishaupt-${DEFS_VERSION}/weishaupt-metadata-${DEFS_VERSION}.json"; \
-      echo "${DEFS_METADATA_SHA256}  /tmp/metadata.json" | sha256sum -c -; \
-      mv /tmp/metadata.json /etc/weishaupt/metadata.json; \
-    fi; \
+    curl -fsSL -o /tmp/metadata.json \
+      "https://github.com/aghulas/ebusd-configuration/releases/download/weishaupt-${DEFS_VERSION}/weishaupt-metadata-${DEFS_VERSION}.json"; \
+    echo "${DEFS_METADATA_SHA256}  /tmp/metadata.json" | sha256sum -c -; \
+    mv /tmp/metadata.json /etc/weishaupt/metadata.json; \
     have="$(jq -r '.definitions.version' /etc/weishaupt/metadata.json)"; \
     if [ "${have}" != "${DEFS_VERSION}" ]; then \
-      echo "ERROR: metadata is for definitions ${have}, DEFS_VERSION is ${DEFS_VERSION}: set DEFS_METADATA_SHA256" >&2; exit 1; \
+      echo "ERROR: metadata is for definitions ${have}, DEFS_VERSION is ${DEFS_VERSION}" >&2; exit 1; \
     fi
 RUN pip install --no-cache-dir .
 
 COPY docker/run.sh /run.sh
-RUN chmod +x /run.sh
+COPY docker/healthcheck.sh /healthcheck.sh
+RUN chmod +x /run.sh /healthcheck.sh
+
+# Healthy while starting (up to about two minutes: ebusd's port, its first scan, the scan of scan_addresses) and
+# while the bundled ebusd answers on its loopback port; never tied to the bus signal. See docker/healthcheck.sh.
+HEALTHCHECK --interval=60s --timeout=15s --start-period=180s --retries=3 CMD ["/healthcheck.sh"]
 
 ENTRYPOINT ["/run.sh"]
