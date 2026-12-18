@@ -531,7 +531,8 @@ and the boilers' `BurnerServiceHours`) is read with the settings; up to 0.4.2 it
 With 3.5.0 the heating modules' `HcMode` is read with its corrected layout: `supplyhcsettemp` in
 whole degrees and 1/256, `roomtemp` in whole degrees (-100, published as `null`, when the room unit
 has no sensor). The keys are the same; the values shift slightly. Run the bridge with the
-definitions it ships with: across 3.4 and 3.5, `HcMode` differs and is not used. 3.5.0 also adds two
+definitions it ships with: it takes the values in the order ebusd answers them and does not check
+that ebusd loaded the same release. 3.5.0 also adds two
 read-only settings of the automat 03.15, `ga315/InstallerParameters2` (P20) and
 `InstallerParameters3` (P30).
 

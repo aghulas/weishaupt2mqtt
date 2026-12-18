@@ -14,9 +14,10 @@ Ready for the definitions 3.5.0. The add-on bundles 3.5.0 with it. No change to 
   the same, so `<em>/state` keeps its keys; the values shift slightly: the setpoint gains a
   fraction (49.301 where 3.4 gave 49), the room temperature becomes a whole number (27). A room
   unit without a sensor now sends exactly -100, still published as `null` (`absent_below`).
-  The bridge compares the definitions ebusd loaded with its metadata message by message: an
-  ebusd on 3.4 and the 3.5 metadata (or the reverse) differ on `HcMode`, which is then not
-  used. The bridge and the definitions it runs with go together, as the add-on ships them.
+  The bridge does not compare the definitions ebusd loaded with its metadata: it publishes the
+  values in the order ebusd answers them, under the field names of its metadata. Run it with the
+  definitions it ships with, as the add-on does; an external ebusd (`ebusd_external`) must have
+  the same release loaded.
 - **Two more settings of the WTC 25-A automat 03.15, read only.** `ga315/InstallerParameters2`
   (P20, outside sensor correction) and `ga315/InstallerParameters3` (P30, minimum flow
   temperature), read from the automat's EEPROM with the other settings (every hour by default)
