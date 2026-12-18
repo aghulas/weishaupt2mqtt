@@ -538,8 +538,8 @@ read-only settings of the automat 03.15, `ga315/InstallerParameters2` (P20) and
 
 With 3.7.0 the WRSol's circuit is `wrsol` (on `weishaupt/wrsol/state`), and its tank temperatures are
 `StorageTopTemp` and `StorageBottomTemp` (sensors TSO / TSU) where 3.4 to 3.6 had `BufferTopTemp` and
-`BufferBottomTemp`; the other five keep their names. From 0.4.5 the retained `sol/state` of an earlier
-run is cleared at start. 3.7.0 also adds five read-only settings of the WTC-A automats
+`BufferBottomTemp`; the other five keep their names. Until 0.6.0 the bridge also publishes the same
+state on `sol/state` under the former names, read only, for the integration 2.4 (deprecated alias). 3.7.0 also adds five read-only settings of the WTC-A automats
 (`ga12/InstallerParameters2` and `3`, `ga315/InstallerParameters0`, `4` and `5`), and the operating
 mode `BoilerStandby` (20) of the room units and heating modules.
 

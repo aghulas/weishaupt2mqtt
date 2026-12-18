@@ -457,6 +457,19 @@ class Model:
         theirs = {k for k in automats if k in self.messages and self.messages[k].circuit in present}
         return theirs | {manager} if theirs else set()
 
+    def circuit_aliases(self) -> dict[str, tuple[str, dict[str, str]]]:
+        """Circuit now -> (former circuit, {name now: former name}) for a circuit a release renamed, which no message
+        of this metadata still has (definitions 3.7.0: the WRSol's `sol` became `wrsol`, `BufferTopTemp` became
+        `StorageTopTemp`), from the messages' `renamed_from`. The bridge also publishes the state of such a circuit
+        under its former names for the clients of the earlier release (deprecated, `Bridge.publish_circuit_state`)."""
+        circuits = {m.circuit for m in self.messages.values()}
+        out: dict[str, tuple[str, dict[str, str]]] = {}
+        for message in self.messages.values():
+            former, _, name = (message.renamed_from or "").partition("/")
+            if former and name and former != message.circuit and former not in circuits:
+                out.setdefault(message.circuit, (former, {}))[1][message.name] = name
+        return out
+
     def former_names(self, circuit: str, state: dict[str, Any], circuits: set[str] | list[str],
                      manager_status: bool = False) -> list[str]:
         """The keys of a `<circuit>/state` object (`Message`, or `Message.field`) that hold a value under a name the

@@ -14,10 +14,15 @@ it.
   temperatures `StorageTopTemp` / `StorageBottomTemp` (sensors TSO / TSU) where 3.4 to 3.6 had
   `BufferTopTemp` / `BufferBottomTemp`. The values move from `sol/state` to `wrsol/state`; the
   other five keep their names. Every message carries `renamed_from`, which the Home Assistant
-  integration follows: its entities keep their history. At start the bridge clears a retained
-  `sol/state` of an earlier run (an empty retained payload) once all of it is under `wrsol`,
-  rather than republishing it with its time alone. Run the bridge with the definitions it ships
-  with: beside an ebusd still on 3.6 or older the WRSol is not set up.
+  integration follows: its entities keep their history. Run the bridge with the definitions it
+  ships with: beside an ebusd still on 3.6 or older the WRSol is not set up.
+- **`sol/state` kept as an alias (deprecated).** For the clients of 3.4 to 3.6 (the Home Assistant
+  integration 2.4, which reads `sol`), the bridge also publishes the WRSol's state on `sol/state`
+  under the former names (`BufferTopTemp`…), with the same retain flag and QoS, and `bridge/info`
+  lists `sol` after the circuits present. The alias is read only: nothing of it is in the
+  descriptor, a command to `sol/set` is refused, a refresh of `sol/<former name>` reads the message
+  of now. The integration 2.5 reads `wrsol` and ignores the alias. It is kept through the 0.5
+  series and removed in 0.6.0.
 - **Five settings of the WTC-A automats, read only.** `ga12/InstallerParameters2` (P34, P11,
   P43) and `InstallerParameters3` (P36 to P38), `ga315/InstallerParameters0` (P31),
   `InstallerParameters4` (P41) and `InstallerParameters5` (P36, P37): read with the settings,
@@ -37,8 +42,8 @@ it.
   own copy's. Both repositories pin it for each list version in their tests.
 - Tests on the metadata and fixtures of weishaupt-3.7.0 (checked against `sha256sums-3.7.0.txt`),
   among them the upgrade from 3.5.0 on the bench installation with a WRSol: the values of
-  `sol/state` are on `wrsol/state` under the new names, `sol/state` is cleared, the other
-  circuits keep their topics.
+  `sol/state` are on `wrsol/state` under the new names and on the alias `sol/state` under the
+  former ones, the other circuits keep their topics.
 
 ## 0.4.4 (2026-12-18)
 

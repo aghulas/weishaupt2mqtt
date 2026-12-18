@@ -626,9 +626,15 @@ WRSol 2.40 at `fc`), and the two tank temperatures are renamed after the vendor'
 | `BufferTopTemp`, `BufferBottomTemp` | `StorageTopTemp`, `StorageBottomTemp` |
 | `CollectorTemp`, `CollectorMaxTemp`, `YieldPartial`, `YieldTotal`, `CollectorPumpHours` | the same names |
 
-Every message carries `renamed_from` in `bridge/metadata` (`sol/BufferTopTemp`…). From 0.4.5 a
-retained `sol/state` of an earlier run is cleared at start (an empty retained payload) once the
-WRSol's values are all under the new circuit. The bridge and ebusd must run the same release: a
+Every message carries `renamed_from` in `bridge/metadata` (`sol/BufferTopTemp`…).
+
+**Alias `sol` (deprecated, 0.4.5 to the 0.5 series, removed in 0.6.0).** For the clients of 3.4 to
+3.6, the bridge also publishes the WRSol's state on `sol/state` under the former names, retained,
+QoS 0 as `wrsol/state`, each time `wrsol/state` is published; `bridge/info` `circuits` lists `sol`
+after the circuits present. It is read only: `bridge/metadata` and the descriptor have no `sol`, a
+command to `sol/set` is refused, `refresh` of `sol/<former name>` reads the message of now and
+answers its key of now. A client of 3.7 and later reads `wrsol` and ignores `sol` when `bridge/info`
+lists both. The bridge and ebusd must run the same release: a
 bridge on 3.7 beside an ebusd on 3.6 or older finds no `wrsol` file and does not set the WRSol up.
 
 **Five settings of the WTC-A automats**, menu `specialist`, read with the settings and never
