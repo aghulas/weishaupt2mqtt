@@ -4,7 +4,7 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
-## 0.4.3 (Unreleased)
+## 0.4.3 (2026-12-18)
 
 Ready for the definitions 3.4.0: **the WRSol 2.0 solar controller**. The add-on bundles 3.4.0 with it.
 
