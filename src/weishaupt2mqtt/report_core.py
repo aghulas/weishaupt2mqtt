@@ -18,8 +18,11 @@ What is sent, and how:
   decoded come from the same answer; this works with any ebusd, without `--enablehex`.
 - Otherwise the request goes out as `hex <ZZ PB SB NN data>`, which ebusd answers only when started with
   `--enablehex`. Without it, the report says so (`raw_reads`), sends no other `hex`, and keeps the rest.
-- One request every `gap` seconds at least (2 by default), MAX_REQUESTS at most: two to three minutes on a full
-  installation. Run once, when the user asks.
+- One request every `gap` seconds at least (2 by default), MAX_REQUESTS at most: two to four minutes on a full
+  installation. Run once, when the user asks. MAX_REQUESTS is above what the list plans for the largest
+  installation its targets allow (every address of every target, the WRSol at 15) with a dozen other slaves; past
+  it, `cap()` leaves out the last requests of the device that has the most, never a whole device, and the report
+  lists what it left out (`not_sent_over_cap`).
 
 Nothing in the report identifies a site: ebusd's address is not written in it; the identification answers
 (manufacturer, device id, software, hardware) carry no serial number.
@@ -28,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import hashlib
 import io
 import json
 import re
@@ -37,8 +41,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Protocol
 
-LIST_VERSION = 1  # raise with every change of REQUESTS or TARGETS; the bridge's copy must carry the same
-MAX_REQUESTS = 80
+LIST_VERSION = 2  # raise with every change of REQUESTS or TARGETS; the bridge's copy must carry the same
+MAX_REQUESTS = 120  # 99 for the largest installation the targets allow, one identification per other slave
 DEFAULT_GAP = 2.0  # seconds between two requests that go to the bus
 MASTER_ADDRESSES = frozenset({0x00, 0x10, 0x30, 0x70, 0xf0, 0x01, 0x11, 0x31, 0x71, 0xf1, 0x03, 0x13, 0x33, 0x73,
                               0xf3, 0x07, 0x17, 0x37, 0x77, 0xf7, 0x0f, 0x1f, 0x3f, 0x7f, 0xff})
@@ -199,6 +203,33 @@ REQUESTS: tuple[Request, ...] = (
     Request("wrsol_f48a_09_00", "wrsol", "0900038af402", "09 00 at 0xf48a (buffer top?)"),
     Request("wrsol_f484_09_02", "wrsol", "09020384f402", "09 02 at 0xf484"),
     Request("wrsol_f484_09_00", "wrsol", "09000384f402", "09 00 at 0xf484"),
+    # WRSol 2.0, software 2522: the other registers of the WRSol file (definitions 3.4.0 and later), byte for byte as
+    # the file sends them, so that they go through the definition (no --enablehex needed). No message name here:
+    # the entry names the definition ebusd matched (`definition`), so a renamed circuit or message follows.
+    Request("wrsol_f48e", "wrsol", "0900038ef402", "09 00 at 0xf48e (tank bottom)"),
+    Request("wrsol_f528", "wrsol", "09000328f502", "09 00 at 0xf528 (collector temperature)"),
+    Request("wrsol_f546", "wrsol", "09000346f502", "09 00 at 0xf546 (yield, partial counter)"),
+    Request("wrsol_f54a", "wrsol", "0900034af502", "09 00 at 0xf54a (yield, total)"),
+    Request("wrsol_f54c", "wrsol", "0900034cf502", "09 00 at 0xf54c (solar pump hours)"),
+    Request("wrsol_f596", "wrsol", "09000396f502", "09 00 at 0xf596 (collector maximum)"),
+    # WRSol 2.0: candidates still open, the vendor's RAM map (v2.40) shifted by +0x0c; compare with the panel
+    Request("wrsol_f53c", "wrsol", "0900033cf502", "09 00 at 0xf53c (solar pump speed?)"),
+    Request("wrsol_f53e", "wrsol", "0900033ef502", "09 00 at 0xf53e (solar pump average speed?)"),
+    Request("wrsol_f542", "wrsol", "09000342f502", "09 00 at 0xf542 (collector power?)"),
+    Request("wrsol_f548", "wrsol", "09000348f502", "09 00 at 0xf548 (total yield, low part?)"),
+    Request("wrsol_f598", "wrsol", "09000398f502", "09 00 at 0xf598 (flow rate?)"),
+    Request("wrsol_fc00", "wrsol", "09000300fc04", "09 00 at 0xfc00, 4 bytes (clock and weekday?)"),
+    Request("wrsol_f430", "wrsol", "09000330f40c", "09 00 at 0xf430, 12 bytes (fault bits?)"),
+    # WRSol 2.0: 12-byte blocks around the registers and candidates, for what is not yet identified
+    Request("wrsol_block_f480", "wrsol", "09000380f40c", "09 00 at 0xf480, 12 bytes (tank top, 0xf48a)"),
+    Request("wrsol_block_f48c", "wrsol", "0900038cf40c", "09 00 at 0xf48c, 12 bytes (tank bottom, 0xf48e)"),
+    Request("wrsol_block_f4f0", "wrsol", "090003f0f40c", "09 00 at 0xf4f0, 12 bytes (buffer TPO/TPU unshifted?)"),
+    Request("wrsol_block_f534", "wrsol", "09000334f50c", "09 00 at 0xf534, 12 bytes (pump speed, power?)"),
+    Request("wrsol_block_f540", "wrsol", "09000340f50c", "09 00 at 0xf540, 12 bytes (yields)"),
+    Request("wrsol_block_f574", "wrsol", "09000374f50c", "09 00 at 0xf574, 12 bytes (collector flow/return?)"),
+    Request("wrsol_block_f594", "wrsol", "09000394f50c", "09 00 at 0xf594, 12 bytes (collector maximum, flow?)"),
+    Request("wrsol_block_f5b8", "wrsol", "090003b8f50c", "09 00 at 0xf5b8, 12 bytes (heat source lock?)"),
+    Request("wrsol_block_f5d0", "wrsol", "090003d0f50c", "09 00 at 0xf5d0, 12 bytes"),
     # room units WCM-FS
     Request("room_temp", "room", "502203ec1100", "room temperature"),
     Request("room_setpoint", "room", "502203081200", "room setpoint"),
@@ -211,6 +242,15 @@ REQUESTS: tuple[Request, ...] = (
     Request("flow_setpoint", "module", "5022032c0400", "flow setpoint"),
     Request("module_program_selector", "module", "502203091201", "program selector"),
 )
+
+
+def list_fingerprint() -> str:
+    """A short hash of the list (requests, targets, cap). The integration and the bridge carry copies of this file:
+    each pins this value for its LIST_VERSION in its tests, and the integration compares a bridge's with its own."""
+    text = json.dumps([MAX_REQUESTS, [[r.id, r.target, r.body] for r in REQUESTS],
+                       {k: [sorted(t.addresses), sorted(t.manufacturers), sorted(t.circuits), sorted(t.hardware)]
+                        for k, t in sorted(TARGETS.items())}], separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 def allowed(telegram: str) -> bool:
@@ -298,6 +338,27 @@ def plan(slaves: Iterable[Slave]) -> list[tuple[str, Request]]:
             for r in REQUESTS if TARGETS[r.target].admits(s)]
 
 
+def cap(planned: list[tuple[str, Request]], max_requests: int = MAX_REQUESTS
+        ) -> tuple[list[tuple[str, Request]], list[tuple[str, Request]]]:
+    """(kept, left out): at most `max_requests` of the plan, in its order. Over the cap, the last request of the
+    device with the most planned is left out first, so that every device keeps its first requests (its
+    identification first of all) and no device behind a long one loses everything."""
+    count: dict[str, int] = {}
+    for address, _ in planned:
+        count[address] = count.get(address, 0) + 1
+    excess = len(planned) - max_requests
+    while excess > 0:
+        address = max(count, key=lambda a: (count[a], a))
+        count[address] -= 1
+        excess -= 1
+    seen: dict[str, int] = {}
+    kept, left = [], []
+    for address, request in planned:
+        seen[address] = seen.get(address, 0) + 1
+        (kept if seen[address] <= count[address] else left).append((address, request))
+    return kept, left
+
+
 # ---- the collection ---------------------------------------------------------------------------------------------
 
 class Ebusd(Protocol):
@@ -317,8 +378,9 @@ async def collect(ebusd: Ebusd, slaves: list[Slave], definitions: list[Definitio
     `ebusd.command` must refuse anything but `read -f`, `find` and an allowed `hex` (the caller's client does)."""
     entries: list[dict[str, Any]] = []
     planned = plan(slaves)
+    kept, left_out = cap(planned, max_requests)
     hex_state = "not needed"
-    for address, request in planned[:max_requests]:
+    for address, request in kept:
         telegram = request.telegram(address)
         check_read(telegram)
         entry: dict[str, Any] = {"id": request.id, "label": request.label, "address": address,
@@ -365,10 +427,11 @@ async def collect(ebusd: Ebusd, slaves: list[Slave], definitions: list[Definitio
         entry["answer"] = answer
     return {
         "list_version": LIST_VERSION,
+        "list_fingerprint": list_fingerprint(),
         "raw_reads": hex_state,  # whether ebusd took `hex`: enabled, disabled, or not needed
         "planned": len(planned),
         "sent": sum(1 for e in entries if "at" in e),
-        "not_sent_over_cap": [f"{a}:{r.id}" for a, r in planned[max_requests:]],
+        "not_sent_over_cap": [f"{a}:{r.id}" for a, r in left_out],
         "devices": [{"address": s.address, "manufacturer": s.manufacturer, "ident": s.ident,
                      "software": s.software, "hardware": s.hardware, "circuits": list(s.circuits)}
                     for s in sorted(slaves, key=lambda s: s.address)],
@@ -450,6 +513,8 @@ def main(argv: list[str] | None = None) -> int:
         json.dump(report, out, indent=1, ensure_ascii=False)
     raw = report["raw"]
     print(f"{raw['sent']} requests sent, raw reads {raw['raw_reads']}: {args.output}")
+    if raw["not_sent_over_cap"]:
+        print(f"Left out (over the cap of {MAX_REQUESTS}): {', '.join(raw['not_sent_over_cap'])}")
     print("Attach this file to a new issue at https://github.com/aghulas/weishaupt-ebus/issues/new/choose")
     return 0
 

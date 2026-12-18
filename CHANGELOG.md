@@ -4,6 +4,20 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## Unreleased
+
+- **Installation report, list 2: the WRSol 2.0 reads.** The report's list (`report_core.py`, the
+  same file as the companion's) asks a WRSol 2.0 at 15 for 26 memory reads instead of 4: the seven
+  registers of its file (read through the definitions), the values still being identified (pump
+  speed and average speed, collector power, the low part of the total yield, flow rate, the clock,
+  the fault area) and nine 12-byte blocks. All but the seven need the option `report_raw_reads`.
+- **No report is cut short silently.** At most 120 requests (80 before); the largest installation
+  the list targets plans 99. Past the cap, the device with the longest list gives up its last
+  requests first, never a whole device, and `not_sent_over_cap` names them. One request every 2 s,
+  once, on demand: two to four minutes, while the reading loop waits.
+- **`list_fingerprint`** in the report: a hash of the list, which the companion compares with its
+  own copy's. Both repositories pin it for each list version in their tests.
+
 ## 0.4.4 (2026-12-18)
 
 Ready for the definitions 3.5.0. The add-on bundles 3.5.0 with it. No change to the bridge's code.
