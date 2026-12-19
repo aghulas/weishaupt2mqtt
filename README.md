@@ -53,7 +53,7 @@ The add-on is published from the branch `weishaupt` of
 That folder is where the add-on is made: its `config.yaml`, `DOCS.md`, `CHANGELOG.md` and
 translations live only there. The `Dockerfile` and `docker/` of this repository are copies of the
 add-on's, for [Install with Docker](#install-with-docker). The add-on's version can differ from the
-bridge's: the add-on 0.5.1 (USB adapters, ebusd and bridge watched) bundles the bridge 0.4.6 and the definitions 3.8.0.
+bridge's: the add-on 0.5.2 (USB adapters, ebusd and bridge watched) bundles the bridge 0.4.7 and the definitions 3.9.0.
 
 1. *Settings → Add-ons → Add-on store → ⋮ → Repositories*, add
    `https://github.com/aghulas/ha-addons#weishaupt`. The `#weishaupt` selects the branch and is for
@@ -492,7 +492,7 @@ Watch the time shown on a room unit after the first use.
 
 ## Definitions 3.x
 
-The bridge 0.4.6 reads the definitions 2.x and 3.x, 3.8.0 included (0.2.1: up to 3.1.x). Of 3.x, load 3.0.1 or later:
+The bridge 0.4.7 reads the definitions 2.x and 3.x, 3.9.0 included (0.2.1: up to 3.1.x). Of 3.x, load 3.0.1 or later:
 3.0.0 is a pre-release with the same ebusd files, and 3.0.1 adds German and Dutch to the labels (`languages`
 `en`, `fr`, `de`, `nl`). The names the bridge gives the regulations of the descriptor have the same
 four languages. 3.0.1 also describes the heating curve of the room units (`curve_formulas`,
@@ -558,6 +558,13 @@ mode `BoilerStandby` (20) of the room units and heating modules.
 3.8.0 adds the WRSol's solar pump speed (`CollectorPumpSpeed`, %, on `wrsol/state`) and the oil
 automat's own warning and fault list (`wtc-ob-faults`): the descriptor's fault block of the oil boiler
 carries its codes and labels in `catalogue`, as the history's `number` names them.
+
+3.9.0 adds 25 read-only settings the vendor tool reads on its screens (system manager, heating
+modules `em2` / `em3`, room units), none of them writable. It gives the room units' holiday years
+`HolidayStartYear` and `HolidayEndYear` the range 0 to 99 (the year on two digits, 0 = no period):
+with it the bridge offers the six for writing, at the installer level; without a range it refused
+them ("no range"). And it limits `ka/CalorifierSwitchDiff` to 1–7 K (1–20 before), the vendor
+tool's own range: the bridge refuses 7.5 K and above.
 
 A retained `<circuit>/state` left by an earlier version is republished at start without the keys
 under former names (the oil boiler's two pressures of 3.2.0, the holiday years, the four fields of the manager's status, `broadcast/KaStatus`

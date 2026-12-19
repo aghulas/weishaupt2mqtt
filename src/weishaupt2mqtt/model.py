@@ -114,6 +114,9 @@ class Field:
     # a value strictly below it means the device sent none (a value that varies, so `absent` cannot name it), when the
     # metadata says (definitions 3.0.2 and later: `roomtemp` of `HcMode`, -50.0)
     absent_below: float | None = None
+    # the reading that means the function is off, outside min/max, when the metadata says (definitions 3.9.0 and
+    # later: the room units' FrostProtectionLimitTemp, 1.0); published as the number, never written
+    off: float | None = None
 
     @property
     def shown(self) -> bool:
@@ -567,7 +570,7 @@ def _message(key: str, data: dict[str, Any]) -> Message:
         Field(f["name"], f["type"], index, f.get("kind", data["kind"]), f.get("label"), f.get("unit"),
               f.get("divisor"), f.get("values"), f.get("value_labels"), bool(f.get("skip")), bool(f.get("guard")),
               f.get("min"), f.get("max"), f.get("step"), f.get("description"), f.get("absent"), f.get("renamed_from"),
-              f.get("absent_below"))
+              f.get("absent_below"), f.get("off"))
         for index, f in enumerate(data["fields"]))
     write = data.get("write")
     conditions = None if write is None else WriteConditions(

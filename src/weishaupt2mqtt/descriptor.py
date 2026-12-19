@@ -449,6 +449,8 @@ def _field(message: Message, fld: Field, spec: WriteSpec | None, single: bool,
     for name, value in (("min", minimum), ("max", maximum), ("step", step)):
         if value is not None:
             out[name] = _number(value)
+    if fld.off is not None:
+        out["off"] = _number(fld.off)
     return out
 
 

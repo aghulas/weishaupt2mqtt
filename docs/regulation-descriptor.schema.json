@@ -383,6 +383,7 @@
         "min": { "description": "Lower bound. For a setting the bridge accepts to write: the one it enforces.", "type": "number" },
         "max": { "description": "Upper bound. For a setting the bridge accepts to write: the one it enforces.", "type": "number" },
         "step": { "description": "Step of a setting; resolution of a value that is only read.", "type": "number" },
+        "off": { "description": "The reading that means the function is off, outside min/max: shown as off, never written (definitions 3.9.0: the room units' frost protection limit, 1.0).", "type": "number" },
         "factory_value": {
           "description": "Factory value, documentary (not read from the bus). null when unknown.",
           "type": ["number", "string", "boolean", "null"]

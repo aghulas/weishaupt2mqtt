@@ -4,6 +4,24 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.4.7 (2026-12-19)
+
+Ready for the definitions 3.9.0. The image built from this repository bundles 3.9.0.
+
+- **Definitions 3.9.0** (compatible with 3.8.0, one rename): 25 read-only settings, never written; the
+  room units' holiday years `HolidayStartYear` and `HolidayEndYear` get the range 0 to 99, so the
+  bridge offers the six for writing (installer level; before, "no range" kept them read only);
+  `ka/CalorifierSwitchDiff` stops at 7 K (20 before): the bridge refuses 7.5 K and above. The bridge
+  takes both ranges from the definitions; no guard of its own changes. `ErrorId` of `em1` and
+  `fs1`–`fs3` (register 2970, the vendor tool's history selector) is `HistorySelector`: the bridge
+  follows `renamed_from` as for the renames of 3.7.0. The WRSol adds `CollectorPumpAverageSpeed` (%)
+  and `CollectorPower` (kW) on `wrsol/state`. Tests on the release's metadata and fixtures.
+- **`off` in the descriptor.** A field of the metadata may carry `off` (from the definitions 3.9.0:
+  the room units' `FrostProtectionLimitTemp`, 1.0): the reading that means the function is off. The
+  bridge passes it in the field of the descriptor (`docs/regulation-descriptor.md`) and publishes the
+  reading as the number; `min` / `max` stay the write range (-20 to 0), so a write of 1.0 is refused
+  (`out_of_range`). Before 3.9.0 ebusd refused that reading altogether.
+
 ## 0.4.6 (2026-12-18)
 
 Ready for the definitions 3.8.0; no change to the bridge's code. The image built from this repository
