@@ -224,6 +224,7 @@ A **field** (`fields[]`) describes one value **as the state publishes it**:
 | `same_as`, `shared_with` | as on a parameter, when it is one field of a message that is the same value, or kept, elsewhere. |
 | `min` / `max` | bounds. For a setting the bridge accepts to write, **those the bridge enforces**. They depend on the bridge that describes the device: two bridges may hold the same setting to different ranges. |
 | `step` | step of a setting; resolution of a value that is only read. |
+| `off` | the reading that means the function is **off**, outside `min` / `max` (from the definitions 3.9.0: `FrostProtectionLimitTemp` of the room units, `1.0`). The state publishes the number; a client shows "off" for it. It is not a setting: the bridge refuses to write it (out of range). |
 | `value_labels` | value list: `{"<value>": {"<lang>": "<label>"}}`. **The keys are the values as the state publishes them**, a code or a name; a JSON boolean is keyed `"true"` and `"false"`. A write takes the same values. |
 | `factory_value`, `factory_source` | factory value and where it comes from; documentary, not read from the bus. |
 
