@@ -816,6 +816,13 @@ class TestWeishaupt2Mqtt(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pub.last("weishaupt/bridge/result")["reason"], "clock_late")
         self.assertEqual(engine.guard.used_last_hour, 0)
 
+    def test_from_sources_rejects_non_positive_intervals(self) -> None:
+        from unittest.mock import patch
+
+        with patch.dict(os.environ, {"POLL_PASSIVE_INTERVAL": "0"}, clear=True):
+            with self.assertRaises(ValueError):
+                Config.from_sources()
+
     def test_supervisor_mqtt_auto_discovery(self) -> None:
         from unittest.mock import MagicMock, patch
 

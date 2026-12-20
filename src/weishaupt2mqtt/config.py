@@ -150,26 +150,32 @@ class Config:
                 if port_val == 1883 and svc_mqtt.get("port"):
                     port_val = int(svc_mqtt.get("port"))
 
+        def positive_float(key: str, env: str, default: float) -> float:
+            val = float(get(key, env, default))
+            if val <= 0:
+                raise ValueError(f"{key} must be > 0, got {val}")
+            return val
+
         return cls(
             ebusd_host=str(get("ebusd_host", "EBUSD_HOST", "127.0.0.1")),
             ebusd_port=int(get("ebusd_port", "EBUSD_PORT", 8888)),
-            ebusd_timeout=float(get("ebusd_timeout", "EBUSD_TIMEOUT", 10.0)),
+            ebusd_timeout=positive_float("ebusd_timeout", "EBUSD_TIMEOUT", 10.0),
             mqtt_host=host_val,
             mqtt_port=port_val,
             mqtt_username=user_val,
             mqtt_password=pass_val,
             base_topic=base_topic,
             metadata_path=Path(metadata_val),
-            poll_passive_interval=float(get("poll_passive_interval", "POLL_PASSIVE_INTERVAL", 15.0)),
-            poll_cyclic_interval=float(get("poll_cyclic_interval", "POLL_CYCLIC_INTERVAL", 60.0)),
-            poll_program_interval=float(get("poll_program_interval", "POLL_PROGRAM_INTERVAL", 3600.0)),
-            poll_faults_interval=float(get("poll_faults_interval", "POLL_FAULTS_INTERVAL", 3600.0)),
+            poll_passive_interval=positive_float("poll_passive_interval", "POLL_PASSIVE_INTERVAL", 15.0),
+            poll_cyclic_interval=positive_float("poll_cyclic_interval", "POLL_CYCLIC_INTERVAL", 60.0),
+            poll_program_interval=positive_float("poll_program_interval", "POLL_PROGRAM_INTERVAL", 3600.0),
+            poll_faults_interval=positive_float("poll_faults_interval", "POLL_FAULTS_INTERVAL", 3600.0),
             writes_enabled=_bool(get("writes_enabled", "WRITES_ENABLED", False)),
             installer_writes_enabled=_bool(get("installer_writes_enabled", "INSTALLER_WRITES_ENABLED", False)),
             allow_stock_ebusd=_bool(get("allow_stock_ebusd", "ALLOW_STOCK_EBUSD", False)),
             max_writes_per_hour=hourly_limit(int(get("max_writes_per_hour", "MAX_WRITES_PER_HOUR", MAX_PER_HOUR))),
             clock_sync_enabled=_bool(get("clock_sync_enabled", "CLOCK_SYNC_ENABLED", False)),
-            clock_sync_interval=float(get("clock_sync_interval", "CLOCK_SYNC_INTERVAL", 1800.0)),
+            clock_sync_interval=positive_float("clock_sync_interval", "CLOCK_SYNC_INTERVAL", 1800.0),
             state_file=Path(state_val) if state_val else None,
             room_unit_modules=_pairs(get("room_unit_modules", "ROOM_UNIT_MODULES", "")),
             experimental_reads=_bool(get("experimental_reads", "EXPERIMENTAL_READS", False)),
