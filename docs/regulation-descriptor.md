@@ -260,6 +260,7 @@ A parameter is written by publishing to `write.topic` a JSON object with the val
 | `key` | where the value goes in the object published, as a JSON Pointer. |
 | `mqtt_level` | **who may write**: `user` or `installer`. |
 | `risk` | **what the write touches**: `comfort` or `regulation`. |
+| `level` | the access level the daemon on the bus asks of a client before it lists or sends this write (ebusd's `install`, definitions 4.0.0 and later). Information: the bridge's own `mqtt_level` is what a client deals with. |
 | `confirm_required` | an explicit confirmation is required. |
 | `result_topic` | topic the bridge answers on, not retained, when it answers. A bridge that does not answer leaves it out; the payload is that of the bridge's contract. |
 | `switches` | the state of the moment proper to this parameter: a list of `{topic, key}` whose values are booleans, **all** true when the write is accepted now. They come on top of `bridge.write_switches`. |
@@ -554,7 +555,9 @@ which point. A point is a parameter, or a field of a message of several values (
 | write conditions, no write spec, or a write ebusd cannot send | `write_state: "closed_here"` | ebusd loaded no write definition, the setting has no range, or ebusd has no run-time checksum and the configuration does not allow a stock one. |
 | a setting without write conditions | `write_state: "unknown"` | the definitions give an unproven setting and a read-only one the same absence. Every setting of a boiler is one. |
 | a setting with `shared_with` | `write_state: "read_only"` | the device reads it from the store of another one: it is changed there. |
-| `messages[].write.risk`, `.proof` | `write.mqtt_level`, `.risk`, `.proof` | `regulation` is installer level, `comfort` user level. |
+| `messages[].write.risk`, `.proof` | `write.mqtt_level`, `.risk`, `.proof` | Before 0.5.0, and from 0.5.0 with metadata that carries no write level (definitions before 4.0.0): `regulation` is installer level, `comfort` user level. |
+| `messages[].write.level` (definitions 4.0.0 and later) | `write.mqtt_level`, `write.level` | from 0.5.0, when the document carries write levels: `install` is installer level, a write without a level user level, whatever its risk (the slope, the frost room temperature and the changeover of the modules and room units, on the panel's user level, are `regulation` and `user`). |
+| `messages[].status: "hypothesis"`, `.hypothesis` (definitions 4.0.0 and later) | `experimental` (`id`, `claim`, `compare`) | only with the experimental reads on (bridge 0.5.0, `EXPERIMENTAL_READS`): the parameter is read only, never in a regulation, its meaning not established. Off, the parameter is not described. |
 | `<circuit>/result` | `write.result_topic` | |
 | the register of the write definition ebusd loaded | `write.target` | `<address>:<register>`; the 10 s are per register. |
 | `messages[].write.above` / `.below` | `write.linked_bounds` | as full keys; only the links the bridge holds the write to. |

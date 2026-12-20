@@ -4,6 +4,53 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.5.0 (2026-12-20)
+
+Ready for the definitions 4.0.0 (access levels, hypotheses on the stable release); the image built from
+this repository still bundles 3.9.0, with which nothing below changes what the bridge reads or writes.
+
+- **Definitions up to 5.0.0.** The bridge reads 0.6.0 up to, not including, 5.0.0 (4.0.0 before).
+- **Installer level from the ebusd access level.** From 4.0.0 the write line of a setting the panel
+  shows only on its installer level carries the ebusd level `install` (`write.level` in the metadata,
+  41 settings). When the metadata carries write levels, the bridge's installer level (installer switch,
+  `<circuit>/installer/set`, confirmation) is that level; a write without a level is a user write
+  whatever its risk class. With 4.0.0 the slope, the frost room temperature and the summer/winter
+  changeover of the modules and room units (risk `regulation`, on the panel's user level) and the
+  holiday dates (now `comfort`) become user writes on `<circuit>/set`; the system manager's hot-water
+  setpoint becomes an installer write. A command on the other topic is refused, as before. Metadata
+  without write levels (3.9.0 and before) keeps the risk class. The descriptor's `write` passes the
+  `level`.
+- **ebusd not granted `install`.** ebusd hides a write line whose level its client was not granted:
+  the bridge would lose the installer settings without a word. It now says so once in the log and in
+  `bridge/info` (`install_level_missing`). The add-on's ebusd and the image's `docker/run.sh` grant
+  it (`--accesslevel=install`); an external ebusd needs the option.
+- **Experimental reads** (option `EXPERIMENTAL_READS` / `experimental_reads`, off by default). The
+  hypotheses of 4.0.0 (`status: "hypothesis"`, every line at the ebusd level `NOT_YET_CONFIRMED`) are
+  kept out of the messages: never polled, published, described, compared, nor in `bridge/metadata`.
+  With the option on (and an ebusd granted `NOT_YET_CONFIRMED`, which `docker/run.sh` adds then) they
+  are read with the settings, published in `<circuit>/state` and named in its `_experimental`,
+  described with `experimental` (`id`, `claim`, `compare`) and in no regulation, marked
+  `"experimental": true` and `readonly` in `bridge/metadata`, and never written. `bridge/info` gives
+  `experimental_reads` (`enabled`, `hypotheses`, `listed`), and the log says when ebusd lists none.
+- **The hypotheses in the installation report.** With definitions that carry hypotheses, `report`
+  has a section `hypotheses`: off, the ids available on this bus; on, each hypothesis of a device on
+  the bus read once through its definition (`50 22`, `09 02` or the boiler automat's memory read
+  `50 00`, never `hex`; a hypothesis carries `register` or `memory`; a register whose bytes
+  ebusd escapes, a9 / aa, is read too), with the request, raw answer, decoded value, the device's
+  software and hardware version, the claim, what to compare on the panel, the versions (bridge,
+  add-on, definitions, ebusd), and `issue_url`: a new issue of the installation-report form of
+  aghulas/weishaupt-ebus, its problem field prefilled ("Experimental reads report") and its panel-values
+  field filled in, one line per hypothesis with `?` for the
+  panel value. Nothing is sent to GitHub. `report_core.py` (the companion's copy) and its list are
+  unchanged: the section is built by `hypotheses.py`.
+- **Pre-releases of the definitions.** A version like `4.0.0-rc.1` (a GitHub pre-release of the
+  definitions) is read as its release: accepted up to, not including, 5.0.0. The add-on's option
+  `definitions_preview` runs its bundled pre-release and tells the bridge so
+  (`WEISHAUPT_DEFINITIONS_SET=preview`): `bridge/info` gives `definitions_set` (`stable` or `preview`, absent
+  outside the add-on), and the report's hypotheses section adds it to its versions and its issue lines.
+- Test data: the candidate metadata of 4.0.0 (`tests/data/metadata-4.0.0-candidate.json`, fork commit
+  32fd1f9), to be replaced by the release's file and its SHA-256 once published.
+
 ## 0.4.7 (2026-12-19)
 
 Ready for the definitions 3.9.0. The image built from this repository bundles 3.9.0.

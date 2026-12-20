@@ -1,0 +1,406 @@
+"""The bridge with the metadata of the definitions 4.0 (the candidate `data/metadata-4.0.0-candidate.json`, fork
+commit 913c96d, not released yet: the file and its counts may still change before the release).
+
+- ebusd access levels on the lines. `write.level` "install" on the write line of the 41 settings of the panel's
+  installer level: the bridge takes its installer gate (installer switch, `installer/set`, confirmation) from it. The
+  18 settings of risk "regulation" without a level (slope, frost room temperature, summer/winter changeover of the
+  modules and room units, the panel's user level) are user writes from 4.0.0. Metadata without write levels (3.9.0
+  and before) keeps the gate on the risk class.
+- 41 hypotheses (`status: "hypothesis"`, every line at the level NOT_YET_CONFIRMED). Off (the default), the bridge
+  neither reads nor publishes nor describes them, and leaves them out of `bridge/metadata`. With the experimental
+  reads on they are read with the settings, published in `<circuit>/state` named in `_experimental`, described with
+  `experimental`, marked in `bridge/metadata`, never written, and read once more in the installation report's
+  section `hypotheses`, with what to compare on the panel and a link to a prefilled issue.
+- The simulated ebusd hides what it is not granted: a write line of level install without `install`, a hypothesis
+  without `NOT_YET_CONFIRMED`; the bridge says so (`bridge/info`, the log).
+
+Nothing goes to a bus."""
+
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+from typing import Any
+from unittest import mock
+from urllib.parse import parse_qs, urlparse
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "src"))
+sys.path.insert(0, str(HERE))
+
+import jsonschema  # noqa: E402
+
+from test_definitions_3 import SCHEMA  # noqa: E402
+from test_definitions_3_3 import RawPublisher  # noqa: E402
+from test_definitions_3_7 import BASE  # noqa: E402
+from test_definitions_3_9 import FIXTURES_39, METADATA_39, Ebusd39  # noqa: E402
+from test_oil_boiler import REFERENCE, _no_pause  # noqa: E402
+from weishaupt2mqtt import hypotheses as hyp  # noqa: E402
+from weishaupt2mqtt import report_core as rc  # noqa: E402
+from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
+from weishaupt2mqtt.config import Config  # noqa: E402
+from weishaupt2mqtt.ebusd import BusAddress, Definition, EbusdError, EbusdInfo, EbusdNotFound  # noqa: E402
+from weishaupt2mqtt.engine import WeishauptEngine  # noqa: E402
+from weishaupt2mqtt.model import ACCEPTED_DEFINITIONS, HYPOTHESIS_LEVEL, INSTALL_LEVEL, Model, accepts  # noqa: E402
+
+METADATA_40 = HERE / "data" / "metadata-4.0.0-candidate.json"
+INSTALL = frozenset({INSTALL_LEVEL})
+BOTH = frozenset({INSTALL_LEVEL, HYPOTHESIS_LEVEL})
+# of the reference installation (system manager, two modules, three room units): their circuits are on the bus
+ON_REFERENCE = ("bc1", "bc2", "ka", "em2", "em3", "fs1", "fs2", "fs3")
+# settings of the reference installation's write lines in the simulated ebusd (Ebusd39), by their 4.0.0 tier
+INSTALLER_HERE = ("ka/DeCoupleMaxTemp", "ka/CalorifierSwitchDiff", "fs1/ControlVariation", "fs1/FrostProtectionLimitTemp")
+USER_HERE = ("fs1/HolidayStartYear", "fs1/HolidayEndYear")
+
+
+class Ebusd40(Ebusd39):
+    """Ebusd39 on the definitions 4.0.0, granted `levels`: it neither lists nor reads nor writes a line whose level
+    it was not granted (`find -f`, `find -f -w`, `read`), as ebusd does (`Message::checkLevel`). It holds every
+    line of the release, hypotheses included, and answers the commands of the installation report."""
+
+    def __init__(self, raw: dict[str, Any], files: dict[str, str], levels: frozenset[str]) -> None:
+        self.full = Model.from_dict(raw, experimental=True)  # what ebusd loaded: every line, at its level
+        super().__init__(self.full, files, FIXTURES_39)
+        self.levels = levels
+        self.write_level = {key: m.write.level for key, m in self.full.messages.items() if m.write is not None}
+        for h in self.full.hypotheses.values():
+            message = self.full.messages[h.key]
+            self.recorded[h.key] = tuple(fld.values[min(fld.values, key=int)] if fld.values and fld.shown else "0"
+                                         for fld in message.fields)  # every field, the hidden first byte included
+
+    def _granted(self, key: str, write: bool = False) -> bool:
+        level = self.write_level.get(key) if write else (HYPOTHESIS_LEVEL if key in self.full.hypotheses else None)
+        return level is None or level in self.levels
+
+    async def info(self) -> EbusdInfo:
+        found = await super().info()
+        addresses = {a: BusAddress(b.address, b.role, b.own, b.manufacturer, b.ident,
+                                   "0102" if b.role == "slave" else b.software, "0201" if b.role == "slave" else b.hardware,
+                                   b.files)
+                     for a, b in found.addresses.items()}
+        return EbusdInfo(version=found.version, signal=found.signal, addresses=addresses)
+
+    async def definitions(self, circuit: str, write: bool = False) -> list[Definition]:
+        return [d for d in await super().definitions(circuit, write) if self._granted(f"{circuit}/{d.name}", write)]
+
+    async def read(self, circuit: str, name: str, max_age: int = 60) -> tuple[str, ...]:
+        if not self._granted(f"{circuit}/{name}"):
+            raise EbusdNotFound("element not found")
+        return await super().read(circuit, name, max_age)
+
+    async def report_hex(self, telegram: str) -> str:
+        raise EbusdError("hex command not enabled")  # started without --enablehex: the report's list says so
+
+    def _hypothesis_csv(self) -> str:
+        lines = []
+        for h in self.full.hypotheses.values():
+            if h.circuit in self.circuits and self._granted(h.key):
+                if "memory" in h.record:  # 50 00: items "code, address", code = (bytes - 1) << 4 | area
+                    memory = h.record["memory"]
+                    area, address, left = {"ram": 1, "eeprom": 2, "xram": 3}[memory["area"]], memory["address"], memory["length"]
+                    items = b""
+                    while left:
+                        size = min(left, 16)
+                        high = bytes((0x06, address >> 8)) if address > 0xff else b""
+                        items += high + bytes((((size - 1) << 4) | area, address & 0xff))
+                        address, left = address + size, left - size
+                    lines.append(f"r,{h.circuit},{h.name},,,{h.address},5000,{rc.crc(items):02x}{items.hex()},,s,UCH,,,")
+                    continue
+                register = int(h.record["register"])
+                low, high = register & 0xff, register >> 8
+                ident = f"{rc.crc(bytes((low, high))):02x}{low:02x}{high:02x}"
+                lines.append(f"r,{h.circuit},{h.name},,,{h.address},5022,{ident},,s,UIN,,,")
+        return "\n".join(lines) + "\n"
+
+    async def command(self, text: str) -> str:
+        if text == "find -f":
+            return self._hypothesis_csv()
+        verb, _, rest = text.partition(" -c ")
+        circuit, _, name = rest.partition(" ")
+        if not self._granted(f"{circuit}/{name}"):
+            raise EbusdError(f"{text}: element not found")
+        if verb == "read -f":
+            return ";".join(await self.read(circuit, name))
+        if verb == "find -e -h -vvv":
+            (line,) = [row for row in self._hypothesis_csv().splitlines() if f",{circuit},{name}," in row]
+            row = line.split(",")
+            return f"{circuit} {name} = 31{row[5]}{row[6]}{len(row[7]) // 2:02x}{row[7]} / 020b00 [ZZ={row[5]}, active read]"
+        raise EbusdError(f"{text}: element not found")
+
+
+class Definitions40Case(unittest.IsolatedAsyncioTestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.raw = json.loads(METADATA_40.read_text(encoding="utf-8"))
+
+    def setUp(self) -> None:
+        patcher = mock.patch("weishaupt2mqtt.engine.asyncio.sleep", _no_pause)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    async def _bridge(self, levels: frozenset[str], **more: Any
+                      ) -> tuple[Ebusd40, RawPublisher, WeishauptEngine, MqttBridge]:
+        config = Config(metadata_path=METADATA_40, base_topic=BASE, **more)
+        bus = Ebusd40(self.raw, REFERENCE, levels)
+        engine = WeishauptEngine(config, client=bus)  # type: ignore[arg-type]
+        await engine.start()
+        pub = RawPublisher()
+        bridge = MqttBridge(config, engine, pub)
+        await bridge.publish_startup()
+        await bridge.handle_message(f"{BASE}/bridge/state", "online")
+        await bridge.poll_pass()
+        return bus, pub, engine, bridge
+
+    def _descriptor(self, pub: RawPublisher) -> dict[str, Any]:
+        document = pub.last(f"{BASE}/bridge/descriptor")
+        jsonschema.validate(document, json.loads(SCHEMA.read_text(encoding="utf-8")))
+        return document
+
+    # ---- the document --------------------------------------------------------------------------------------
+
+    def test_accepted_and_counted(self) -> None:
+        self.assertEqual(ACCEPTED_DEFINITIONS, ((0, 6), (5, 0)))
+        self.assertTrue(accepts(self.raw["definitions"]["version"]))
+        model = Model.from_dict(self.raw)
+        self.assertTrue(model.write_levels)
+        self.assertEqual(len(model.hypotheses), 61)  # 41 + h026-h030 on bc1-bc4
+        self.assertEqual(sorted(h.id for h in model.hypotheses.values())[:2], ["h001", "h002"])
+        self.assertFalse(set(model.hypotheses) & set(model.messages))
+        written = [m for m in model.messages.values() if m.write is not None]
+        self.assertEqual(sum(m.write.installer for m in written), 41)
+        self.assertEqual(sum(m.write.risk == "regulation" for m in written), 59)
+        self.assertTrue(all(m.write.level == INSTALL_LEVEL for m in written if m.write.installer))
+        self.assertTrue(all(m.write.risk == "regulation" for m in written if m.write.installer))
+
+    def test_pre_releases_are_accepted(self) -> None:
+        """A pre-release of the definitions (`4.0.0-rc.1`, the add-on's option definitions_preview) is read as its
+        release; one of the next major is not."""
+        self.assertTrue(accepts("4.0.0-rc.1") and accepts("4.1.0-rc.2"))
+        self.assertFalse(accepts("5.0.0-rc.1"))
+        raw = json.loads(json.dumps(self.raw))
+        raw["definitions"]["version"] = "4.0.0-rc.1"
+        self.assertEqual(Model.from_dict(raw).version, "4.0.0-rc.1")
+        with mock.patch.dict("os.environ", {"WEISHAUPT_DEFINITIONS_SET": "preview"}):
+            self.assertEqual(Config.from_sources(None).definitions_set, "preview")
+
+    def test_tiers_moved_by_the_levels(self) -> None:
+        """From 4.0.0 the tier is the write line's level: the slope stays regulation but is a user write; the
+        holiday dates are comfort; the manager's hot-water setpoint is an installer write."""
+        model = Model.from_dict(self.raw)
+        for key, installer in (("em1/GradientCurve", False), ("fs1/RoomFrostProtectionTemp", False),
+                               ("fs1/HolidayStartDay", False), ("ka/DHWSetpoint", True), ("ka/SupplyMaxTemp", True),
+                               ("fs1/SupplyMaxTemp", True)):
+            with self.subTest(key=key):
+                self.assertEqual(model.messages[key].write.installer, installer)
+
+    def test_metadata_without_levels_keeps_the_risk_class(self) -> None:
+        model = Model.from_dict(json.loads(METADATA_39.read_text(encoding="utf-8")))
+        self.assertFalse(model.write_levels)
+        self.assertFalse(model.hypotheses)
+        for message in model.messages.values():
+            if message.write is not None:
+                self.assertEqual(message.write.installer, message.write.risk == "regulation", message.key)
+                self.assertIsNone(message.write.level)
+
+    def test_hypotheses_in_the_messages_only_when_experimental(self) -> None:
+        model = Model.from_dict(self.raw, experimental=True)
+        self.assertTrue(set(model.hypotheses) <= set(model.messages))
+        for key in model.hypotheses:
+            message = model.messages[key]
+            with self.subTest(key=key):
+                self.assertTrue(message.experimental)
+                self.assertIsNone(message.write)
+                self.assertEqual(message.reading_class, "on_demand")  # read with the settings, whatever its class
+                self.assertEqual(message.hypothesis["id"], model.hypotheses[key].id)
+
+    # ---- access levels in the running bridge -------------------------------------------------------------------
+
+    async def test_installer_writes_need_the_level_install(self) -> None:
+        """Granted `install`, the installer settings are installer writes; not granted, ebusd hides their write line
+        and the bridge says so (`install_level_missing`, the log); the user writes are there either way."""
+        for levels, missing in ((INSTALL, False), (frozenset(), True)):
+            with self.subTest(levels=sorted(levels)):
+                with self.assertLogs("weishaupt2mqtt.engine", "INFO") as logs:
+                    _, pub, engine, _ = await self._bridge(levels, writes_enabled=True, installer_writes_enabled=True)
+                info = pub.last(f"{BASE}/bridge/info")
+                self.assertEqual(info["install_level_missing"], missing)
+                self.assertEqual(any("--accesslevel=install" in line for line in logs.output), missing)
+                for key in INSTALLER_HERE:
+                    self.assertEqual(key in engine.specs, not missing, key)
+                for key in USER_HERE:
+                    self.assertFalse(engine.specs[key].installer, key)
+                if not missing:
+                    for key in INSTALLER_HERE:
+                        self.assertTrue(engine.specs[key].installer, key)
+                        self.assertEqual(engine.specs[key].level, INSTALL_LEVEL)
+
+    async def test_topics_follow_the_level(self) -> None:
+        bus, pub, engine, _ = await self._bridge(INSTALL, writes_enabled=True, installer_writes_enabled=True)
+        engine.checksum_capability = "present"
+        document = self._descriptor(pub)
+        write = document["parameters"]["ka/DeCoupleMaxTemp"]["write"]
+        self.assertEqual((write["mqtt_level"], write["level"], write["confirm_required"]),
+                         ("installer", INSTALL_LEVEL, True))
+        self.assertTrue(write["topic"].endswith("/ka/installer/set"))
+        write = document["parameters"]["fs1/HolidayStartYear"]["write"]
+        self.assertEqual((write["mqtt_level"], write["confirm_required"]), ("user", False))
+        self.assertNotIn("level", write)
+        write = document["parameters"]["em1/GradientCurve"]["write"]
+        self.assertEqual((write["mqtt_level"], write["risk"]), ("user", "regulation"))
+        refused = await engine.write_setting("ka", "DeCoupleMaxTemp", 70, topic_level="user")
+        self.assertEqual((refused["status"], refused["reason"]), ("refused", "installer_topic_required"))
+        refused = await engine.write_setting("fs1", "HolidayStartYear", 27, topic_level="installer", confirm=True)
+        self.assertEqual(refused["status"], "refused")
+        metadata = pub.last(f"{BASE}/bridge/metadata")["messages"]
+        self.assertEqual(metadata["ka/DeCoupleMaxTemp"]["mqtt_level"], "installer")
+        self.assertEqual(metadata["fs1/HolidayStartYear"]["mqtt_level"], "user")
+        self.assertEqual(bus.writes, [])
+
+    # ---- experimental reads ------------------------------------------------------------------------------------
+
+    async def test_off_by_default(self) -> None:
+        for levels in (INSTALL, BOTH):  # even with an ebusd that lists them
+            with self.subTest(levels=sorted(levels)):
+                bus, pub, engine, _ = await self._bridge(levels)
+                self.assertFalse(set(bus.reads) & set(engine.model.hypotheses))
+                document = self._descriptor(pub)
+                self.assertFalse(set(document["parameters"]) & set(engine.model.hypotheses))
+                self.assertFalse(set(pub.last(f"{BASE}/bridge/metadata")["messages"]) & set(engine.model.hypotheses))
+                info = pub.last(f"{BASE}/bridge/info")["experimental_reads"]
+                self.assertEqual((info["enabled"], info["listed"]), (False, 0))
+                self.assertEqual(info["hypotheses"], sum(h.circuit in ON_REFERENCE
+                                                         for h in engine.model.hypotheses.values()))
+                for circuit in ON_REFERENCE:
+                    state = pub.last(f"{BASE}/{circuit}/state") or {}
+                    self.assertNotIn("_experimental", state)
+
+    async def test_on_read_published_marked_never_written(self) -> None:
+        bus, pub, engine, _ = await self._bridge(BOTH, experimental_reads=True, writes_enabled=True,
+                                                 installer_writes_enabled=True)
+        engine.checksum_capability = "present"
+        here = [h for h in engine.model.hypotheses.values() if h.circuit in ON_REFERENCE]
+        self.assertTrue(here)
+        info = pub.last(f"{BASE}/bridge/info")["experimental_reads"]
+        self.assertEqual((info["enabled"], info["hypotheses"], info["listed"]), (True, len(here), len(here)))
+        document = self._descriptor(pub)
+        metadata = pub.last(f"{BASE}/bridge/metadata")["messages"]
+        for h in here:
+            with self.subTest(key=h.key):
+                self.assertIn(h.key, bus.reads)
+                state = pub.last(f"{BASE}/{h.circuit}/state")
+                self.assertIn(h.name, state)
+                self.assertIn(h.name, state["_experimental"])
+                parameter = document["parameters"][h.key]
+                self.assertEqual(parameter["experimental"]["id"], h.id)
+                self.assertIn("compare", parameter["experimental"])
+                self.assertNotIn("write", parameter)
+                self.assertNotIn(h.key, [k for r in document["regulations"] for k in r["parameters"]])
+                self.assertEqual((metadata[h.key]["mqtt_level"], metadata[h.key]["experimental"]), ("readonly", True))
+                result = await engine.write_setting(h.circuit, h.name, 1, topic_level="installer", confirm=True)
+                self.assertEqual(result["status"], "refused")
+        self.assertEqual(bus.writes, [])
+
+    async def test_on_without_the_level(self) -> None:
+        """An ebusd not granted NOT_YET_CONFIRMED (an external one) lists none: the bridge says so, reads fail
+        quietly, nothing is published."""
+        with self.assertLogs("weishaupt2mqtt.engine", "WARNING") as logs:
+            bus, pub, engine, _ = await self._bridge(INSTALL, experimental_reads=True)
+        self.assertTrue(any(HYPOTHESIS_LEVEL in line for line in logs.output))
+        self.assertEqual(pub.last(f"{BASE}/bridge/info")["experimental_reads"]["listed"], 0)
+        for circuit in ON_REFERENCE:
+            self.assertNotIn("_experimental", pub.last(f"{BASE}/{circuit}/state") or {})
+
+    # ---- the installation report -------------------------------------------------------------------------------
+
+    async def test_report_section_on(self) -> None:
+        _, _, engine, _ = await self._bridge(BOTH, experimental_reads=True)
+        engine.config.addon_version = "0.6.0"
+        with mock.patch("weishaupt2mqtt.engine.REPORT_GAP", 0):
+            report = await engine.installation_report()
+        section = report["hypotheses"]
+        self.assertTrue(section["experimental_reads"])
+        self.assertEqual(section["level"], HYPOTHESIS_LEVEL)
+        self.assertEqual(section["versions"], {"bridge": "0.5.0", "addon": "0.6.0", "definitions": "4.0.0",
+                                               "ebusd": "ebusd 26.1.p20261120"})
+        self.assertIsNone(engine.bridge_info()["definitions_set"])  # outside the add-on
+        engine.config.definitions_set = "preview"  # the add-on on its pre-release (option definitions_preview)
+        with mock.patch("weishaupt2mqtt.engine.REPORT_GAP", 0):
+            preview = (await engine.installation_report())["hypotheses"]
+        self.assertEqual(preview["versions"]["definitions_set"], "preview")
+        self.assertIn("definitions_set preview", preview["issue_text"].splitlines()[0])
+        self.assertEqual(engine.bridge_info()["definitions_set"], "preview")
+        engine.config.definitions_set = ""
+        here = sorted(h.id for h in engine.model.hypotheses.values() if h.circuit in ON_REFERENCE)
+        self.assertEqual(sorted(e["id"] for e in section["entries"]), here)
+        self.assertEqual(section["read"], len(here))
+        first = section["entries"][0]
+        self.assertEqual(first["id"], "h001")
+        self.assertEqual(first["key"], "ka/OperatingMode")
+        self.assertEqual(first["device"]["software"], "0102")
+        self.assertEqual(first["telegram"], first["sent"])
+        self.assertEqual(first["answer"], "020b00")
+        self.assertIsNone(first["error"])
+        self.assertIsNone(first["panel"])
+        self.assertIn("what", first["compare"])
+        rc.check_read(first["telegram"])
+        # registers 425 and 426 hold a9 / aa, which ebusd escapes: read through the definition all the same
+        h008 = next(e for e in section["entries"] if e["id"] == "h008")
+        self.assertEqual((h008["telegram"], h008["error"]), ("15502203c9a901", None))
+        for telegram in ("1550230524e2fd1900", "155022030a1201", "105022036c1201", "fe5022036c1201", "350902030a5b00"):
+            with self.assertRaises(rc.NotARead, msg=telegram):
+                hyp.check_read(telegram)
+        hyp.check_read("350902035b0a02")
+        # the memory reads of the boiler automat (50 00, h026 to h030): items "code, address" after the check byte
+        h030 = next(e for e in section["entries"] if e["id"] == "h030" and e["key"] == "bc1/ManufacturerSettings")
+        self.assertEqual(h030["memory"], {"area": "eeprom", "address": 2, "length": 22})
+        self.assertIsNone(h030["register"])
+        self.assertTrue(h030["telegram"].startswith("085000"))
+        self.assertEqual((h030["error"], h030["telegram"]), (None, h030["sent"]))
+        for telegram in ("0850000332b202920e"[:-2], "085000037e0121", "085000037f0121", "0850000306060a"):
+            with self.assertRaises(rc.NotARead, msg=telegram):
+                hyp.check_read(telegram)
+        hyp.check_read("08500005e206019296")
+        # nothing that names a site: no ebusd host or port, no serial number
+        text = json.dumps(section)
+        for word in (engine.config.ebusd_host, "serial", "127.0.0.1"):
+            self.assertNotIn(word, text)
+        # the link to a new issue: the form, the panel values' field filled in, within the limit
+        url = urlparse(section["issue_url"])
+        query = parse_qs(url.query)
+        self.assertEqual((url.netloc, url.path), ("github.com", "/aghulas/weishaupt-ebus/issues/new"))
+        self.assertEqual(query["template"], ["installation-report.yml"])
+        self.assertIn("- h001 ka/OperatingMode @15: ", query["displays"][0])
+        self.assertIn("- h002 em2/RoomThermostatFunction @51: 0 [020b00]; panel P505 (circuit 1), P506 (cir…: ?",
+                      query["displays"][0])
+        self.assertIn("- h030 bc1/ManufacturerSettings @08: ", query["displays"][0])
+        self.assertNotIn("shortened", query["displays"][0])  # the 51 of the reference installation fit
+        self.assertLessEqual(len(section["issue_url"]), hyp.URL_LIMIT)
+
+    async def test_report_section_off_and_not_granted(self) -> None:
+        _, _, engine, _ = await self._bridge(INSTALL)
+        with mock.patch("weishaupt2mqtt.engine.REPORT_GAP", 0):
+            report = await engine.installation_report()
+        self.assertEqual(report["hypotheses"]["experimental_reads"], False)
+        self.assertIn("h001", report["hypotheses"]["available"])
+        self.assertNotIn("entries", report["hypotheses"])
+        _, _, engine, _ = await self._bridge(INSTALL, experimental_reads=True)
+        with mock.patch("weishaupt2mqtt.engine.REPORT_GAP", 0):
+            report = await engine.installation_report()
+        section = report["hypotheses"]
+        self.assertEqual(section["read"], 0)
+        self.assertTrue(all(e["error"] == hyp.NOT_LISTED for e in section["entries"]))
+
+    def test_issue_link_is_shortened(self) -> None:
+        entry = {"id": "h001", "key": "ka/OperatingMode", "address": "15", "device": {"software": "0102"},
+                 "compare": {"what": "x" * 200}, "decoded": "Standby", "answer": "020100", "error": None, "at": "t"}
+        section = {"versions": {"definitions": "4.0.0"}, "entries": [dict(entry) for _ in range(60)]}
+        url = hyp.issue_url(section)
+        self.assertLessEqual(len(url), hyp.URL_LIMIT)
+        self.assertIn("shortened", parse_qs(urlparse(url).query)["displays"][0])
+        self.assertEqual(parse_qs(urlparse(url).query)["problem"], [hyp.PROBLEM_TEXT])  # required, prefilled
+
+
+if __name__ == "__main__":
+    unittest.main()

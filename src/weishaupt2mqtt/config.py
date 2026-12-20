@@ -108,6 +108,16 @@ class Config:
     # It changes the descriptor only (what a heating circuit follows), neither reads nor writes.
     room_unit_modules: dict[str, str] = field(default_factory=dict)
 
+    # Experimental reads: the hypotheses of the definitions (4.0.0 and later, ebusd level NOT_YET_CONFIRMED) are
+    # read with the settings, published marked experimental, never written, and added to the installation report.
+    # Only an ebusd granted that level lists them (the add-on's option `experimental_reads` grants it).
+    experimental_reads: bool = False
+    # Version of the add-on that runs the bridge, for the installation report (set by the add-on); empty elsewhere
+    addon_version: str = ""
+    # Which of the add-on's bundled definitions sets the bridge and ebusd run: `stable`, or `preview` (the add-on's
+    # option definitions_preview: a pre-release, its version ending in -rc.N); empty outside the add-on
+    definitions_set: str = ""
+
     @classmethod
     def from_sources(cls, options_path: Path | None = None) -> "Config":
         """Load from an optional JSON file (e.g. /data/options.json), overridden by env vars."""
@@ -162,4 +172,7 @@ class Config:
             clock_sync_interval=float(get("clock_sync_interval", "CLOCK_SYNC_INTERVAL", 1800.0)),
             state_file=Path(state_val) if state_val else None,
             room_unit_modules=_pairs(get("room_unit_modules", "ROOM_UNIT_MODULES", "")),
+            experimental_reads=_bool(get("experimental_reads", "EXPERIMENTAL_READS", False)),
+            addon_version=str(get("addon_version", "WEISHAUPT_ADDON_VERSION", "") or ""),
+            definitions_set=str(get("definitions_set", "WEISHAUPT_DEFINITIONS_SET", "") or ""),
         )

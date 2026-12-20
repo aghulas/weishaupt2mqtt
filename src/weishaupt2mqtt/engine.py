@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from . import __version__, clock, descriptor, faults, report_core
+from . import __version__, clock, descriptor, faults, hypotheses, report_core
 from .config import Config
 from .ebusd import (
     EbusdClient,
@@ -23,7 +23,18 @@ from .ebusd import (
     EbusdNotFound,
 )
 from .guard import WriteGuard, WriteRefused
-from .model import ACCEPTED_DEFINITIONS, OWN_STATUS_UNDER_MANAGER, Field, Message, Model, accepts, loaded_circuits
+from .model import (
+    ACCEPTED_DEFINITIONS,
+    HYPOTHESIS_LEVEL,
+    INSTALL_LEVEL,
+    OWN_STATUS_UNDER_MANAGER,
+    Field,
+    Hypothesis,
+    Message,
+    Model,
+    accepts,
+    loaded_circuits,
+)
 from .programs import (
     DayError,
     Program,
@@ -151,7 +162,9 @@ class WeishauptEngine:
         self.config = config
         self.client = client or EbusdClient(config.ebusd_host, config.ebusd_port, timeout=config.ebusd_timeout)
         self.raw_metadata: dict[str, Any] = json.loads(Path(config.metadata_path).read_text(encoding="utf-8"))
-        self.model: Model = Model.from_dict(self.raw_metadata)
+        # with the experimental reads, the hypotheses (definitions 4.0.0, level NOT_YET_CONFIRMED) join the messages:
+        # read only, read with the settings, published and described marked experimental
+        self.model: Model = Model.from_dict(self.raw_metadata, experimental=config.experimental_reads)
         if not accepts(self.model.version):
             (first, beyond) = ACCEPTED_DEFINITIONS
             _LOGGER.warning("The metadata is of the definitions %s; this bridge is made for %s to before %s",
@@ -179,6 +192,10 @@ class WeishauptEngine:
         self.placeholders: dict[str, str] = {}
         self.programs: dict[str, Program] = {}
         self.slot_specs: dict[str, SlotSpec] = {}
+        # what ebusd shows of the lines that carry an access level, on the present circuits (`_check_levels`):
+        # installer settings whose write line it hides (not granted `install`), hypotheses it lists
+        self.install_hidden: list[str] = []
+        self.hypotheses_listed: list[str] = []
 
         # Latest decoded state per circuit / program / faults
         self.states: dict[str, dict[str, Any]] = {}
@@ -358,8 +375,55 @@ class WeishauptEngine:
                 _LOGGER.debug("Could not load write definitions for %s: %s", circuit, err)
                 loaded[circuit] = []
         self._take_definitions(loaded)
+        await self._check_levels(loaded)
         if self.checksum_capability == "unknown":
             await self._probe_checksum()
+
+    def _hypotheses_here(self) -> list[Hypothesis]:
+        present = set(self.present_circuits)
+        return [h for h in self.model.hypotheses.values() if h.circuit in present]
+
+    async def _check_levels(self, loaded: dict[str, list[Any]]) -> None:
+        """Say when ebusd hides lines the bridge needs because it was not granted their access level (definitions
+        4.0.0 and later), which it would otherwise do silently: the installer settings' write lines (`install`), and
+        with the experimental reads the hypotheses (`NOT_YET_CONFIRMED`). Nothing is sent to the bus (`find -f`)."""
+        listed = {(c, d.name) for c, found in loaded.items() for d in found if d.direction == "w"}
+        leveled = [m for m in self.model.messages.values() if m.circuit in self.present_circuits
+                   and m.write is not None and m.write.level == INSTALL_LEVEL]
+        hidden = sorted(m.key for m in leveled if (m.circuit, m.name) not in listed)
+        # none of them listed while ebusd lists other write lines (it has loaded the devices' files): not granted
+        hidden = hidden if leveled and len(hidden) == len(leveled) and listed else []
+        if hidden and hidden != self.install_hidden:
+            _LOGGER.warning("ebusd lists no write line of the %d installer settings of level %s on this bus: it was "
+                            "not granted that level, and they stay read only. Start ebusd with --accesslevel=%s "
+                            "(the add-on's own ebusd has it)", len(hidden), INSTALL_LEVEL, INSTALL_LEVEL)
+        self.install_hidden = hidden
+        here = self._hypotheses_here()
+        if not here:
+            self.hypotheses_listed = []
+            return
+        if not self.model.experimental:
+            _LOGGER.info("The definitions %s carry %d experimental reads (hypotheses, level %s) for the devices on "
+                         "this bus; not read: the experimental reads are off", self.model.version, len(here),
+                         HYPOTHESIS_LEVEL)
+            self.hypotheses_listed = []
+            return
+        names: set[tuple[str, str]] = set()
+        for circuit in sorted({h.circuit for h in here}):
+            try:
+                names |= {(circuit, d.name) for d in await self.client.definitions(circuit)}
+            except EbusdConnectionError:
+                raise
+            except EbusdError as err:
+                _LOGGER.debug("Could not list the definitions of %s: %s", circuit, err)
+        self.hypotheses_listed = sorted(h.key for h in here if (h.circuit, h.name) in names)
+        if not self.hypotheses_listed:
+            _LOGGER.warning("Experimental reads are on, but ebusd lists none of the %d hypotheses for this bus: it was "
+                            "not granted the level %s (--accesslevel=install;%s)", len(here), HYPOTHESIS_LEVEL,
+                            HYPOTHESIS_LEVEL)
+        else:
+            _LOGGER.info("Experimental reads on: %d hypotheses read with the settings, read only, published as "
+                         "experimental", len(self.hypotheses_listed))
 
     async def _probe_checksum(self) -> None:
         """Whether ebusd computes the run-time checksum, without writing to the bus. `unknown` while no write
@@ -462,6 +526,8 @@ class WeishauptEngine:
         return {
             "bridge_version": __version__,
             "definitions_version": self.model.version,
+            # `preview`: the add-on runs its bundled pre-release of the definitions (option definitions_preview)
+            "definitions_set": self.config.definitions_set or None,
             "ebusd_version": self.info.version if self.info else None,
             "run_time_checksum": self.checksum_capability,
             "bus_signal": bool(self.ebusd_reachable and self.info and self.info.signal),
@@ -470,6 +536,15 @@ class WeishauptEngine:
             "circuits": list(self.present_circuits) + [former for former in self.alias_circuits().values()],
             "circuits_waiting": list(self.waiting_circuits),
             "manager_status": self.manager_status,
+            # the hypotheses of the definitions (4.0.0 and later): read and published marked experimental only when
+            # on; `listed`: those ebusd holds (granted NOT_YET_CONFIRMED) on the devices of this bus
+            "experimental_reads": {
+                "enabled": self.model.experimental,
+                "hypotheses": len(self._hypotheses_here()),
+                "listed": len(self.hypotheses_listed),
+            },
+            # installer settings whose write line ebusd hides (not granted the level install): read only here
+            "install_level_missing": bool(self.install_hidden),
             "writes": {
                 "enabled": self.guard.writes_enabled,
                 "installer_enabled": self.guard.installer_writes_enabled,
@@ -494,10 +569,16 @@ class WeishauptEngine:
         meta["messages"] = {key: msg for key, msg in meta.get("messages", {}).items() if msg.get("circuit") in present}
         if isinstance(meta.get("groups"), list):
             meta["groups"] = [group for group in meta["groups"] if group.get("circuit") in present]
+        if not self.model.experimental:  # neither read nor published: the hypotheses stay out
+            meta["messages"] = {key: msg for key, msg in meta["messages"].items() if key not in self.model.hypotheses}
         for key, msg in meta.get("messages", {}).items():
+            if key in self.model.hypotheses:
+                msg["mqtt_level"] = "readonly"
+                msg["experimental"] = True
+                continue
             spec = self.specs.get(key)
             if spec is not None:
-                msg["mqtt_level"] = "installer" if spec.risk == "regulation" else "user"
+                msg["mqtt_level"] = "installer" if spec.installer else "user"
             else:
                 msg["mqtt_level"] = "readonly"
         return meta
@@ -622,6 +703,13 @@ class WeishauptEngine:
                     circuit_state[msg.name] = decoded
                     circuit_changed = True
             if circuit_changed:
+                # the values of hypotheses (experimental reads): named, so that a client can mark them
+                experimental = sorted(name for name in circuit_state
+                                      if f"{circuit}/{name}" in self.model.hypotheses and self.model.experimental)
+                if experimental:
+                    circuit_state["_experimental"] = experimental
+                else:
+                    circuit_state.pop("_experimental", None)
                 circuit_state["_updated"] = _now_iso()
                 changed.append(circuit)
         return changed
@@ -841,7 +929,7 @@ class WeishauptEngine:
         if spec is None or circuit in self.boiler_circuits:
             return {**base, "status": "refused", "reason": "read_only"}
 
-        is_installer = spec.risk == "regulation"
+        is_installer = spec.installer
         try:
             # 1. Level-topic separation (Option B)
             if is_installer and topic_level != "installer":
@@ -1095,7 +1183,20 @@ class WeishauptEngine:
                 await asyncio.sleep(wait)
             last[0] = time.monotonic()
 
-        return await report_core.collect(ebusd, slaves, definitions, slot)
+        report = await report_core.collect(ebusd, slaves, definitions, slot)
+        # the hypotheses of the definitions (4.0.0 and later): with the experimental reads, each of a device on this
+        # bus read once after the list, for the owner to compare with the panel and send back; off, only how many
+        if self.model.hypotheses:
+            if self.model.experimental:
+                versions = {"bridge": __version__, "addon": self.config.addon_version,
+                            "definitions": self.model.version, "definitions_set": self.config.definitions_set,
+                            "ebusd": self.info.version if self.info else None}
+                report["hypotheses"] = await hypotheses.collect(
+                    ebusd, self.model.hypotheses.values(), slaves, definitions, slot, versions)
+            else:
+                report["hypotheses"] = hypotheses.off(self.model.hypotheses.values(),
+                                                      {c for s in slaves for c in s.circuits})
+        return report
 
     async def handle_bridge_config(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Handle `weishaupt/bridge/config/set` commands."""

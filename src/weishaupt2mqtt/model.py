@@ -39,7 +39,11 @@ METADATA_FILE = Path(__file__).parent / "metadata.json"
 # the boiler status broadcast (`broadcast/KaStatus`) carried is decoded as a message of its own device where one sends
 # it: `ka/Status` under a system manager, with four fields renamed, and `ob/Status` on an oil boiler (`SUPERSEDED`).
 # The bridge reads 2.x and 3.x metadata alike: what changes is in the metadata it is given.
-ACCEPTED_DEFINITIONS = (0, 6), (4, 0)  # first version accepted, first version no longer accepted
+# 4.0 puts ebusd access levels on the lines (`write.level` "install" on the write line of the settings of the
+# panel's installer level, `level` "NOT_YET_CONFIRMED" on every line of a hypothesis, see `HYPOTHESIS_LEVEL`), moves
+# the holiday dates and level to comfort and the manager's hot-water setpoint to regulation, and ships the
+# hypotheses on the stable release. Schema 1 still: the keys are new, nothing is renamed.
+ACCEPTED_DEFINITIONS = (0, 6), (5, 0)  # first version accepted, first version no longer accepted
 # A broadcast message that the definitions decode as a message of a device on an installation where that device is
 # there: ebusd then fills the device's message and leaves the broadcast one empty. Not a rename (`renamed_from`
 # cannot say it: the broadcast message is still the one of a boiler without a system manager), so it is held here.
@@ -74,6 +78,13 @@ OWN_STATUS_UNDER_MANAGER = ("ka/Status", ("ob/Status", "ga12/Status", "ga315/Sta
 ON_OFF = {"0": "off", "1": "on"}
 NAME_SEPARATOR = " – "
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+# The ebusd access level of the installer writes (`write.level`) and of the hypotheses (the message's `level`),
+# definitions 4.0.0 and later. ebusd hides a line with a level from a client not granted it: the add-on grants
+# `install` always (the bridge's installer switch is the gate) and `NOT_YET_CONFIRMED` with its experimental reads.
+INSTALL_LEVEL = "install"
+HYPOTHESIS_LEVEL = "NOT_YET_CONFIRMED"
 
 
 def accepts(version: str) -> bool:
@@ -141,6 +152,11 @@ class WriteConditions:
     # and at or above `above`
     below: str | None = None
     above: str | None = None
+    # the ebusd access level of the write line (definitions 4.0.0 and later): "install", or None for none
+    level: str | None = None
+    # whether the write is an installer write (installer switch, `installer/set` topic, confirmation): from
+    # `level` when the document carries write levels (4.0.0 and later), from `risk` "regulation" before
+    installer: bool = False
 
 
 @dataclass(frozen=True)
@@ -171,6 +187,14 @@ class Message:
     # key of the member of a family this message continues (definitions 2.4.0 and later): one entry of a fault
     # history read in two telegrams; the message is not in the group's members, its fields belong to that entry
     part_of: str | None = None
+    # a hypothesis (metadata `status: "hypothesis"`, definitions 4.0.0 and later at the ebusd level
+    # NOT_YET_CONFIRMED): its record (`hypothesis` of the message: id, claim, expect, compare, ...). Only in
+    # `Model.messages` with the experimental reads, read only, read with the settings, published marked experimental
+    hypothesis: dict[str, Any] | None = None
+
+    @property
+    def experimental(self) -> bool:
+        return self.hypothesis is not None
 
     @property
     def writable(self) -> bool:
@@ -355,6 +379,22 @@ class Mismatch:
     detail: str = ""
 
 
+@dataclass(frozen=True)
+class Hypothesis:
+    """A message whose meaning is a hypothesis (metadata `status: "hypothesis"`): what the installation report needs to
+    read it and to say what to compare (`hypothesis` of the message)."""
+    key: str
+    circuit: str
+    name: str
+    address: str
+    device: str
+    record: dict[str, Any]
+
+    @property
+    def id(self) -> str:
+        return str(self.record.get("id") or "")
+
+
 @dataclass
 class Model:
     version: str
@@ -392,19 +432,34 @@ class Model:
         return self.groups.get(key)
     _by_circuit: dict[str, Device] = field(default_factory=dict)
     menus: dict[str, tuple[Menu, ...]] = field(default_factory=dict)  # device type -> its menus, in order
+    # the messages whose meaning is a hypothesis (`status: "hypothesis"`), always; in `messages` too only with the
+    # experimental reads (`from_dict(experimental=True)`), else never polled, published, described or compared
+    hypotheses: dict[str, Hypothesis] = field(default_factory=dict)
+    experimental: bool = False  # the hypotheses are in `messages` (experimental reads on)
+    # the document carries ebusd access levels on its write lines (`write.level`, definitions 4.0.0 and later): the
+    # installer writes are those of level "install"; without, those of risk "regulation"
+    write_levels: bool = False
 
     @classmethod
-    def load(cls, path: Path = METADATA_FILE) -> Model:
-        return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+    def load(cls, path: Path = METADATA_FILE, experimental: bool = False) -> Model:
+        return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")), experimental)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> Model:
+    def from_dict(cls, data: dict[str, Any], experimental: bool = False) -> Model:
+        """`experimental`: the experimental reads are on, the hypotheses join the messages (read only, read with the
+        settings). Off, they stay out: ebusd, not granted their level, does not list them."""
         if data.get("schema") != SCHEMA:
             raise ValueError(f"metadata schema {data.get('schema')!r}, this version reads schema {SCHEMA}")
         devices = {
             key: Device(key, d["type"], d["label"], tuple(Circuit(**c) for c in d["circuits"]))
             for key, d in data["devices"].items()}
-        messages = {key: _message(key, m) for key, m in data["messages"].items()}
+        write_levels = any(isinstance(m.get("write"), dict) and m["write"].get("level")
+                           for m in data["messages"].values())
+        hypotheses = {key: Hypothesis(key, m["circuit"], m["name"], m["address"], m["device"],
+                                      dict(m.get("hypothesis") or {}))
+                      for key, m in data["messages"].items() if is_hypothesis(m)}
+        messages = {key: _message(key, m, write_levels) for key, m in data["messages"].items()
+                    if experimental or key not in hypotheses}
         groups = {
             f"{g['circuit']}/{g['id']}": Group(
                 f"{g['circuit']}/{g['id']}", g["family"], g["circuit"], g["device"],
@@ -415,6 +470,9 @@ class Model:
         model = cls(data["definitions"]["version"], data["definitions"].get("commit", ""),
                     tuple(data["languages"]), devices, messages, groups)
         model._by_circuit = {c.circuit: d for d in devices.values() for c in d.circuits}
+        model.hypotheses = hypotheses
+        model.experimental = experimental
+        model.write_levels = write_levels
         model.menus = {kind: tuple(Menu(m["id"], m.get("parent") or "", m["label"]) for m in items)
                        for kind, items in data.get("menus", {}).items()}
         model.value_entities = _value_entities(model)
@@ -565,23 +623,34 @@ class Model:
         return mismatches
 
 
-def _message(key: str, data: dict[str, Any]) -> Message:
+def is_hypothesis(data: dict[str, Any]) -> bool:
+    """A message of the metadata whose meaning is a hypothesis: `status` "hypothesis" (definitions 4.0.0, and the
+    test channel before), or its lines at the level NOT_YET_CONFIRMED."""
+    return data.get("status") == "hypothesis" or data.get("level") == HYPOTHESIS_LEVEL
+
+
+def _message(key: str, data: dict[str, Any], write_levels: bool = False) -> Message:
     fields = tuple(
         Field(f["name"], f["type"], index, f.get("kind", data["kind"]), f.get("label"), f.get("unit"),
               f.get("divisor"), f.get("values"), f.get("value_labels"), bool(f.get("skip")), bool(f.get("guard")),
               f.get("min"), f.get("max"), f.get("step"), f.get("description"), f.get("absent"), f.get("renamed_from"),
               f.get("absent_below"), f.get("off"))
         for index, f in enumerate(data["fields"]))
-    write = data.get("write")
+    hypothesis = (dict(data.get("hypothesis") or {}) or {"id": ""}) if is_hypothesis(data) else None
+    write = None if hypothesis is not None else data.get("write")  # a hypothesis is never written
+    level = (write or {}).get("level") or None
     conditions = None if write is None else WriteConditions(
         write["source"], bool(write.get("runtime_checksum")), write["risk"], write.get("proof", ""),
         tuple(write.get("open", ())), write.get("min"), write.get("max"), write.get("step"), write.get("range_source"),
-        write.get("below"), write.get("above"))
+        write.get("below"), write.get("above"), level,
+        level == INSTALL_LEVEL if write_levels else write["risk"] == "regulation")
+    # a hypothesis is read with the settings, whatever its class: once an hour, from ebusd's cache in between
+    poll = "on_demand" if hypothesis is not None else data.get("poll")
     return Message(key, data["circuit"], data["name"], data["address"], data["device"], data["menu"], data["kind"],
-                   data["label"], bool(data["passive"]), data.get("poll"), fields, bool(data.get("compose")),
+                   data["label"], bool(data["passive"]), poll, fields, bool(data.get("compose")),
                    data.get("family"), data.get("group"), data.get("position"), data.get("same_as"),
                    conditions, data.get("renamed_from"), bool(data.get("read", True)), data.get("description"),
-                   data.get("shared_with"), data.get("part_of"))
+                   data.get("shared_with"), data.get("part_of"), hypothesis)
 
 
 def _base_type(name: str) -> str:
@@ -627,6 +696,10 @@ def _value_entities(model: Model) -> tuple[ValueEntity, ...]:
     drafts = []
     for message in model.messages.values():
         if message.same_as or message.family in ("program", "fault_history"):
+            continue
+        # a hypothesis (experimental reads) is no entity of its own: its name may be that of an established value
+        # of its device (`em2/MixerClosing` and the field `valveclosing` of `HcMode`, definitions 4.0.0)
+        if message.experimental:
             continue
         if not (message.read or message.passive):  # write-only (the date and time broadcast): nothing to show
             continue

@@ -73,6 +73,10 @@ class WriteSpec:
     value_labels: dict[int, dict[str, str]] | None = None  # raw value -> label per language
     below: str | None = None  # sibling message on the same circuit this setting must stay at or below (0.8.0+)
     above: str | None = None  # sibling message on the same circuit this setting must stay at or above (0.8.0+)
+    # an installer write (installer switch, `installer/set`, confirmation): `WriteConditions.installer`, from the
+    # write line's ebusd level "install" (definitions 4.0.0 and later), from the risk class "regulation" before
+    installer: bool = False
+    level: str | None = None  # the ebusd access level of the write line, when the metadata gives one
 
     @property
     def decimals(self) -> int:
@@ -217,7 +221,7 @@ def _spec(message: Message, definitions: list[Definition]) -> tuple[WriteSpec | 
         spec = WriteSpec(message.key, message.circuit, message.name, message.address.lower(),
                          definition.id[2:].lower(), fld.type, 1, float(min(values)), float(max(values)), 1.0, None,
                          conditions.source, conditions.risk, conditions.proof, tuple(conditions.open), "definitions",
-                         None, values, labels)
+                         None, values, labels, installer=conditions.installer, level=conditions.level)
         return spec, "", definition.id[:2].lower()
     # The range of the field (the CSV of the definitions); where the CSV cannot hold one (fractional bounds),
     # the range of the write conditions (metadata from 0.5.5 on). No range: not writable. Nothing here supplies one.
@@ -232,7 +236,8 @@ def _spec(message: Message, definitions: list[Definition]) -> tuple[WriteSpec | 
                      fld.type, divisor, float(minimum), float(maximum), float(step), fld.unit, conditions.source,
                      conditions.risk, conditions.proof, tuple(conditions.open), bounds_from,
                      conditions.range_source if bounds_from == "metadata" else None,
-                     below=conditions.below, above=conditions.above)
+                     below=conditions.below, above=conditions.above, installer=conditions.installer,
+                     level=conditions.level)
     return spec, "", definition.id[:2].lower()
 
 

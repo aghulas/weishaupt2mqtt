@@ -462,7 +462,7 @@ def _write(message: Message, spec: WriteSpec | None, specs: dict[str, WriteSpec]
     conditions = message.write
     if conditions is None or single_setting(message) is None or message.shared_with:
         return None
-    installer = conditions.risk == "regulation"
+    installer = conditions.installer  # the write line's ebusd level "install" (4.0.0), the risk class before
     out: dict[str, Any] = {
         "topic": f"{base}/{message.circuit}/installer/set" if installer else f"{base}/{message.circuit}/set",
         "key": pointer(message.name),
@@ -470,6 +470,8 @@ def _write(message: Message, spec: WriteSpec | None, specs: dict[str, WriteSpec]
     }
     if conditions.risk in RISKS:
         out["risk"] = conditions.risk
+    if conditions.level:
+        out["level"] = conditions.level
     out["confirm_required"] = installer
     out["result_topic"] = f"{base}/{message.circuit}/result"
     if conditions.proof:
@@ -504,6 +506,10 @@ def _parameter(model: Model, message: Message, config: Config, specs: dict[str, 
     if message.description:
         out["description"] = dict(message.description)
     out["kind"] = message.kind
+    if message.hypothesis is not None:
+        # a hypothesis (experimental reads): read only, its meaning not established; what to compare on the panel
+        record = message.hypothesis
+        out["experimental"] = {key: record[key] for key in ("id", "claim", "compare") if record.get(key)}
     # One value: `key` points at it. Several: `key` points at the object that holds them, each field at its own.
     out["read"] = {"topic": f"{base}/{message.circuit}/state", "key": pointer(message.name)}
     period, age = reading_period(config, message.reading_class), max_age(config, message.reading_class)
@@ -618,7 +624,7 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
         own = loops_of(device, config.room_unit_modules, circuits, boiler_circuits(model))
         members: dict[str, list[str]] = {loop.id: [] for loop in own}
         for message in messages:
-            loop = owner(message, own)
+            loop = None if message.experimental else owner(message, own)  # a hypothesis regulates nothing
             if loop is not None:
                 members[loop.id].append(message.key)
             parameters[message.key] = _parameter(model, message, config, specs, base, loop.id if loop else None,

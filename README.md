@@ -90,6 +90,7 @@ bridge's: the add-on 0.5.2 (USB adapters, ebusd and bridge watched) bundles the 
 | `max_writes_per_hour` | `30` | Hourly write budget, 1 to 200. |
 | `clock_sync_enabled` | `false` | `true`: the bridge sets the date and time of the installation from its own clock every 30 minutes (first time 30 minutes after the start). It is a write: it also needs `writes_enabled`. See [Set the date and time](#set-the-date-and-time) before switching it on. |
 | `report_raw_reads` | `false` | `true`: the internal ebusd starts with `--enablehex`, so that the installation report (`report` of `bridge/config/set`, asked by the companion's *Prepare an installation report*) can also read, as raw bytes, the requests of its fixed list that no definition covers yet. Reads only; the bridge sends nothing else as `hex`, but any other program on the add-on's loopback could. Without it the report keeps the reads through definitions and says the others were not possible. |
+| `experimental_reads` | `false` | Bridge 0.5.0 and add-on 0.6.0 and later, with definitions 4.0.0 and later (no effect before: they carry no hypothesis). `true`: the internal ebusd is also granted the level `NOT_YET_CONFIRMED`, at which the definitions ship their **hypotheses**: values whose meaning comes from the vendor's software and is not established. The bridge reads them with the settings, publishes them marked experimental (`_experimental` in `<circuit>/state`, `experimental` in the descriptor and `bridge/metadata`), never writes them, and adds them to the installation report with what to compare on the panel and a link to a prefilled issue, so that your panel values can confirm or refute them. Reads only. With `ebusd_external`, grant the level to that ebusd yourself (`--accesslevel=install;NOT_YET_CONFIRMED`). |
 | `room_unit_modules` | *(empty)* | For the regulation descriptor only: which heating module drives the circuit of each room unit, by ebusd circuit, `fs2=em2,fs3=em3`. Empty: each device is described on its own. It changes neither reads nor writes. |
 | `log_level` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`, for the bridge (ebusd logs at `notice`). |
 
@@ -490,6 +491,25 @@ Watch the time shown on a room unit after the first use.
 - **Back to an earlier version of the add-on:** the store offers only the latest. Make a backup of
   the add-on (Home Assistant backup) before an update and restore it.
 
+## Definitions 4.0: access levels and hypotheses
+
+The bridge 0.5.0 reads the definitions 0.6.0 up to, not including, 5.0.0. From 4.0.0 the definitions put ebusd
+**access levels** on some lines, and ebusd neither lists nor writes nor reads a line whose level its client was not
+granted:
+
+- `install` on the write line of the settings the panel shows on its installer level (41 write lines: every
+  setting of the system manager, the supply bounds of the modules and room units, and the boost, control variation,
+  frost limit and switch-on runtime of the room units). The add-on's ebusd is started with `--accesslevel=install` always: the bridge's own
+  installer switch (`installer_writes_enabled`) stays the gate. An external ebusd needs that option, or the bridge
+  says `install_level_missing` in `bridge/info` and those settings stay read only.
+- The bridge takes its installer level from that line: with 4.0.0 a write of level `install` is an installer write,
+  a write without a level a user write, whatever its risk class. The slope, the frost room temperature and the
+  summer/winter changeover of the modules and room units (on the panel's user level) become user writes
+  (`<circuit>/set`, no confirmation), the holiday dates too, and the system manager's hot-water setpoint an
+  installer write. A script that wrote one of them on the other topic is refused (`installer_topic_required`
+  or the reverse). With metadata before 4.0.0 the risk class decides, as before.
+- `NOT_YET_CONFIRMED` on every line of a **hypothesis**: see the option `experimental_reads`.
+
 ## Definitions 3.x
 
 The bridge 0.4.7 reads the definitions 2.x and 3.x, 3.9.0 included (0.2.1: up to 3.1.x). Of 3.x, load 3.0.1 or later:
@@ -645,6 +665,11 @@ automat's names, so its operating phases would be published under the wrong name
   subscriber.
 
 ## Report a problem
+
+With the experimental reads on, the installation report (button *Prepare an installation report* of the
+integration, or `{"report": true}` on `weishaupt/bridge/config/set`) has a section `hypotheses`: what each
+hypothesis read on your devices, and what to compare on the panel. Its `issue_url` opens a new issue with those
+lines filled in: replace each `?` by what the panel shows, and attach the report. Nothing is sent by the bridge.
 
 On <https://github.com/aghulas/weishaupt-ebus/issues>, with the bridge version, the payload of
 `weishaupt/bridge/info`, the lines of the log around the problem, what you published and the
