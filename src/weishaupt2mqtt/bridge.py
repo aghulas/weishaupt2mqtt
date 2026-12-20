@@ -375,7 +375,10 @@ class MqttBridge:
         except Exception as err:  # noqa: BLE001 - answered, never left without a result
             _LOGGER.exception("Installation report failed")
             result = {**base, "status": "error", "reason": "report_failed", "detail": f"{type(err).__name__}: {err}"}
-        await self.pub.publish(self.topic("bridge/result"), json.dumps(result, ensure_ascii=False), retain=False, qos=1)
+        try:
+            await self.pub.publish(self.topic("bridge/result"), json.dumps(result, ensure_ascii=False), retain=False, qos=1)
+        except self.transport_errors:
+            _LOGGER.warning("Installation report finished after MQTT disconnected; result not published")
 
     async def _dispatch(self, topic: str, raw_payload: str | bytes) -> None:
         prefix = self.base + "/"
@@ -432,7 +435,7 @@ class MqttBridge:
         if (len(parts) == 2 and parts[1] == "set") or (len(parts) == 3 and parts[1] == "installer" and parts[2] == "set"):
             circuit = parts[0]
             topic_level = "installer" if len(parts) == 3 else "user"
-            confirm = bool(payload.get("confirm", False))
+            confirm = payload.get("confirm") is True
             corr = payload.get("correlation_id")
             control_keys = {"confirm", "correlation_id"}
             settings = {k: v for k, v in payload.items() if k not in control_keys}
@@ -500,8 +503,8 @@ class MqttBridge:
                 retain=False,
                 qos=1,
             )
-            if res.get("status") == "ok":
-                changed = await self.engine.poll_programs()
+            if res.get("status") == "ok" or res.get("slots_written", 0) > 0:
+                changed = await self.engine.poll_programs([circuit])
                 for c, pid in changed:
                     await self.publish_program(c, pid)
                 await self.publish_bridge_info()
@@ -577,6 +580,9 @@ async def run_forever(config: Config) -> None:
                 try:
                     done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 finally:
+                    if bridge._report_task is not None and not bridge._report_task.done():
+                        bridge._report_task.cancel()
+                        await asyncio.gather(bridge._report_task, return_exceptions=True)
                     for task in tasks:
                         task.cancel()
                     await asyncio.gather(*tasks, return_exceptions=True)

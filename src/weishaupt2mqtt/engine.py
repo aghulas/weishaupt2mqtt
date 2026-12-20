@@ -225,7 +225,10 @@ class WeishauptEngine:
         self._health_reason: str | None = None
         self._health_since = _now_iso()
 
-        # Pre-index program groups by (circuit, group_id)
+        # Pre-index messages and program groups by circuit
+        self._messages_by_circuit: dict[str, list[Message]] = {}
+        for msg in self.model.messages.values():
+            self._messages_by_circuit.setdefault(msg.circuit, []).append(msg)
         self._groups_by_circuit: dict[str, dict[str, Any]] = {}
         for group in self.model.groups.values():
             if group.family in ("program", "dhw_program", "circ_program"):
@@ -666,9 +669,7 @@ class WeishauptEngine:
         for circuit in self._of_present(circuits):
             circuit_state = self.states.setdefault(circuit, {})
             circuit_changed = False
-            for msg in self.model.messages.values():
-                if msg.circuit != circuit:
-                    continue
+            for msg in self._messages_by_circuit.get(circuit, ()):
                 if msg.key in superseded:
                     # read before the device that takes it over was there (ebusd had not loaded its file yet): the
                     # value stops here, it must not stay beside the message that replaces it
@@ -1128,8 +1129,10 @@ class WeishauptEngine:
             if not to_write:
                 return {**base, "status": "unchanged", "slots_written": 0, "slots_unchanged": unchanged_count}
 
-            # 3. All-or-nothing budget check
+            # 3. All-or-nothing budget and per-register cooldown check
             self.guard.check_budget(len(to_write))
+            for slot_spec, target_raw in to_write:
+                self.guard.check_register(slot_spec.register_id, float(target_raw), 0.0, 65535.0, is_installer=False)
 
             # 4. Write each changed slot and read back
             written = 0
@@ -1326,8 +1329,8 @@ class WeishauptEngine:
                 wait = (target - self._now()).total_seconds()
                 if wait > 0:
                     await self._sleep(wait)
-                self.guard.record(CLOCK_REGISTER)
                 await self.client.write_broadcast(telegram, lambda: self._now() <= deadline)
+                self.guard.record(CLOCK_REGISTER)
                 entry["late"] = round((self._now() - target).total_seconds(), 3)
             finally:
                 self._bus_free.set()

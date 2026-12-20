@@ -785,6 +785,37 @@ class TestWeishaupt2Mqtt(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(getattr(loaded, name), getattr(Config(), name), name)
         self.assertEqual(loaded.poll_program_interval, 3600.0)
 
+    async def test_installer_confirm_must_be_boolean_true(self) -> None:
+        fake, pub, _, bridge = await self._make_bridge(writes_enabled=True, installer_writes_enabled=True)
+        await bridge.handle_message("weishaupt/em2/installer/set", json.dumps({"SupplyMaxTemp": 75.0, "confirm": "false"}))
+        res = pub.last("weishaupt/em2/result")
+        self.assertEqual(res["status"], "confirmation_required")
+        self.assertEqual(len(fake.writes), 0)
+
+    async def test_program_register_cooldown_enforced(self) -> None:
+        fake, pub, _, bridge = await self._make_bridge(writes_enabled=True, max_writes_per_hour=10)
+        await bridge.handle_message(
+            "weishaupt/fs1/program/heating1/set",
+            json.dumps({"days": {"1": ["06:30-18:00", "19:00-21:00"]}}),
+        )
+        self.assertEqual(pub.last("weishaupt/fs1/result")["status"], "ok")
+        # Immediate second write to the same slot (within 10s) must be refused
+        await bridge.handle_message(
+            "weishaupt/fs1/program/heating1/set",
+            json.dumps({"days": {"1": ["06:30-18:00", "19:30-21:00"]}}),
+        )
+        res = pub.last("weishaupt/fs1/result")
+        self.assertEqual(res["status"], "refused")
+        self.assertEqual(res["reason"], "register_interval")
+        self.assertEqual(len(fake.writes), 1)
+
+    async def test_sync_clock_late_does_not_consume_write_budget(self) -> None:
+        fake, pub, engine, bridge, _ = await self._clock_bridge(datetime(2026, 11, 27, 10, 14, 50))
+        fake.busy = clock.LATE + 0.5
+        await bridge.handle_message("weishaupt/bridge/config/set", json.dumps({"sync_clock": True}))
+        self.assertEqual(pub.last("weishaupt/bridge/result")["reason"], "clock_late")
+        self.assertEqual(engine.guard.used_last_hour, 0)
+
     def test_supervisor_mqtt_auto_discovery(self) -> None:
         from unittest.mock import MagicMock, patch
 
