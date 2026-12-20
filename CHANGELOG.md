@@ -39,7 +39,8 @@ this repository still bundles 3.9.0, with which nothing below changes what the b
   ebusd escapes, a9 / aa, is read too), with the request, raw answer, decoded value, the device's
   software and hardware version, the claim, what to compare on the panel, the versions (bridge,
   add-on, definitions, ebusd), and `issue_url`: a new issue of the installation-report form of
-  aghulas/weishaupt-ebus, its panel-values field filled in, one line per hypothesis with `?` for the
+  aghulas/weishaupt-ebus, its problem field prefilled ("Experimental reads report") and its panel-values
+  field filled in, one line per hypothesis with `?` for the
   panel value. Nothing is sent to GitHub. `report_core.py` (the companion's copy) and its list are
   unchanged: the section is built by `hypotheses.py`.
 - **Pre-releases of the definitions.** A version like `4.0.0-rc.1` (a GitHub pre-release of the

@@ -26,6 +26,9 @@ LABEL = ("experimental reads: hypotheses, not established. Compare each value wi
 ISSUE_REPOSITORY = "aghulas/weishaupt-ebus"
 ISSUE_TEMPLATE = "installation-report.yml"
 ISSUE_FIELD = "displays"  # "Values on the displays at the time of the report" of the form
+# the form's required field "problem", prefilled with a fixed sentence the owner can change
+PROBLEM_FIELD = "problem"
+PROBLEM_TEXT = "Experimental reads report"
 URL_LIMIT = 6000  # characters of the link, as the integration's
 NOT_LISTED = f"ebusd does not list this message: it was not granted the level {LEVEL}"
 
@@ -182,7 +185,8 @@ def issue_url(section: dict[str, Any]) -> str:
     text = section.get("issue_text") or issue_text(section)
     base = f"https://github.com/{ISSUE_REPOSITORY}/issues/new?"
     while True:
-        url = base + urlencode({"template": ISSUE_TEMPLATE, "title": title, ISSUE_FIELD: text})
+        url = base + urlencode({"template": ISSUE_TEMPLATE, "title": title, PROBLEM_FIELD: PROBLEM_TEXT,
+                                ISSUE_FIELD: text})
         if len(url) <= URL_LIMIT or not text:
             return url
         text = text[: max(0, len(text) - 200)].rsplit("\n", 1)[0] + "\n- (shortened: see the attached file)"

@@ -399,6 +399,7 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
         url = hyp.issue_url(section)
         self.assertLessEqual(len(url), hyp.URL_LIMIT)
         self.assertIn("shortened", parse_qs(urlparse(url).query)["displays"][0])
+        self.assertEqual(parse_qs(urlparse(url).query)["problem"], [hyp.PROBLEM_TEXT])  # required, prefilled
 
 
 if __name__ == "__main__":
