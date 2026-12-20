@@ -14,6 +14,7 @@ if [ -f "${OPTIONS_FILE}" ]; then
     LOG_LEVEL="${LOG_LEVEL:-$(jq -r '.log_level // "INFO"' "${OPTIONS_FILE}")}"
     REPORT_RAW_READS="${REPORT_RAW_READS:-$(jq -r '.report_raw_reads // false' "${OPTIONS_FILE}")}"
     EXPERIMENTAL_READS="${EXPERIMENTAL_READS:-$(jq -r '.experimental_reads // false' "${OPTIONS_FILE}")}"
+    DEFINITIONS_PREVIEW="${DEFINITIONS_PREVIEW:-$(jq -r '.definitions_preview // false' "${OPTIONS_FILE}")}"
     SCAN_ADDRESSES="${SCAN_ADDRESSES-$(jq -r 'if has("scan_addresses") then (.scan_addresses // "") else "08" end' "${OPTIONS_FILE}")}"
     export WEISHAUPT_STATE_FILE="${WEISHAUPT_STATE_FILE:-/data/state.json}"
 else
@@ -25,12 +26,62 @@ else
     LOG_LEVEL="${LOG_LEVEL:-INFO}"
     REPORT_RAW_READS="${REPORT_RAW_READS:-false}"
     EXPERIMENTAL_READS="${EXPERIMENTAL_READS:-false}"
+    DEFINITIONS_PREVIEW="${DEFINITIONS_PREVIEW:-false}"
     SCAN_ADDRESSES="${SCAN_ADDRESSES-08}"
 fi
 # the bridge reads the option from options.json; exported for a start without it, and the version for its report
 export EXPERIMENTAL_READS
 export WEISHAUPT_ADDON_VERSION="${WEISHAUPT_ADDON_VERSION:-${BUILD_VERSION:-}}"
 METADATA_FILE="${WEISHAUPT_METADATA_PATH:-/etc/weishaupt/metadata.json}"
+EBUSD_CONFIG_PATH="/etc/weishaupt/config"
+PREVIEW_DIR="${PREVIEW_DIR:-/etc/weishaupt/preview}"
+DEFINITIONS_SET="stable"
+
+# Whether the version $2 is newer than $1 (`X.Y.Z` or a pre-release `X.Y.Z-rc.N`, which comes before its release:
+# 4.0.0-rc.1 < 4.0.0-rc.2 < 4.0.0 < 4.0.1-rc.1). Not `sort -V`, which puts 4.0.0-rc.1 after 4.0.0.
+preview_is_newer() {
+    python3 - "$1" "$2" <<'PY'
+import re, sys
+def key(text):
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?", text.strip())
+    return None if m is None else tuple(int(x) for x in m.groups()[:3]) + ((0, int(m[4])) if m[4] else (1, 0))
+stable, preview = key(sys.argv[1]), key(sys.argv[2])
+sys.exit(0 if stable and preview and preview > stable else 1)
+PY
+}
+
+# The definitions set the bundled ebusd and the bridge run: the stable one, or with the option definitions_preview
+# the pre-release bundled in PREVIEW_DIR (its CSV files and its metadata), when there is one newer than the stable
+# set. Sets EBUSD_CONFIG_PATH, METADATA_FILE and DEFINITIONS_SET, and says which set is loaded with its version.
+# With ebusd_external the option does nothing: the add-on cannot change that ebusd's definitions, and the bridge
+# does not compare them with its metadata.
+choose_definitions() {
+    local stable preview=""
+    stable="$(jq -r '.definitions.version // "?"' "${METADATA_FILE}" 2>/dev/null || echo "?")"
+    if [ "${DEFINITIONS_PREVIEW}" = "true" ]; then
+        if [ -f "${PREVIEW_DIR}/metadata.json" ] && [ -d "${PREVIEW_DIR}/config" ]; then
+            preview="$(jq -r '.definitions.version // ""' "${PREVIEW_DIR}/metadata.json" 2>/dev/null || echo "")"
+        fi
+        if [ "${EBUSD_EXTERNAL}" = "true" ]; then
+            echo "definitions_preview: no effect with ebusd_external (the add-on cannot change that ebusd's definitions); running the stable definitions."
+        elif [ -z "${preview}" ]; then
+            echo "definitions_preview: this build of the add-on bundles no pre-release of the definitions; running the stable definitions."
+        elif ! preview_is_newer "${stable}" "${preview}"; then
+            echo "definitions_preview: the bundled pre-release ${preview} is not newer than the stable ${stable}; running the stable definitions."
+        else
+            EBUSD_CONFIG_PATH="${PREVIEW_DIR}/config"
+            METADATA_FILE="${PREVIEW_DIR}/metadata.json"
+            DEFINITIONS_SET="preview"
+            echo "Definitions: ${preview}, a pre-release (option definitions_preview; the stable ${stable} is not loaded)."
+            return 0
+        fi
+    fi
+    echo "Definitions: ${stable} (stable)."
+}
+choose_definitions
+# the bridge reads the metadata of the set chosen, and says which set it is (bridge/info, installation report)
+export WEISHAUPT_METADATA_PATH="${METADATA_FILE}"
+export WEISHAUPT_DEFINITIONS_SET="${DEFINITIONS_SET}"
 
 # The ebusd access levels the bundled ebusd is granted (--accesslevel, `;`-separated). From definitions 4.0.0 the
 # write lines of the installer settings carry the level `install`, and every line of a hypothesis the level
@@ -252,7 +303,7 @@ if [ "${EBUSD_EXTERNAL}" != "true" ]; then
             ${DEVICE_ARGS[@]+"${DEVICE_ARGS[@]}"} \
             --address="${EBUSD_ADDRESS}" \
             --scanconfig \
-            --configpath=/etc/weishaupt/config \
+            --configpath="${EBUSD_CONFIG_PATH}" \
             --accesslevel="$(ebusd_access_level)" \
             --localhost \
             --port=8888 \
