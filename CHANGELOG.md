@@ -48,8 +48,14 @@ this repository still bundles 3.9.0, with which nothing below changes what the b
   `definitions_preview` runs its bundled pre-release and tells the bridge so
   (`WEISHAUPT_DEFINITIONS_SET=preview`): `bridge/info` gives `definitions_set` (`stable` or `preview`, absent
   outside the add-on), and the report's hypotheses section adds it to its versions and its issue lines.
-- Test data: the candidate metadata of 4.0.0 (`tests/data/metadata-4.0.0-candidate.json`, fork commit
-  32fd1f9), to be replaced by the release's file and its SHA-256 once published.
+  The image built from this repository bundles the same pre-release as the add-on 0.6.1, 4.0.0-rc.2
+  (build args `DEFS_PREVIEW_VERSION`, `DEFS_PREVIEW_SHA256`, `DEFS_PREVIEW_METADATA_SHA256`), run with
+  `-e DEFINITIONS_PREVIEW=true`; without it the stable 3.9.0 runs, as before.
+- Hypotheses on program slots (210 in 4.0.0-rc.2, the remote controls' weekly programs) are not
+  polled, published in `<circuit>/state` or described: they are listed in `bridge/metadata` and read
+  in the installation report only.
+- Test data: the release candidate's metadata (`tests/data/metadata-4.0.0-rc.2.json`, the release's
+  `weishaupt-metadata-4.0.0-rc.2.json`, SHA-256 as in its `sha256sums-4.0.0-rc.2.txt`).
 
 ## 0.4.7 (2026-12-19)
 
