@@ -13,6 +13,7 @@ if [ -f "${OPTIONS_FILE}" ]; then
     EBUSD_ADDRESS="${EBUSD_ADDRESS:-$(jq -r '.ebusd_address // "31"' "${OPTIONS_FILE}")}"
     LOG_LEVEL="${LOG_LEVEL:-$(jq -r '.log_level // "INFO"' "${OPTIONS_FILE}")}"
     REPORT_RAW_READS="${REPORT_RAW_READS:-$(jq -r '.report_raw_reads // false' "${OPTIONS_FILE}")}"
+    EXPERIMENTAL_READS="${EXPERIMENTAL_READS:-$(jq -r '.experimental_reads // false' "${OPTIONS_FILE}")}"
     SCAN_ADDRESSES="${SCAN_ADDRESSES-$(jq -r 'if has("scan_addresses") then (.scan_addresses // "") else "08" end' "${OPTIONS_FILE}")}"
     export WEISHAUPT_STATE_FILE="${WEISHAUPT_STATE_FILE:-/data/state.json}"
 else
@@ -23,8 +24,41 @@ else
     EBUSD_ADDRESS="${EBUSD_ADDRESS:-31}"
     LOG_LEVEL="${LOG_LEVEL:-INFO}"
     REPORT_RAW_READS="${REPORT_RAW_READS:-false}"
+    EXPERIMENTAL_READS="${EXPERIMENTAL_READS:-false}"
     SCAN_ADDRESSES="${SCAN_ADDRESSES-08}"
 fi
+# the bridge reads the option from options.json; exported for a start without it, and the version for its report
+export EXPERIMENTAL_READS
+export WEISHAUPT_ADDON_VERSION="${WEISHAUPT_ADDON_VERSION:-${BUILD_VERSION:-}}"
+METADATA_FILE="${WEISHAUPT_METADATA_PATH:-/etc/weishaupt/metadata.json}"
+
+# The ebusd access levels the bundled ebusd is granted (--accesslevel, `;`-separated). From definitions 4.0.0 the
+# write lines of the installer settings carry the level `install`, and every line of a hypothesis the level
+# `NOT_YET_CONFIRMED`; ebusd hides a line with a level from a client not granted it (find, read, write, write -h).
+# `install` always, so that the bridge's installer switch decides at run time; `NOT_YET_CONFIRMED` only with the
+# option experimental_reads. No effect on definitions without levels (3.9.0 and before).
+ebusd_access_level() {
+    if [ "${EXPERIMENTAL_READS}" = "true" ]; then
+        echo "install;NOT_YET_CONFIRMED"
+    else
+        echo "install"
+    fi
+}
+
+# What the option experimental_reads does with the definitions at hand: how many hypotheses they carry.
+experimental_reads_note() {
+    [ "${EXPERIMENTAL_READS}" = "true" ] || return 0
+    local count
+    count="$(jq '[.messages[] | select(.status == "hypothesis")] | length' "${METADATA_FILE}" 2>/dev/null || echo "")"
+    if [ "${EBUSD_EXTERNAL}" = "true" ]; then
+        echo "experimental_reads: the add-on cannot grant the level NOT_YET_CONFIRMED to an external ebusd; start it with --accesslevel=\"install;NOT_YET_CONFIRMED\"."
+    fi
+    if [ "${count}" = "0" ]; then
+        echo "experimental_reads: the bundled definitions carry no hypothesis (4.0.0 and later do): nothing to read."
+    elif [ -n "${count}" ]; then
+        echo "experimental_reads: on; the definitions carry ${count} hypotheses, read only, published as experimental."
+    fi
+}
 
 HEALTH_FILE="/run/weishaupt2mqtt.health"
 EBUSD_PID=""
@@ -208,6 +242,7 @@ if [ "${EBUSD_EXTERNAL}" != "true" ]; then
     if [ "${REPORT_RAW_READS}" = "true" ]; then
         EBUSD_EXTRA+=(--enablehex)
     fi
+    # --accesslevel: see ebusd_access_level.
     # Start internal ebusd bound to loopback only, with native ebusd MQTT disabled. Without a device, ebusd tries
     # mDNS three times (about 15 s) and exits when it finds no adapter: start it again every minute rather than
     # stop the add-on, so that an empty configuration leaves the add-on waiting, not restarting.
@@ -218,6 +253,7 @@ if [ "${EBUSD_EXTERNAL}" != "true" ]; then
             --address="${EBUSD_ADDRESS}" \
             --scanconfig \
             --configpath=/etc/weishaupt/config \
+            --accesslevel="$(ebusd_access_level)" \
             --localhost \
             --port=8888 \
             --loglevel=notice \
@@ -261,6 +297,7 @@ else
     echo external > "${HEALTH_FILE}"
 fi
 
+experimental_reads_note
 python3 -m weishaupt2mqtt --log-level "${LOG_LEVEL}" ${OPT_ARGS[@]+"${OPT_ARGS[@]}"} &
 BRIDGE_PID=$!
 

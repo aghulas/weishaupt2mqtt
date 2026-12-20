@@ -86,6 +86,8 @@ Published at startup and whenever any field changes (looked at after each readin
   "circuits": ["bc1", "bc2", "ka", "em1", "em2", "em3", "fs1", "fs2", "fs3"],
   "circuits_waiting": [],
   "manager_status": false,
+  "experimental_reads": {"enabled": false, "hypotheses": 23, "listed": 0},
+  "install_level_missing": false,
   "writes": {
     "enabled": true,
     "installer_enabled": false,
@@ -102,8 +104,21 @@ Published at startup and whenever any field changes (looked at after each readin
 ```
 
 - `definitions_version`: the release of the metadata the bridge reads. The bridge reads 0.6.0 up to, not
-  including, 4.0.0 (from 0.2.0 on; 0.1.12 and earlier were made for up to 2.x); another version is
-  logged at start.
+  including, 5.0.0 (0.5.0 and later; 0.2.0 to 0.4.7: up to 4.0.0; 0.1.12 and earlier were made for up to
+  2.x); another version is logged at start.
+- `experimental_reads` (from 0.5.0): the hypotheses of the definitions (4.0.0 and later, messages of
+  `status: "hypothesis"` whose lines carry the ebusd level `NOT_YET_CONFIRMED`). `enabled`: the option
+  `EXPERIMENTAL_READS` (add-on option `experimental_reads`); `hypotheses`: how many the definitions carry
+  for the devices on this bus; `listed`: how many of those ebusd lists (only an ebusd granted the level
+  does). Off, they are neither read nor published nor described, and left out of `bridge/metadata`. On,
+  they are read with the settings (once an hour), published in `<circuit>/state` and named in its
+  `_experimental`, described with `experimental`, marked `"experimental": true` (and `mqtt_level`
+  `readonly`) in `bridge/metadata`, never written, and read once more in the installation report
+  (section `hypotheses`, see "Installation report").
+- `install_level_missing` (from 0.5.0): `true` when the definitions put the ebusd level `install` on
+  the write line of installer settings (4.0.0 and later) and ebusd lists none of them while it lists
+  other write lines: it was not granted the level (`--accesslevel=install`), and those settings stay
+  read only. The add-on's own ebusd is granted it; an external one needs the option. Logged once.
 - `bus_signal`: ebusd answers and says it has a signal on the bus.
 - `run_time_checksum`: whether ebusd computes the run-time checksum of a register write (`present`),
   compares it as written (`absent`), or `unknown`. Found without sending anything to the bus, from
@@ -333,6 +348,24 @@ Accepted keys (one or more per payload, optional `correlation_id`):
   `decoded`, `error`, `at`). Refused with `invalid_payload` for anything but `true` or with other keys,
   and `report_running` while one is being read. Bridges before 0.3.0 ignore the key.
 
+  From 0.5.0, with definitions that carry hypotheses (4.0.0 and later), `report` has a section
+  `hypotheses`, apart from the fixed list (report_core.py, the list and its fingerprint are
+  unchanged). With the experimental reads off: `{"experimental_reads": false, "level":
+  "NOT_YET_CONFIRMED", "available": [ids of the hypotheses for the devices on this bus]}`. On: after
+  the list, each hypothesis of a device on the bus is read once through its loaded definition
+  (`read -f`, then the bytes from `find -e -h -vvv`; a `50 22` register read or a `09 02` service read,
+  never `hex`), and the section has `experimental_reads` `true`, `level`, `label`, `versions`
+  (`bridge`, `addon` when the add-on runs it, `definitions`, `ebusd`), `planned`, `read`, `answered`,
+  `entries` (per hypothesis: `id` `h001`…, `key`, `address`, `device` = `manufacturer`, `ident`,
+  `software`, `hardware` as ebusd's scan gives them, `register`, `claim`, `expect`, `compare` = what
+  to compare on the panel, `telegram`, `sent`, `answer`, `decoded`, `error`, `at`, and `panel`
+  `null`, for the owner's reading), `issue_text` (one line per hypothesis read, its panel value left
+  as `?`) and `issue_url`, a link to a new issue of the installation-report form of
+  aghulas/weishaupt-ebus with the field *Values on the displays* filled in with `issue_text` (6 000
+  characters at most, shortened past that). Nothing is sent to GitHub: the owner opens the link,
+  replaces each `?` by the panel's value and attaches the report. Nothing in the section names a
+  site: no ebusd host, no name, no serial number.
+
 Outcome is published on `weishaupt/bridge/result`: `status` (`ok`, `refused` or `error`),
 `changed` (the keys that were applied), for `refresh`, `not_refreshed` (above), and, for
 `sync_clock`, `clock`: the journal entry below.
@@ -409,6 +442,9 @@ are aggregated under `/program/<program_id>`, and raw fault slots, which are agg
   fields).
 - Memory reads (`50 00`) with `firstbyte != 0` are discarded and never overwrite valid values.
 - Includes `"_updated"` (ISO-8601 timestamp of the last update).
+- From 0.5.0, with the experimental reads on, `"_experimental"`: the names of the values of the
+  circuit whose meaning is a hypothesis (`status: "hypothesis"` in the metadata). Not established:
+  shown apart, never as a setting one can change.
 - Published when a value changed. A device whose reads fail keeps the state retained before:
   nothing replaces it.
 - A state an earlier run left retained, which the bridge has not published on this connection yet,

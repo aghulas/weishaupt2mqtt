@@ -138,8 +138,8 @@ class Definitions3Case(unittest.IsolatedAsyncioTestCase):
 
     def test_versions_accepted(self) -> None:
         self.assertEqual([accepts(v) for v in ("0.5.9", "0.6.0", "1.3.1", "2.5.0", "3.0.0", "3.0.1", "3.0.2", "3.1.0",
-                                                    "3.9.1", "4.0.0", "x")],
-                         [False, True, True, True, True, True, True, True, True, False, False])
+                                                    "3.9.1", "4.0.0", "4.9.9", "5.0.0", "x")],
+                         [False, True, True, True, True, True, True, True, True, True, True, False, False])
         self.assertEqual(self.model.version, "3.1.0")
 
     async def test_room_temperature_of_a_module_has_no_range(self) -> None:
