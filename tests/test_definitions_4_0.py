@@ -49,7 +49,7 @@ METADATA_40 = HERE / "data" / "metadata-4.0.0-candidate.json"
 INSTALL = frozenset({INSTALL_LEVEL})
 BOTH = frozenset({INSTALL_LEVEL, HYPOTHESIS_LEVEL})
 # of the reference installation (system manager, two modules, three room units): their circuits are on the bus
-ON_REFERENCE = ("ka", "em2", "em3", "fs1", "fs2", "fs3")
+ON_REFERENCE = ("bc1", "bc2", "ka", "em2", "em3", "fs1", "fs2", "fs3")
 # settings of the reference installation's write lines in the simulated ebusd (Ebusd39), by their 4.0.0 tier
 INSTALLER_HERE = ("ka/DeCoupleMaxTemp", "ka/CalorifierSwitchDiff", "fs1/ControlVariation", "fs1/FrostProtectionLimitTemp")
 USER_HERE = ("fs1/HolidayStartYear", "fs1/HolidayEndYear")
@@ -67,8 +67,8 @@ class Ebusd40(Ebusd39):
         self.write_level = {key: m.write.level for key, m in self.full.messages.items() if m.write is not None}
         for h in self.full.hypotheses.values():
             message = self.full.messages[h.key]
-            (fld,) = [f for f in message.fields if f.shown]
-            self.recorded[h.key] = (fld.values[min(fld.values, key=int)] if fld.values else "0",)
+            self.recorded[h.key] = tuple(fld.values[min(fld.values, key=int)] if fld.values and fld.shown else "0"
+                                         for fld in message.fields)  # every field, the hidden first byte included
 
     def _granted(self, key: str, write: bool = False) -> bool:
         level = self.write_level.get(key) if write else (HYPOTHESIS_LEVEL if key in self.full.hypotheses else None)
@@ -97,6 +97,17 @@ class Ebusd40(Ebusd39):
         lines = []
         for h in self.full.hypotheses.values():
             if h.circuit in self.circuits and self._granted(h.key):
+                if "memory" in h.record:  # 50 00: items "code, address", code = (bytes - 1) << 4 | area
+                    memory = h.record["memory"]
+                    area, address, left = {"ram": 1, "eeprom": 2, "xram": 3}[memory["area"]], memory["address"], memory["length"]
+                    items = b""
+                    while left:
+                        size = min(left, 16)
+                        high = bytes((0x06, address >> 8)) if address > 0xff else b""
+                        items += high + bytes((((size - 1) << 4) | area, address & 0xff))
+                        address, left = address + size, left - size
+                    lines.append(f"r,{h.circuit},{h.name},,,{h.address},5000,{rc.crc(items):02x}{items.hex()},,s,UCH,,,")
+                    continue
                 register = int(h.record["register"])
                 low, high = register & 0xff, register >> 8
                 ident = f"{rc.crc(bytes((low, high))):02x}{low:02x}{high:02x}"
@@ -115,7 +126,7 @@ class Ebusd40(Ebusd39):
         if verb == "find -e -h -vvv":
             (line,) = [row for row in self._hypothesis_csv().splitlines() if f",{circuit},{name}," in row]
             row = line.split(",")
-            return f"{circuit} {name} = 31{row[5]}{row[6]}03{row[7]} / 020b00 [ZZ={row[5]}, active read]"
+            return f"{circuit} {name} = 31{row[5]}{row[6]}{len(row[7]) // 2:02x}{row[7]} / 020b00 [ZZ={row[5]}, active read]"
         raise EbusdError(f"{text}: element not found")
 
 
@@ -154,7 +165,7 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(accepts(self.raw["definitions"]["version"]))
         model = Model.from_dict(self.raw)
         self.assertTrue(model.write_levels)
-        self.assertEqual(len(model.hypotheses), 41)
+        self.assertEqual(len(model.hypotheses), 61)  # 41 + h026-h030 on bc1-bc4
         self.assertEqual(sorted(h.id for h in model.hypotheses.values())[:2], ["h001", "h002"])
         self.assertFalse(set(model.hypotheses) & set(model.messages))
         written = [m for m in model.messages.values() if m.write is not None]
@@ -322,6 +333,16 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(rc.NotARead, msg=telegram):
                 hyp.check_read(telegram)
         hyp.check_read("350902035b0a02")
+        # the memory reads of the boiler automat (50 00, h026 to h030): items "code, address" after the check byte
+        h030 = next(e for e in section["entries"] if e["id"] == "h030" and e["key"] == "bc1/ManufacturerSettings")
+        self.assertEqual(h030["memory"], {"area": "eeprom", "address": 2, "length": 22})
+        self.assertIsNone(h030["register"])
+        self.assertTrue(h030["telegram"].startswith("085000"))
+        self.assertEqual((h030["error"], h030["telegram"]), (None, h030["sent"]))
+        for telegram in ("0850000332b202920e"[:-2], "085000037e0121", "085000037f0121", "0850000306060a"):
+            with self.assertRaises(rc.NotARead, msg=telegram):
+                hyp.check_read(telegram)
+        hyp.check_read("08500005e206019296")
         # nothing that names a site: no ebusd host or port, no serial number
         text = json.dumps(section)
         for word in (engine.config.ebusd_host, "serial", "127.0.0.1"):
@@ -331,10 +352,11 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
         query = parse_qs(url.query)
         self.assertEqual((url.netloc, url.path), ("github.com", "/aghulas/weishaupt-ebus/issues/new"))
         self.assertEqual(query["template"], ["installation-report.yml"])
-        self.assertIn("- h001 ka/OperatingMode @15 SW 0102: ", query["displays"][0])
-        self.assertIn("- h002 em2/RoomThermostatFunction @51 SW 0102: 0 [020b00]; panel P505 (circuit 1), P506 (circuit 2): ?",
+        self.assertIn("- h001 ka/OperatingMode @15: ", query["displays"][0])
+        self.assertIn("- h002 em2/RoomThermostatFunction @51: 0 [020b00]; panel P505 (circuit 1), P506 (cir…: ?",
                       query["displays"][0])
-        self.assertNotIn("shortened", query["displays"][0])  # the 41 of the reference installation fit
+        self.assertIn("- h030 bc1/ManufacturerSettings @08: ", query["displays"][0])
+        self.assertNotIn("shortened", query["displays"][0])  # the 51 of the reference installation fit
         self.assertLessEqual(len(section["issue_url"]), hyp.URL_LIMIT)
 
     async def test_report_section_off_and_not_granted(self) -> None:

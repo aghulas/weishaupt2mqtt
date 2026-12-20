@@ -353,14 +353,15 @@ Accepted keys (one or more per payload, optional `correlation_id`):
   unchanged). With the experimental reads off: `{"experimental_reads": false, "level":
   "NOT_YET_CONFIRMED", "available": [ids of the hypotheses for the devices on this bus]}`. On: after
   the list, each hypothesis of a device on the bus is read once through its loaded definition
-  (`read -f`, then the bytes from `find -e -h -vvv`; a `50 22` register read or a `09 02` service read,
-  never `hex`), and the section has `experimental_reads` `true`, `level`, `label`, `versions`
+  (`read -f`, then the bytes from `find -e -h -vvv`; a `50 22` register read, a `09 02` service read or a
+  `50 00` memory read of the boiler automat, never `hex`), and the section has `experimental_reads` `true`, `level`, `label`, `versions`
   (`bridge`, `addon` when the add-on runs it, `definitions`, `ebusd`), `planned`, `read`, `answered`,
   `entries` (per hypothesis: `id` `h001`…, `key`, `address`, `device` = `manufacturer`, `ident`,
-  `software`, `hardware` as ebusd's scan gives them, `register`, `claim`, `expect`, `compare` = what
+  `software`, `hardware` as ebusd's scan gives them, `register` or `memory` (`area`, `address`, `length`,
+  `mask`, from 4.0.0 for the memory reads), `claim`, `expect`, `compare` = what
   to compare on the panel, `telegram`, `sent`, `answer`, `decoded`, `error`, `at`, and `panel`
-  `null`, for the owner's reading), `issue_text` (one line per hypothesis read, its panel value left
-  as `?`) and `issue_url`, a link to a new issue of the installation-report form of
+  `null`, for the owner's reading), `issue_text` (one line per hypothesis read, `- h001 ka/OperatingMode @15: Standby
+  [020b00]; panel <what>: ?`, long values and hints cut, the whole of them in the report) and `issue_url`, a link to a new issue of the installation-report form of
   aghulas/weishaupt-ebus with the field *Values on the displays* filled in with `issue_text` (6 000
   characters at most, shortened past that). Nothing is sent to GitHub: the owner opens the link,
   replaces each `?` by the panel's value and attaches the report. Nothing in the section names a

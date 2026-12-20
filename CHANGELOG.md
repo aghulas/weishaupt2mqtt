@@ -34,7 +34,8 @@ this repository still bundles 3.9.0, with which nothing below changes what the b
   `experimental_reads` (`enabled`, `hypotheses`, `listed`), and the log says when ebusd lists none.
 - **The hypotheses in the installation report.** With definitions that carry hypotheses, `report`
   has a section `hypotheses`: off, the ids available on this bus; on, each hypothesis of a device on
-  the bus read once through its definition (`50 22` or `09 02`, never `hex`; a register whose bytes
+  the bus read once through its definition (`50 22`, `09 02` or the boiler automat's memory read
+  `50 00`, never `hex`; a hypothesis carries `register` or `memory`; a register whose bytes
   ebusd escapes, a9 / aa, is read too), with the request, raw answer, decoded value, the device's
   software and hardware version, the claim, what to compare on the panel, the versions (bridge,
   add-on, definitions, ebusd), and `issue_url`: a new issue of the installation-report form of

@@ -36,22 +36,35 @@ def telegram_of(definition: Definition) -> str:
 
 
 def check_read(telegram: str) -> None:
-    """NotARead unless `telegram` is a register read of a hypothesis: `50 22` with its check byte, or the service read
-    `09 02` of one register (the twin of an established message), to a slave address. Unlike the report's raw
-    reads (`report_core.check_read`), a byte a9 or aa is allowed: these go out through ebusd's definition, and
-    ebusd escapes them on the bus (registers 425 and 426 of the system manager, h008 and h009)."""
+    """NotARead unless `telegram` is a read of a hypothesis to a slave address: the register read `50 22` with its
+    check byte, the service read `09 02` of one register (the twin of an established message), or the memory read
+    `50 00` of the boiler automat (check byte, then items "code, address": the high nibble of the code is the number
+    of bytes minus one, the low nibble the area 1 RAM, 2 EEPROM, 3 XRAM; code 06 sets the high byte of the address).
+    Unlike the report's raw reads (`report_core.check_read`), a byte a9 or aa is allowed: these go out through
+    ebusd's definition, and ebusd escapes them on the bus (registers 425 and 426 of the system manager, h008 and
+    h009)."""
     try:
         raw = bytes.fromhex(telegram)
     except ValueError as err:
         raise NotARead(f"not hex bytes: {telegram!r}") from err
-    if len(raw) != 7 or raw[0] in MASTER_ADDRESSES or raw[0] == BROADCAST or raw[3] != 3:
-        raise NotARead("not one register read of a slave")
+    if len(raw) < 7 or raw[0] in MASTER_ADDRESSES or raw[0] == BROADCAST or raw[3] != len(raw) - 4:
+        raise NotARead("not one read of a slave")
     pbsb, data = raw[1:3], raw[4:]
+    if pbsb == b"\x50\x00":
+        items = data[1:]
+        if len(items) % 2 or data[0] != crc(items):
+            raise NotARead("50 00 without its check byte or with an item cut")
+        codes = items[0::2]
+        if not any(c != 0x06 for c in codes) or any(c != 0x06 and (c & 0x0F) not in (1, 2, 3) for c in codes):
+            raise NotARead("50 00 with an item that is not a memory read")
+        return
+    if len(raw) != 7:
+        raise NotARead("not one register read of a slave")
     if pbsb == b"\x50\x22" and data[0] == crc(data[1:]):
         return
     if pbsb == b"\x09\x02" and 1 <= data[2] <= 16:
         return
-    raise NotARead("neither 50 22 with its check byte nor 09 02")
+    raise NotARead("neither 50 22 with its check byte, 09 02 nor 50 00")
 
 
 def _device(slave: Slave | None) -> dict[str, Any] | None:
@@ -75,7 +88,7 @@ async def collect(ebusd: Ebusd, hypotheses: Iterable[Any], slaves: Iterable[Slav
         record = h.record or {}
         entry: dict[str, Any] = {
             "id": record.get("id"), "key": h.key, "address": h.address,
-            "device": _device(by_circuit[h.circuit]), "register": record.get("register"),
+            "device": _device(by_circuit[h.circuit]), "register": record.get("register"), "memory": record.get("memory"),
             "claim": record.get("claim"), "expect": record.get("expect"), "compare": record.get("compare"),
             "telegram": None, "decoded": None, "answer": None, "error": None,
             "panel": None,  # the owner's reading of the panel (`compare.what`), filled in by hand
@@ -132,18 +145,23 @@ def off(hypotheses: Iterable[Any], circuits: Iterable[str]) -> dict[str, Any]:
             "available": sorted(h.id or h.key for h in hypotheses if h.circuit in present)}
 
 
+def _cut(text: str, size: int) -> str:
+    """`text` at most `size` characters, an ellipsis where it was cut (the whole value is in the attached report)."""
+    return text if len(text) <= size else text[: size - 1] + "…"
+
+
 def _line(entry: dict[str, Any]) -> str:
-    """`- h001 ka/OperatingMode @15 SW 0102: Standby [020b00]; panel P505: ?`: short, so that a whole installation fits
-    in the link; what to compare in full is in the attached report (`compare`)."""
-    device = entry.get("device") or {}
-    where = "@" + entry["address"] + (f" SW {device['software']}" if device.get("software") else "")
+    """`- h001 ka/OperatingMode @15: Standby [020b00]; panel P505: ?`: short, so that a whole installation (some fifty
+    lines) fits in the link; the device's software, the whole value and what to compare in full are in the attached
+    report (`device`, `decoded`, `answer`, `compare`)."""
+    where = "@" + entry["address"]
     if entry.get("error"):
         read = "no answer"
     else:
-        read = (entry.get("decoded") or "-") + (f" [{entry['answer']}]" if entry.get("answer") else "")
+        read = _cut(entry.get("decoded") or "-", 24) + (f" [{_cut(entry['answer'], 12)}]" if entry.get("answer") else "")
     compare = entry.get("compare") or {}
     what = compare.get("code") or compare.get("what") or ""
-    what = what if len(what) <= 40 else what[:39] + "…"
+    what = _cut(what, 28)
     return f"- {entry['id']} {entry['key']} {where}: {read}; panel{' ' + what if what else ''}: ?"
 
 
