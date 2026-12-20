@@ -1,7 +1,10 @@
 ARG BUILD_FROM=python:3.11-slim-bookworm
 FROM ${BUILD_FROM}
+# The add-on's version, which the Supervisor passes to the build: named in the installation report's experimental reads
+ARG BUILD_VERSION=""
 
 ENV LANG=C.UTF-8 \
+    WEISHAUPT_ADDON_VERSION=${BUILD_VERSION} \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
@@ -56,6 +59,29 @@ RUN set -e; \
     have="$(jq -r '.definitions.version' /etc/weishaupt/metadata.json)"; \
     if [ "${have}" != "${DEFS_VERSION}" ]; then \
       echo "ERROR: metadata is for definitions ${have}, DEFS_VERSION is ${DEFS_VERSION}" >&2; exit 1; \
+    fi
+# Optional: a pre-release of the definitions (a GitHub pre-release, version like 4.0.0-rc.1), bundled beside the
+# stable set in /etc/weishaupt/preview and run only with the option definitions_preview. Empty: none bundled (the
+# option then does nothing and says so). Updating the bundled pre-release is these three ARGs and a rebuild, as
+# for the stable set; the same checks apply (SHA-256 of both files, the metadata's version).
+ARG DEFS_PREVIEW_VERSION=4.0.0-rc.2
+ARG DEFS_PREVIEW_SHA256=1b642f36da864b8f708a7f2f8058fb138f99af5cc752baea7ee2f071e2dc8861
+ARG DEFS_PREVIEW_METADATA_SHA256=76a720e5bf6c279a7c3956da7a80a00d9552606fb7a1f0c7b85ac07835cae0ec
+RUN set -e; \
+    if [ -z "${DEFS_PREVIEW_VERSION}" ]; then exit 0; fi; \
+    case "${DEFS_PREVIEW_VERSION}" in *-rc.*) ;; *) echo "ERROR: DEFS_PREVIEW_VERSION ${DEFS_PREVIEW_VERSION} is not a pre-release (-rc.N)" >&2; exit 1;; esac; \
+    mkdir -p /etc/weishaupt/preview/config; \
+    base="https://github.com/aghulas/ebusd-configuration/releases/download/weishaupt-${DEFS_PREVIEW_VERSION}"; \
+    curl -fsSL -o /tmp/defs.tar.gz "${base}/weishaupt-ebusd-config-${DEFS_PREVIEW_VERSION}.tar.gz"; \
+    echo "${DEFS_PREVIEW_SHA256}  /tmp/defs.tar.gz" | sha256sum -c -; \
+    tar xzf /tmp/defs.tar.gz -C /etc/weishaupt/preview/config --strip-components=1; \
+    rm -f /tmp/defs.tar.gz; \
+    curl -fsSL -o /tmp/metadata.json "${base}/weishaupt-metadata-${DEFS_PREVIEW_VERSION}.json"; \
+    echo "${DEFS_PREVIEW_METADATA_SHA256}  /tmp/metadata.json" | sha256sum -c -; \
+    mv /tmp/metadata.json /etc/weishaupt/preview/metadata.json; \
+    have="$(jq -r '.definitions.version' /etc/weishaupt/preview/metadata.json)"; \
+    if [ "${have}" != "${DEFS_PREVIEW_VERSION}" ]; then \
+      echo "ERROR: preview metadata is for definitions ${have}, DEFS_PREVIEW_VERSION is ${DEFS_PREVIEW_VERSION}" >&2; exit 1; \
     fi
 RUN pip install --no-cache-dir .
 

@@ -53,7 +53,8 @@ The add-on is published from the branch `weishaupt` of
 That folder is where the add-on is made: its `config.yaml`, `DOCS.md`, `CHANGELOG.md` and
 translations live only there. The `Dockerfile` and `docker/` of this repository are copies of the
 add-on's, for [Install with Docker](#install-with-docker). The add-on's version can differ from the
-bridge's: the add-on 0.5.2 (USB adapters, ebusd and bridge watched) bundles the bridge 0.4.7 and the definitions 3.9.0.
+bridge's: the add-on 0.6.1 bundles the bridge 0.5.0 and the definitions 3.9.0, and beside them the release
+candidate 4.0.0-rc.2 of the definitions, which runs instead only with the option `definitions_preview`.
 
 1. *Settings → Add-ons → Add-on store → ⋮ → Repositories*, add
    `https://github.com/aghulas/ha-addons#weishaupt`. The `#weishaupt` selects the branch and is for
@@ -90,7 +91,8 @@ bridge's: the add-on 0.5.2 (USB adapters, ebusd and bridge watched) bundles the 
 | `max_writes_per_hour` | `30` | Hourly write budget, 1 to 200. |
 | `clock_sync_enabled` | `false` | `true`: the bridge sets the date and time of the installation from its own clock every 30 minutes (first time 30 minutes after the start). It is a write: it also needs `writes_enabled`. See [Set the date and time](#set-the-date-and-time) before switching it on. |
 | `report_raw_reads` | `false` | `true`: the internal ebusd starts with `--enablehex`, so that the installation report (`report` of `bridge/config/set`, asked by the companion's *Prepare an installation report*) can also read, as raw bytes, the requests of its fixed list that no definition covers yet. Reads only; the bridge sends nothing else as `hex`, but any other program on the add-on's loopback could. Without it the report keeps the reads through definitions and says the others were not possible. |
-| `experimental_reads` | `false` | Bridge 0.5.0 and add-on 0.6.0 and later, with definitions 4.0.0 and later (no effect before: they carry no hypothesis). `true`: the internal ebusd is also granted the level `NOT_YET_CONFIRMED`, at which the definitions ship their **hypotheses**: values whose meaning comes from the vendor's software and is not established. The bridge reads them with the settings, publishes them marked experimental (`_experimental` in `<circuit>/state`, `experimental` in the descriptor and `bridge/metadata`), never writes them, and adds them to the installation report with what to compare on the panel and a link to a prefilled issue, so that your panel values can confirm or refute them. Reads only. With `ebusd_external`, grant the level to that ebusd yourself (`--accesslevel=install;NOT_YET_CONFIRMED`). |
+| `experimental_reads` | `false` | Bridge 0.5.0 and add-on 0.6.0 and later, with definitions 4.0.0 and later (no effect before: they carry no hypothesis). `true`: the internal ebusd is also granted the level `NOT_YET_CONFIRMED`, at which the definitions ship their **hypotheses**: values whose meaning comes from the vendor's software and is not established. The bridge reads them with the settings, publishes them marked experimental (`_experimental` in `<circuit>/state`, `experimental` in the descriptor and `bridge/metadata`), never writes them, and adds them to the installation report with what to compare on the panel and a link to a prefilled issue, so that your panel values can confirm or refute them. The hypotheses on program slots (210 in 4.0.0-rc.2, the remote controls' weekly programs) are not polled, published in `<circuit>/state` or described: they are listed in `bridge/metadata` and read in the installation report only. Reads only. With `ebusd_external`, grant the level to that ebusd yourself (`--accesslevel=install;NOT_YET_CONFIRMED`). |
+| `definitions_preview` | `false` | Add-on 0.6.0 and later (0.6.1: the release candidate 4.0.0-rc.2). `true`: the bundled ebusd and the bridge run the pre-release of the definitions the add-on bundles instead of the stable set; the first lines of the log, `bridge/info` (`definitions_set`) and the installation report say which set and version run. No effect when the build bundles no pre-release newer than the stable set, or with `ebusd_external` (the log says so). Combines with `experimental_reads`. For testing before a release. |
 | `room_unit_modules` | *(empty)* | For the regulation descriptor only: which heating module drives the circuit of each room unit, by ebusd circuit, `fs2=em2,fs3=em3`. Empty: each device is described on its own. It changes neither reads nor writes. |
 | `log_level` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`, for the bridge (ebusd logs at `notice`). |
 
@@ -115,10 +117,10 @@ Each add-on option is an environment variable here: `EBUS_DEVICE`, `EBUS_USB_DEV
 `EBUSD_EXTERNAL`, `EBUSD_HOST`, `EBUSD_PORT`, `MQTT_HOST` (default `127.0.0.1`), `MQTT_PORT`,
 `MQTT_USERNAME`, `MQTT_PASSWORD`, `WEISHAUPT_BASE_TOPIC`, `WRITES_ENABLED`,
 `INSTALLER_WRITES_ENABLED`, `ALLOW_STOCK_EBUSD`, `MAX_WRITES_PER_HOUR`, `CLOCK_SYNC_ENABLED`,
-`ROOM_UNIT_MODULES`, `REPORT_RAW_READS`, `SCAN_ADDRESSES` (default `08`), `LOG_LEVEL`. Only as environment variables, in seconds: `POLL_PASSIVE_INTERVAL` (15),
+`ROOM_UNIT_MODULES`, `REPORT_RAW_READS`, `EXPERIMENTAL_READS`, `DEFINITIONS_PREVIEW`, `SCAN_ADDRESSES` (default `08`), `LOG_LEVEL`. Only as environment variables, in seconds: `POLL_PASSIVE_INTERVAL` (15),
 `POLL_CYCLIC_INTERVAL` (60), `POLL_PROGRAM_INTERVAL` (3600: settings, counters and programs),
-`POLL_FAULTS_INTERVAL` (3600: fault memory), `CLOCK_SYNC_INTERVAL` (1800). Give `-e MQTT_USERNAME=… -e MQTT_PASSWORD=…` where the broker asks for a login. Two
-differences from the add-on:
+`POLL_FAULTS_INTERVAL` (3600: fault memory), `CLOCK_SYNC_INTERVAL` (1800). Give `-e MQTT_USERNAME=… -e MQTT_PASSWORD=…` where the broker asks for a login.
+Differences from the add-on:
 
 - `WEISHAUPT_STATE_FILE` is not needed. Up to 0.4.0 it named a file in which the write switches
   changed at run time were kept over a restart; from 0.4.1 they never are, and the bridge only
@@ -127,6 +129,11 @@ differences from the add-on:
   (`enh:/dev/ttyUSB0` for the enhanced protocol); that was not tried.
 - The container exits when ebusd or the bridge does; `--restart unless-stopped` starts it again.
   Its Docker health check asks the bundled ebusd for `info` every minute once the bridge runs.
+- `DEFINITIONS_PREVIEW=true` is the add-on's option `definitions_preview`: the bundled ebusd and the bridge run
+  the pre-release of the definitions the image bundles (4.0.0-rc.2 by default) instead of the stable set; the
+  first lines of the log say which set runs. No effect with `EBUSD_EXTERNAL=true`. The build arg
+  `DEFS_PREVIEW_VERSION` (with `DEFS_PREVIEW_SHA256` and `DEFS_PREVIEW_METADATA_SHA256`, from that release's
+  `sha256sums-<version>.txt`) picks another pre-release; empty, none is bundled.
 - A container runs in UTC unless told otherwise: give `-e TZ=<your time zone>` (for example
   `Europe/Paris`) **before any use of the clock**, or the installation would be set to UTC.
 
@@ -362,8 +369,8 @@ is `SwitchOnRuntime` (`fs1`, `fs2`, `fs3`, installer level): since 2.0.0 it is i
 of 15 (`15` writes register value 1); until 1.6.0 it was the raw number, 0 to 10, in `min`. A value that is not a
 multiple of the step (3 or 50, say) is refused with `invalid_step` before anything is sent: ebusd itself would
 round it silently. The values published on `weishaupt/<circuit>/state` and in a result are whole numbers of
-minutes. The bridge accepts definitions 0.6.0 up to, not including, 4.0.0 (from 0.2.0; 0.1.12 and earlier were made for
-up to 2.x). For another release than the default one, build the image with
+minutes. The bridge accepts definitions 0.6.0 up to, not including, 5.0.0 (0.5.0; 0.2.0 to 0.4.7: up to 4.0.0; 0.1.12
+and earlier were made for up to 2.x). For another release than the default one, build the image with
 `--build-arg DEFS_VERSION=<version> --build-arg DEFS_SHA256=<sha256 of weishaupt-ebusd-config-<version>.tar.gz> --build-arg DEFS_METADATA_SHA256=<sha256 of weishaupt-metadata-<version>.json>`,
 the two SHA-256 taken from `sha256sums-<version>.txt` of that release (the image bundles the metadata of the
 default version; the build stops when it does not match `DEFS_VERSION`). See
@@ -512,7 +519,7 @@ granted:
 
 ## Definitions 3.x
 
-The bridge 0.4.7 reads the definitions 2.x and 3.x, 3.9.0 included (0.2.1: up to 3.1.x). Of 3.x, load 3.0.1 or later:
+The bridge reads the definitions 2.x and 3.x, 3.9.0 included from 0.4.7 (0.2.1: up to 3.1.x). Of 3.x, load 3.0.1 or later:
 3.0.0 is a pre-release with the same ebusd files, and 3.0.1 adds German and Dutch to the labels (`languages`
 `en`, `fr`, `de`, `nl`). The names the bridge gives the regulations of the descriptor have the same
 four languages. 3.0.1 also describes the heating curve of the room units (`curve_formulas`,
@@ -625,7 +632,9 @@ automat's names, so its operating phases would be published under the wrong name
 - **Room unit 2, two copies of each circuit setting, absent sensors, the vendor's service tool:**
   the limits of the definitions apply as their release notice gives them.
 - `docs/automation-school-holidays.yaml` is an untested sketch: it sends the holiday dates to
-  `/set`, where the bridge refuses them (`installer_topic_required`); they are installer-level.
+  `/set`, where the bridge refuses them (`installer_topic_required`) with the definitions 3.x, where they are
+  installer-level; from 4.0.0 they are user writes, and room unit 2 reads them from room unit 1 (write them on
+  `fs1`).
 - **Other Weishaupt hardware & topic compatibility:** only eBUS WTC / WCM controllers are in
   scope. Newer WTC-B systems (`WEM-SG` / `CanApiJson`), Biblock / WWP heat pumps (Modbus TCP),
   and older Siemens-regulated WTG boilers (BSB) do not use this eBUS protocol. The bridge uses its

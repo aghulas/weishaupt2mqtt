@@ -1,16 +1,23 @@
-"""The bridge with the metadata of the definitions 4.0 (the candidate `data/metadata-4.0.0-candidate.json`, fork
-commit 913c96d, not released yet: the file and its counts may still change before the release).
+"""The bridge with the metadata of the definitions 4.0: the release candidate 4.0.0-rc.2 (`data/metadata-4.0.0-rc.2.json`,
+the release's `weishaupt-metadata-4.0.0-rc.2.json`, SHA-256 76a720e5…c0ec as in its `sha256sums-4.0.0-rc.2.txt`; the
+add-on bundles it for its option definitions_preview). The counts may still change before 4.0.0.
 
 - ebusd access levels on the lines. `write.level` "install" on the write line of the 41 settings of the panel's
   installer level: the bridge takes its installer gate (installer switch, `installer/set`, confirmation) from it. The
   18 settings of risk "regulation" without a level (slope, frost room temperature, summer/winter changeover of the
   modules and room units, the panel's user level) are user writes from 4.0.0. Metadata without write levels (3.9.0
   and before) keeps the gate on the risk class.
-- 41 hypotheses (`status: "hypothesis"`, every line at the level NOT_YET_CONFIRMED). Off (the default), the bridge
-  neither reads nor publishes nor describes them, and leaves them out of `bridge/metadata`. With the experimental
-  reads on they are read with the settings, published in `<circuit>/state` named in `_experimental`, described with
-  `experimental`, marked in `bridge/metadata`, never written, and read once more in the installation report's
-  section `hypotheses`, with what to compare on the panel and a link to a prefilled issue.
+- 326 hypotheses (`status: "hypothesis"`, every line at the level NOT_YET_CONFIRMED), 210 of them the program slots
+  of the remote controls WCM-FB (`fs1/Fb…Program…`, `fs2/Fb…Program…`, kind `program_slot`, in the files
+  `35.w.fs1.HW0000` and `75.w.fs2.HW0000` beside the room units' own). Off (the default), the bridge neither reads
+  nor publishes nor describes them, and leaves them out of `bridge/metadata`. With the experimental reads on, the
+  others are read with the settings, published in `<circuit>/state` named in `_experimental`, described with
+  `experimental`, marked in `bridge/metadata`, never written; all of them, the program slots included, are read once
+  more in the installation report's section `hypotheses`, with what to compare on the panel and a link to a
+  prefilled issue. Known limit: the poll skips every program slot, so the hypotheses among them appear in the
+  installation report only.
+- The six holiday dates of room unit 2 (`fs2/Holiday…`) are read from the store of room unit 1 (`shared_with`
+  `fs1/<name>`): read only, without write line or write conditions; they are written on `fs1`, as user writes.
 - The simulated ebusd hides what it is not granted: a write line of level install without `install`, a hypothesis
   without `NOT_YET_CONFIRMED`; the bridge says so (`bridge/info`, the log).
 
@@ -43,9 +50,10 @@ from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
 from weishaupt2mqtt.config import Config  # noqa: E402
 from weishaupt2mqtt.ebusd import BusAddress, Definition, EbusdError, EbusdInfo, EbusdNotFound  # noqa: E402
 from weishaupt2mqtt.engine import WeishauptEngine  # noqa: E402
-from weishaupt2mqtt.model import ACCEPTED_DEFINITIONS, HYPOTHESIS_LEVEL, INSTALL_LEVEL, Model, accepts  # noqa: E402
+from weishaupt2mqtt.model import (ACCEPTED_DEFINITIONS, HYPOTHESIS_LEVEL, INSTALL_LEVEL, Model, accepts,  # noqa: E402
+                                  loaded_circuits)
 
-METADATA_40 = HERE / "data" / "metadata-4.0.0-candidate.json"
+METADATA_40 = HERE / "data" / "metadata-4.0.0-rc.2.json"
 INSTALL = frozenset({INSTALL_LEVEL})
 BOTH = frozenset({INSTALL_LEVEL, HYPOTHESIS_LEVEL})
 # of the reference installation (system manager, two modules, three room units): their circuits are on the bus
@@ -58,7 +66,10 @@ USER_HERE = ("fs1/HolidayStartYear", "fs1/HolidayEndYear")
 class Ebusd40(Ebusd39):
     """Ebusd39 on the definitions 4.0.0, granted `levels`: it neither lists nor reads nor writes a line whose level
     it was not granted (`find -f`, `find -f -w`, `read`), as ebusd does (`Message::checkLevel`). It holds every
-    line of the release, hypotheses included, and answers the commands of the installation report."""
+    line of the release, hypotheses included, and answers the commands of the installation report. It lists every
+    hypothesis of a circuit on the bus: a real ebusd lists those of the files it loaded only (the remote controls'
+    `Fb…` lines are in `35.w.fs1.HW0000` and `75.w.fs2.HW0000`, which it loads for a WCM-FB, not for a room unit
+    FS 2.0), and it reads them with the service of their file, not always with 50 22 as here."""
 
     def __init__(self, raw: dict[str, Any], files: dict[str, str], levels: frozenset[str]) -> None:
         self.full = Model.from_dict(raw, experimental=True)  # what ebusd loaded: every line, at its level
@@ -165,14 +176,35 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(accepts(self.raw["definitions"]["version"]))
         model = Model.from_dict(self.raw)
         self.assertTrue(model.write_levels)
-        self.assertEqual(len(model.hypotheses), 61)  # 41 + h026-h030 on bc1-bc4
-        self.assertEqual(sorted(h.id for h in model.hypotheses.values())[:2], ["h001", "h002"])
+        self.assertEqual(self.raw["definitions"]["version"], "4.0.0-rc.2")
+        self.assertEqual(len(model.hypotheses), 326)  # by key: an id may stand on several circuits (h026-h030 on bc1-bc4)
+        self.assertEqual(len({h.id for h in model.hypotheses.values()}), 175)
+        slots = [k for k, m in self.raw["messages"].items() if m.get("status") == "hypothesis" and m["kind"] == "program_slot"]
+        self.assertEqual(len(slots), 210)
+        self.assertEqual({k.split("/")[0] for k in slots}, {"fs1", "fs2"})
+        self.assertTrue(all(k.split("/")[1].startswith("Fb") for k in slots))
+        self.assertEqual(sorted(h.id for h in model.hypotheses.values())[:3], ["h001", "h002", "h002"])
         self.assertFalse(set(model.hypotheses) & set(model.messages))
         written = [m for m in model.messages.values() if m.write is not None]
         self.assertEqual(sum(m.write.installer for m in written), 41)
         self.assertEqual(sum(m.write.risk == "regulation" for m in written), 59)
         self.assertTrue(all(m.write.level == INSTALL_LEVEL for m in written if m.write.installer))
         self.assertTrue(all(m.write.risk == "regulation" for m in written if m.write.installer))
+        self.assertEqual(len(written), 340)
+
+    def test_files_of_the_room_units(self) -> None:
+        """From rc.2 the room units 1 and 2 have a second file, `HW0000`, of the remote controls WCM-FB at their
+        addresses; the bridge takes the circuit from the third part of a file name, so either file names `fs1`/`fs2`.
+        The `subset_files` (a WRSol file holding part of the circuit's messages at another address) are not read by
+        the bridge; their names give the circuit all the same."""
+        devices = self.raw["devices"]
+        self.assertEqual([c["file"] for c in devices["room1"]["circuits"]], ["35.w.fs1", "35.w.fs1.HW0000"])
+        self.assertEqual([c["file"] for c in devices["room2"]["circuits"]], ["75.w.fs2", "75.w.fs2.HW0000"])
+        self.assertEqual([c["file"] for c in devices["room3"]["circuits"]], ["f5.w.fs3"])
+        self.assertEqual(list(self.raw["subset_files"]), ["fc..wrsol.SW2422"])
+        self.assertEqual(loaded_circuits({"35": ("weishaupt/35.w.fs1.HW0000.csv",), "75": ("weishaupt/75.w.fs2.csv",),
+                                          "fc": ("weishaupt/fc..wrsol.SW2422.csv",)}),
+                         {"35": {"fs1"}, "75": {"fs2"}, "fc": {"wrsol"}})
 
     def test_pre_releases_are_accepted(self) -> None:
         """A pre-release of the definitions (`4.0.0-rc.1`, the add-on's option definitions_preview) is read as its
@@ -258,6 +290,41 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(metadata["fs1/HolidayStartYear"]["mqtt_level"], "user")
         self.assertEqual(bus.writes, [])
 
+    async def test_fs2_holiday_dates_are_read_only_copies_of_fs1(self) -> None:
+        """Room units 1 and 2 share one holiday period from rc.2: the six dates of `fs2` are read from the store of
+        `fs1` (`shared_with` `fs1/<name>`), carry no write conditions, are described read only and refused on
+        either topic (`shared_with`); the dates of `fs1` are user writes."""
+        model = Model.from_dict(self.raw)
+        names = [f"Holiday{edge}{part}" for edge in ("Start", "End") for part in ("Day", "Month", "Year")]
+        for name in names:
+            with self.subTest(name=name):
+                copy, own = model.messages[f"fs2/{name}"], model.messages[f"fs1/{name}"]
+                self.assertEqual(copy.shared_with, f"fs1/{name}")
+                self.assertIsNone(copy.write)
+                self.assertNotIn("write", self.raw["messages"][f"fs2/{name}"])
+                self.assertTrue(copy.read)
+                self.assertIsNone(own.shared_with)
+                self.assertIsNotNone(own.write)
+                self.assertFalse(own.write.installer)
+                self.assertIsNone(own.write.level)
+        bus, pub, engine, _ = await self._bridge(INSTALL, writes_enabled=True, installer_writes_enabled=True)
+        engine.checksum_capability = "present"
+        document = self._descriptor(pub)
+        for name in names:
+            with self.subTest(name=name):
+                self.assertNotIn(f"fs2/{name}", engine.specs)
+                if f"fs1/{name}" in engine.specs:  # the simulated ebusd has the write lines of the years only
+                    self.assertFalse(engine.specs[f"fs1/{name}"].installer)
+                parameter = document["parameters"][f"fs2/{name}"]
+                self.assertEqual(parameter["shared_with"], f"fs1/{name}")
+                self.assertNotIn("write", parameter)
+                self.assertEqual(document["parameters"][f"fs1/{name}"]["write"]["mqtt_level"], "user")
+                for level, confirm in (("user", False), ("installer", True)):
+                    refused = await engine.write_setting("fs2", name, 1, topic_level=level, confirm=confirm)
+                    self.assertEqual((refused["status"], refused["reason"]), ("refused", "shared_with"))
+                    self.assertEqual(refused["detail"], f"stored on fs1/{name}")
+        self.assertEqual(bus.writes, [])
+
     # ---- experimental reads ------------------------------------------------------------------------------------
 
     async def test_off_by_default(self) -> None:
@@ -281,12 +348,14 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
                                                  installer_writes_enabled=True)
         engine.checksum_capability = "present"
         here = [h for h in engine.model.hypotheses.values() if h.circuit in ON_REFERENCE]
-        self.assertTrue(here)
+        slots = [h for h in here if engine.model.messages[h.key].kind == "program_slot"]
+        polled = [h for h in here if engine.model.messages[h.key].kind != "program_slot"]
+        self.assertEqual((len(here), len(polled), len(slots)), (291, 81, 210))
         info = pub.last(f"{BASE}/bridge/info")["experimental_reads"]
         self.assertEqual((info["enabled"], info["hypotheses"], info["listed"]), (True, len(here), len(here)))
         document = self._descriptor(pub)
         metadata = pub.last(f"{BASE}/bridge/metadata")["messages"]
-        for h in here:
+        for h in polled:
             with self.subTest(key=h.key):
                 self.assertIn(h.key, bus.reads)
                 state = pub.last(f"{BASE}/{h.circuit}/state")
@@ -297,6 +366,18 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("compare", parameter["experimental"])
                 self.assertNotIn("write", parameter)
                 self.assertNotIn(h.key, [k for r in document["regulations"] for k in r["parameters"]])
+                self.assertEqual((metadata[h.key]["mqtt_level"], metadata[h.key]["experimental"]), ("readonly", True))
+                result = await engine.write_setting(h.circuit, h.name, 1, topic_level="installer", confirm=True)
+                self.assertEqual(result["status"], "refused")
+        # Known limit: the poll skips every program slot (`engine` leaves kind program_slot to the programs), so the
+        # remote controls' slot hypotheses are neither read nor published nor described as parameters; they are
+        # listed in bridge/metadata, marked experimental, and read in the installation report only.
+        for h in slots:
+            with self.subTest(key=h.key):
+                self.assertNotIn(h.key, bus.reads)
+                self.assertNotIn(h.name, pub.last(f"{BASE}/{h.circuit}/state") or {})
+                self.assertNotIn(h.name, (pub.last(f"{BASE}/{h.circuit}/state") or {}).get("_experimental", []))
+                self.assertNotIn(h.key, document["parameters"])
                 self.assertEqual((metadata[h.key]["mqtt_level"], metadata[h.key]["experimental"]), ("readonly", True))
                 result = await engine.write_setting(h.circuit, h.name, 1, topic_level="installer", confirm=True)
                 self.assertEqual(result["status"], "refused")
@@ -322,7 +403,7 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
         section = report["hypotheses"]
         self.assertTrue(section["experimental_reads"])
         self.assertEqual(section["level"], HYPOTHESIS_LEVEL)
-        self.assertEqual(section["versions"], {"bridge": "0.5.0", "addon": "0.6.0", "definitions": "4.0.0",
+        self.assertEqual(section["versions"], {"bridge": "0.5.0", "addon": "0.6.0", "definitions": "4.0.0-rc.2",
                                                "ebusd": "ebusd 26.1.p20261120"})
         self.assertIsNone(engine.bridge_info()["definitions_set"])  # outside the add-on
         engine.config.definitions_set = "preview"  # the add-on on its pre-release (option definitions_preview)
@@ -335,6 +416,12 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
         here = sorted(h.id for h in engine.model.hypotheses.values() if h.circuit in ON_REFERENCE)
         self.assertEqual(sorted(e["id"] for e in section["entries"]), here)
         self.assertEqual(section["read"], len(here))
+        self.assertEqual(len(here), 291)
+        # the program slots the poll skips (the known limit) are read here: the report is where they appear
+        slots = {h.key for h in engine.model.hypotheses.values()
+                 if h.circuit in ON_REFERENCE and engine.model.messages[h.key].kind == "program_slot"}
+        self.assertEqual(len(slots), 210)
+        self.assertLessEqual(slots, {e["key"] for e in section["entries"] if e["error"] is None})
         first = section["entries"][0]
         self.assertEqual(first["id"], "h001")
         self.assertEqual(first["key"], "ka/OperatingMode")
@@ -375,7 +462,7 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
         self.assertIn("- h002 em2/RoomThermostatFunction @51: 0 [020b00]; panel P505 (circuit 1), P506 (cir…: ?",
                       query["displays"][0])
         self.assertIn("- h030 bc1/ManufacturerSettings @08: ", query["displays"][0])
-        self.assertNotIn("shortened", query["displays"][0])  # the 51 of the reference installation fit
+        self.assertIn("shortened", query["displays"][0])  # 291 on the reference installation: the file has them all
         self.assertLessEqual(len(section["issue_url"]), hyp.URL_LIMIT)
 
     async def test_report_section_off_and_not_granted(self) -> None:
