@@ -42,8 +42,13 @@ this repository still bundles 3.9.0, with which nothing below changes what the b
   aghulas/weishaupt-ebus, its panel-values field filled in, one line per hypothesis with `?` for the
   panel value. Nothing is sent to GitHub. `report_core.py` (the companion's copy) and its list are
   unchanged: the section is built by `hypotheses.py`.
+- **Pre-releases of the definitions.** A version like `4.0.0-rc.1` (a GitHub pre-release of the
+  definitions) is read as its release: accepted up to, not including, 5.0.0. The add-on's option
+  `definitions_preview` runs its bundled pre-release and tells the bridge so
+  (`WEISHAUPT_DEFINITIONS_SET=preview`): `bridge/info` gives `definitions_set` (`stable` or `preview`, absent
+  outside the add-on), and the report's hypotheses section adds it to its versions and its issue lines.
 - Test data: the candidate metadata of 4.0.0 (`tests/data/metadata-4.0.0-candidate.json`, fork commit
-  913c96d), to be replaced by the release's file and its SHA-256 once published.
+  32fd1f9), to be replaced by the release's file and its SHA-256 once published.
 
 ## 0.4.7 (2026-12-19)
 

@@ -526,6 +526,8 @@ class WeishauptEngine:
         return {
             "bridge_version": __version__,
             "definitions_version": self.model.version,
+            # `preview`: the add-on runs its bundled pre-release of the definitions (option definitions_preview)
+            "definitions_set": self.config.definitions_set or None,
             "ebusd_version": self.info.version if self.info else None,
             "run_time_checksum": self.checksum_capability,
             "bus_signal": bool(self.ebusd_reachable and self.info and self.info.signal),
@@ -1187,7 +1189,8 @@ class WeishauptEngine:
         if self.model.hypotheses:
             if self.model.experimental:
                 versions = {"bridge": __version__, "addon": self.config.addon_version,
-                            "definitions": self.model.version, "ebusd": self.info.version if self.info else None}
+                            "definitions": self.model.version, "definitions_set": self.config.definitions_set,
+                            "ebusd": self.info.version if self.info else None}
                 report["hypotheses"] = await hypotheses.collect(
                     ebusd, self.model.hypotheses.values(), slaves, definitions, slot, versions)
             else:

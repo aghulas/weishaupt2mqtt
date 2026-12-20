@@ -114,6 +114,9 @@ class Config:
     experimental_reads: bool = False
     # Version of the add-on that runs the bridge, for the installation report (set by the add-on); empty elsewhere
     addon_version: str = ""
+    # Which of the add-on's bundled definitions sets the bridge and ebusd run: `stable`, or `preview` (the add-on's
+    # option definitions_preview: a pre-release, its version ending in -rc.N); empty outside the add-on
+    definitions_set: str = ""
 
     @classmethod
     def from_sources(cls, options_path: Path | None = None) -> "Config":
@@ -171,4 +174,5 @@ class Config:
             room_unit_modules=_pairs(get("room_unit_modules", "ROOM_UNIT_MODULES", "")),
             experimental_reads=_bool(get("experimental_reads", "EXPERIMENTAL_READS", False)),
             addon_version=str(get("addon_version", "WEISHAUPT_ADDON_VERSION", "") or ""),
+            definitions_set=str(get("definitions_set", "WEISHAUPT_DEFINITIONS_SET", "") or ""),
         )

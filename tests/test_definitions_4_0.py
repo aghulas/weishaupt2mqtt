@@ -174,6 +174,17 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(m.write.level == INSTALL_LEVEL for m in written if m.write.installer))
         self.assertTrue(all(m.write.risk == "regulation" for m in written if m.write.installer))
 
+    def test_pre_releases_are_accepted(self) -> None:
+        """A pre-release of the definitions (`4.0.0-rc.1`, the add-on's option definitions_preview) is read as its
+        release; one of the next major is not."""
+        self.assertTrue(accepts("4.0.0-rc.1") and accepts("4.1.0-rc.2"))
+        self.assertFalse(accepts("5.0.0-rc.1"))
+        raw = json.loads(json.dumps(self.raw))
+        raw["definitions"]["version"] = "4.0.0-rc.1"
+        self.assertEqual(Model.from_dict(raw).version, "4.0.0-rc.1")
+        with mock.patch.dict("os.environ", {"WEISHAUPT_DEFINITIONS_SET": "preview"}):
+            self.assertEqual(Config.from_sources(None).definitions_set, "preview")
+
     def test_tiers_moved_by_the_levels(self) -> None:
         """From 4.0.0 the tier is the write line's level: the slope stays regulation but is a user write; the
         holiday dates are comfort; the manager's hot-water setpoint is an installer write."""
@@ -313,6 +324,14 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(section["level"], HYPOTHESIS_LEVEL)
         self.assertEqual(section["versions"], {"bridge": "0.5.0", "addon": "0.6.0", "definitions": "4.0.0",
                                                "ebusd": "ebusd 26.1.p20261120"})
+        self.assertIsNone(engine.bridge_info()["definitions_set"])  # outside the add-on
+        engine.config.definitions_set = "preview"  # the add-on on its pre-release (option definitions_preview)
+        with mock.patch("weishaupt2mqtt.engine.REPORT_GAP", 0):
+            preview = (await engine.installation_report())["hypotheses"]
+        self.assertEqual(preview["versions"]["definitions_set"], "preview")
+        self.assertIn("definitions_set preview", preview["issue_text"].splitlines()[0])
+        self.assertEqual(engine.bridge_info()["definitions_set"], "preview")
+        engine.config.definitions_set = ""
         here = sorted(h.id for h in engine.model.hypotheses.values() if h.circuit in ON_REFERENCE)
         self.assertEqual(sorted(e["id"] for e in section["entries"]), here)
         self.assertEqual(section["read"], len(here))
