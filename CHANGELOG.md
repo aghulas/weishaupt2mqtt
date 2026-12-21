@@ -4,6 +4,44 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.5.1 (unreleased)
+
+With the experimental reads on, `bridge/metadata` outgrew the broker's packet limit: the bridge lost
+its connection a second after each reconnection and published nothing. Field test of 2026-12-21
+(definitions 4.0.0-rc.2, two boilers, system manager, three modules, three room units FS 2.0):
+Mosquitto logged `oversize packet` about every 15 s from the option's start to its end. The bridge
+had published `bridge/metadata` at 0.6 MB once, at start, while only the boilers and the system
+manager could be read; with every circuit it was 3.1 MB (1.8 MB with the option off). The add-on
+that bundles this version is 0.6.2.
+
+- **`bridge/metadata` in parts.** The document is cut into retained messages of a quarter of
+  `mqtt_max_payload` at most: `bridge/metadata` keeps every part of the document but the full
+  messages, and its `messages` become an index (per key `circuit`, `name`, `kind`, `mqtt_level`,
+  `experimental`, the `fields` reduced to `name`, `kind`, `skip`, `guard`, and `part`); the full
+  entries are in `bridge/metadata/<circuit>/<n>`. `split` in the index lists the parts and their
+  `generation`. The parts go first and the index last; parts the index no longer lists, of this run
+  or of an earlier one (the bridge subscribes to `bridge/metadata/+/+`), are cleared. A client that
+  reads `mqtt_level` from `bridge/metadata` (the Home Assistant integration) reads it as before;
+  one that needs the full entries puts the document together from the parts (see the contract).
+  Rc.2, the reference installation: index 272 kB, 13 parts of 261 kB at most (284 kB and 13
+  parts with the experimental reads beside room units FS 2.0; 358 kB and 17 parts with every
+  hypothesis listed).
+- **No message over the broker's limit.** New setting `mqtt_max_payload` (`MQTT_MAX_PAYLOAD`,
+  1048576 bytes by default, at least 16384). A document over it (`bridge/metadata`, a part,
+  `bridge/descriptor`) is logged as an error and not sent, instead of making the broker close the
+  connection at each reconnection; the retained descriptor is then cleared. `bridge/descriptor` is
+  published in compact JSON (rc.2: 544 kB, 583 kB before).
+- **Only the hypotheses ebusd lists.** With the experimental reads on, `bridge/metadata` and the
+  descriptor carry the hypotheses ebusd lists (`listed` of `bridge/info`), no longer every
+  hypothesis of the circuits present: beside room units FS 2.0 ebusd does not load the remote
+  controls' files (`35.w.fs1.HW0000`, `75.w.fs2.HW0000`), whose 240 `Fb…` lines were in
+  `bridge/metadata` all the same (51 listed of 291 on the reference installation). Both are
+  published again when ebusd lists other hypotheses.
+- Also in this version: a write command's `confirm` counts only as JSON `true`; the per-register
+  cooldown applies to weekly-program writes, and a program is read again after a partly written
+  one; an installation report still running is stopped on reconnection; the intervals and the ebusd timeout must be above 0;
+  tests run on every push and pull request.
+
 ## 0.5.0 (2026-12-20)
 
 Ready for the definitions 4.0.0 (access levels, hypotheses on the stable release); the image built from
