@@ -141,6 +141,24 @@ class Ebusd40(Ebusd39):
         raise EbusdError(f"{text}: element not found")
 
 
+class EbusdFs20(Ebusd40):
+    """Ebusd40 beside room units FS 2.0, as on the reference installation: ebusd loads `35.w.fs1` and `75.w.fs2`
+    for them, not the remote controls' `HW0000` files, so it neither lists nor reads the `Fb…` lines (the 210 program
+    slots and 30 more hypotheses of the WCM-FB). Granted NOT_YET_CONFIRMED, it lists 51 hypotheses, as the field
+    test of 2026-12-21 counted."""
+
+    def _granted(self, key: str, write: bool = False) -> bool:
+        if key in self.full.hypotheses and key.split("/", 1)[1].startswith("Fb"):
+            return False
+        return super()._granted(key, write)
+
+
+# Largest message a broker is taken to accept. Mosquitto closed the bridge's connection ("oversize packet") on the
+# `bridge/metadata` of 0.5.0 with the experimental reads (3.1 MB); EMQX takes 1 MB by default. Kept here, not taken
+# from the bridge, so that the test measures the bridge rather than agrees with it.
+BROKER_PACKET = 1024 * 1024
+
+
 class Definitions40Case(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -151,10 +169,10 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    async def _bridge(self, levels: frozenset[str], **more: Any
+    async def _bridge(self, levels: frozenset[str], bus_class: type[Ebusd40] = Ebusd40, **more: Any
                       ) -> tuple[Ebusd40, RawPublisher, WeishauptEngine, MqttBridge]:
         config = Config(metadata_path=METADATA_40, base_topic=BASE, **more)
-        bus = Ebusd40(self.raw, REFERENCE, levels)
+        bus = bus_class(self.raw, REFERENCE, levels)
         engine = WeishauptEngine(config, client=bus)  # type: ignore[arg-type]
         await engine.start()
         pub = RawPublisher()
@@ -393,6 +411,71 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
         for circuit in ON_REFERENCE:
             self.assertNotIn("_experimental", pub.last(f"{BASE}/{circuit}/state") or {})
 
+    # ---- what the broker takes (0.5.1) ---------------------------------------------------------------------------
+
+    async def test_every_message_fits_the_broker(self) -> None:
+        """Field test of 2026-12-21, definitions 4.0.0-rc.2, the circuits of the reference installation: with the
+        experimental reads on, 0.5.0 published `bridge/metadata` at 3.1 MB (1.84 MB off); the broker closed the
+        connection a second after each reconnection and nothing was published for 18 minutes. From 0.5.1 no message
+        is over the broker's limit, and the retained index and parts put together are the metadata as it was."""
+        for bus_class in (EbusdFs20, Ebusd40):  # room units FS 2.0; remote controls WCM-FB, every hypothesis listed
+            for experimental in (True, False):
+                with self.subTest(bus=bus_class.__name__, experimental=experimental):
+                    _, pub, engine, _ = await self._bridge(BOTH, bus_class, experimental_reads=experimental)
+                    self.assertEqual(sorted(engine.present_circuits), sorted(ON_REFERENCE + ("em1", "broadcast")))
+                    self.assertLessEqual(pub.largest, BROKER_PACKET)
+                    self.assertEqual(pub.metadata(BASE), json.loads(json.dumps(engine.filtered_metadata())))
+                    index = pub.last(f"{BASE}/bridge/metadata")
+                    for key, entry in index["messages"].items():  # what the Home Assistant integration reads
+                        self.assertIn(entry["mqtt_level"], ("user", "installer", "readonly"), key)
+                    self._descriptor(pub)
+
+    async def test_metadata_carries_the_hypotheses_ebusd_lists(self) -> None:
+        """0.5.0 put in `bridge/metadata` every hypothesis of the circuits present (291 here), ebusd listing them or
+        not: the remote controls' `Fb…` lines are in files ebusd loads for a WCM-FB only. From 0.5.1 the metadata and
+        the descriptor have those ebusd lists (`hypotheses_listed`), 51 beside room units FS 2.0."""
+        _, pub, engine, _ = await self._bridge(BOTH, EbusdFs20, experimental_reads=True)
+        listed = set(engine.hypotheses_listed)
+        self.assertEqual(len(listed), 51)
+        self.assertFalse([k for k in listed if k.split("/", 1)[1].startswith("Fb")])
+        hypotheses = set(engine.model.hypotheses)
+        self.assertEqual(set(pub.metadata(BASE)["messages"]) & hypotheses, listed)
+        self.assertEqual(set(pub.last(f"{BASE}/bridge/metadata")["messages"]) & hypotheses, listed)
+        self.assertLessEqual(set(self._descriptor(pub)["parameters"]) & hypotheses, listed)
+
+    async def test_parts_of_another_index_are_cleared(self) -> None:
+        """The parts the index no longer lists are cleared: those of this connection when the metadata shrinks
+        (ebusd lists fewer hypotheses), those of an earlier run when the broker delivers them retained. A part the
+        index lists is left; nothing of it is taken for a command."""
+        _, pub, engine, bridge = await self._bridge(BOTH, experimental_reads=True)
+        before = {t for t in pub.retained if t.startswith(f"{BASE}/bridge/metadata/")}
+        engine.hypotheses_listed = []
+        await bridge.publish_metadata()
+        after = {t for t in pub.retained if t.startswith(f"{BASE}/bridge/metadata/")}
+        self.assertLess(len(after), len(before))
+        self.assertEqual({f"{BASE}/bridge/metadata/{n}" for n in pub.last(f"{BASE}/bridge/metadata")["split"]["parts"]},
+                         after)
+        self.assertEqual(pub.metadata(BASE), json.loads(json.dumps(engine.filtered_metadata())))
+        self.assertFalse(set(pub.metadata(BASE)["messages"]) & set(engine.model.hypotheses))
+        listed = next(iter(sorted(after)))
+        await bridge.handle_message(listed, pub.retained[listed], retained=True)
+        self.assertIn(listed, pub.retained)
+        await bridge.handle_message(f"{BASE}/bridge/metadata/fs4/1", '{"schema":1}', retained=True)
+        self.assertEqual(pub.messages[-1], (f"{BASE}/bridge/metadata/fs4/1", "", True))
+        self.assertNotIn(f"{BASE}/bridge/metadata/fs4/1", pub.retained)
+        self.assertIn(f"{BASE}/bridge/metadata/+/+", bridge.subscriptions())
+
+    async def test_a_message_over_the_limit_is_not_sent(self) -> None:
+        """A document over `mqtt_max_payload` is logged and not sent, whatever it holds: the broker would close the
+        connection, and the bridge send it again at each reconnection."""
+        with self.assertLogs("weishaupt2mqtt.bridge", "ERROR") as logs:
+            _, pub, _, _ = await self._bridge(BOTH, experimental_reads=True, mqtt_max_payload=200 * 1024)
+        self.assertLessEqual(pub.largest, 200 * 1024)
+        self.assertTrue(any("mqtt_max_payload" in line for line in logs.output))
+        self.assertNotIn(f"{BASE}/bridge/metadata", pub.retained)  # the index (about 350 kB here) does not fit
+        self.assertNotIn(f"{BASE}/bridge/descriptor", pub.retained)
+        self.assertTrue(pub.all(f"{BASE}/bridge/info"))  # the rest goes on
+
     # ---- the installation report -------------------------------------------------------------------------------
 
     async def test_report_section_on(self) -> None:
@@ -403,7 +486,7 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
         section = report["hypotheses"]
         self.assertTrue(section["experimental_reads"])
         self.assertEqual(section["level"], HYPOTHESIS_LEVEL)
-        self.assertEqual(section["versions"], {"bridge": "0.5.0", "addon": "0.6.0", "definitions": "4.0.0-rc.2",
+        self.assertEqual(section["versions"], {"bridge": "0.5.1", "addon": "0.6.0", "definitions": "4.0.0-rc.2",
                                                "ebusd": "ebusd 26.1.p20261120"})
         self.assertIsNone(engine.bridge_info()["definitions_set"])  # outside the add-on
         engine.config.definitions_set = "preview"  # the add-on on its pre-release (option definitions_preview)

@@ -177,7 +177,7 @@ class Definitions33Case(unittest.IsolatedAsyncioTestCase):
         for topic in ("bridge/metadata", "bridge/descriptor"):
             with self.subTest(topic=topic):
                 self.assertLess(pub.raw[f"{BASE}/{topic}"], CEILING)
-        metadata = pub.last(f"{BASE}/bridge/metadata")
+        metadata = pub.metadata(BASE)
         self.assertEqual({m["circuit"] for m in metadata["messages"].values()}, set(engine.present_circuits))
         self.assertEqual({g["circuit"] for g in metadata["groups"]} - set(engine.present_circuits), set())
         self.assertEqual(set(metadata), set(self.raw))  # every part of the document, its messages filtered
@@ -186,7 +186,7 @@ class Definitions33Case(unittest.IsolatedAsyncioTestCase):
     async def test_metadata_follows_the_circuits_present(self) -> None:
         """Published again when a circuit appears, with its messages; not again when nothing changed."""
         bus, pub, engine, bridge = await self._bridge({a: f for a, f in LARGE.items() if a != "78"})
-        self.assertFalse([k for k in pub.last(f"{BASE}/bridge/metadata")["messages"] if k.startswith("bc4/")])
+        self.assertFalse([k for k in pub.metadata(BASE)["messages"] if k.startswith("bc4/")])
         before = len(pub.all(f"{BASE}/bridge/metadata"))
         await bridge.poll_pass()
         self.assertEqual(len(pub.all(f"{BASE}/bridge/metadata")), before)
@@ -197,7 +197,7 @@ class Definitions33Case(unittest.IsolatedAsyncioTestCase):
             if "bc4" in engine.present_circuits:
                 break
         self.assertIn("bc4", engine.present_circuits)
-        self.assertIn("bc4/SupplyTemp", pub.last(f"{BASE}/bridge/metadata")["messages"])
+        self.assertIn("bc4/SupplyTemp", pub.metadata(BASE)["messages"])
 
     # ---- nothing is written to boilers C and D ---------------------------------------------------------------
 

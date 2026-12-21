@@ -572,8 +572,10 @@ class WeishauptEngine:
         meta["messages"] = {key: msg for key, msg in meta.get("messages", {}).items() if msg.get("circuit") in present}
         if isinstance(meta.get("groups"), list):
             meta["groups"] = [group for group in meta["groups"] if group.get("circuit") in present]
-        if not self.model.experimental:  # neither read nor published: the hypotheses stay out
-            meta["messages"] = {key: msg for key, msg in meta["messages"].items() if key not in self.model.hypotheses}
+        # the hypotheses stay out but for those ebusd lists with the experimental reads on (0.5.1: all those of the
+        # circuits present were in, the remote controls' 210 program slots too, which ebusd loads for a WCM-FB only)
+        unlisted = self.unlisted_hypotheses()
+        meta["messages"] = {key: msg for key, msg in meta["messages"].items() if key not in unlisted}
         for key, msg in meta.get("messages", {}).items():
             if key in self.model.hypotheses:
                 msg["mqtt_level"] = "readonly"
@@ -585,6 +587,13 @@ class WeishauptEngine:
             else:
                 msg["mqtt_level"] = "readonly"
         return meta
+
+    def unlisted_hypotheses(self) -> set[str]:
+        """The hypotheses neither read nor published nor described: all of them with the experimental reads off,
+        else those ebusd does not list (`hypotheses_listed`: a file it did not load, a level it was not granted)."""
+        if not self.model.experimental:
+            return set(self.model.hypotheses)
+        return set(self.model.hypotheses) - set(self.hypotheses_listed)
 
     def _can_send(self, circuit: str) -> bool:
         """Whether a register write of this circuit can go out on this installation at all (`_telegram_for`): not
@@ -613,6 +622,7 @@ class WeishauptEngine:
             self.config,
             circuits=self.present_circuits,
             manager_status=self.manager_status,
+            left_out=self.unlisted_hypotheses(),
             specs=specs,
             programs=programs,
             max_per_hour=self.guard.max_per_hour,

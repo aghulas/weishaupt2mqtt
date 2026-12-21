@@ -230,6 +230,8 @@ class FakeTime:
 class FakePublisher:
     def __init__(self) -> None:
         self.messages: list[tuple[str, Any, bool]] = []
+        self.retained: dict[str, str] = {}  # what a broker would hold: the last retained payload of each topic
+        self.largest = 0  # bytes of the largest payload published
 
     async def publish(self, topic: str, payload: str, *, retain: bool = False, qos: int = 1) -> None:
         try:
@@ -237,6 +239,20 @@ class FakePublisher:
         except ValueError:
             parsed = payload
         self.messages.append((topic, parsed, retain))
+        self.largest = max(self.largest, len(payload.encode("utf-8")))
+        if retain:
+            if payload:
+                self.retained[topic] = payload
+            else:
+                self.retained.pop(topic, None)
+
+    def metadata(self, base: str) -> dict[str, Any]:
+        """The metadata document a client puts together from the retained `bridge/metadata` and its parts."""
+        from weishaupt2mqtt import metadata_parts
+
+        prefix = f"{base}/{metadata_parts.TOPIC}/"
+        parts = {t[len(prefix):]: json.loads(p) for t, p in self.retained.items() if t.startswith(prefix)}
+        return metadata_parts.join(json.loads(self.retained[f"{base}/{metadata_parts.TOPIC}"]), parts)
 
     def last(self, topic: str) -> Any:
         for t, p, _ in reversed(self.messages):

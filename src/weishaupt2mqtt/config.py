@@ -74,6 +74,11 @@ class Config:
     mqtt_port: int = 1883
     mqtt_username: str | None = None
     mqtt_password: str | None = None
+    # Largest message the bridge publishes, in bytes. A broker closes the connection of a client that sends a packet
+    # over its own limit (Mosquitto: max_packet_size), and the bridge would reconnect and send it again: a document
+    # over this size is not published, and `bridge/metadata` is cut into parts of a quarter of it at most. 1 MiB
+    # is EMQX's default limit and well under what Mosquitto takes; lower it for a broker that takes less.
+    mqtt_max_payload: int = 1024 * 1024
     base_topic: str = "weishaupt"
 
     # Definitions metadata
@@ -150,6 +155,11 @@ class Config:
                 if port_val == 1883 and svc_mqtt.get("port"):
                     port_val = int(svc_mqtt.get("port"))
 
+        def max_payload(val: int) -> int:
+            if val < 16 * 1024:
+                raise ValueError(f"mqtt_max_payload must be at least 16384 bytes, got {val}")
+            return val
+
         def positive_float(key: str, env: str, default: float) -> float:
             val = float(get(key, env, default))
             if val <= 0:
@@ -164,6 +174,7 @@ class Config:
             mqtt_port=port_val,
             mqtt_username=user_val,
             mqtt_password=pass_val,
+            mqtt_max_payload=max_payload(int(get("mqtt_max_payload", "MQTT_MAX_PAYLOAD", 1024 * 1024))),
             base_topic=base_topic,
             metadata_path=Path(metadata_val),
             poll_passive_interval=positive_float("poll_passive_interval", "POLL_PASSIVE_INTERVAL", 15.0),

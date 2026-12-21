@@ -6,7 +6,7 @@ import json
 import logging
 from typing import Any, Protocol
 
-from . import descriptor
+from . import descriptor, metadata_parts
 from .config import Config
 from .engine import WeishauptEngine, _now_iso as _now
 
@@ -34,7 +34,8 @@ class MqttBridge:
         self._state: str | None = None  # last `bridge/state` published
         self._info: str | None = None  # last `bridge/info` published
         self._descriptor: str | None = None  # last `bridge/descriptor` published ("" when it was cleared)
-        self._metadata: str | None = None  # last `bridge/metadata` published
+        self._metadata: str | None = None  # last `bridge/metadata` published (the index of the parts)
+        self._parts: dict[str, str] = {}  # the parts `bridge/metadata/<circuit>/<n>` published on this connection
         self._stated: set[str] = set()  # circuits whose `<circuit>/state` was published on this connection
         # `<circuit>/state` retained by the broker from an earlier run, while this connection has not published it
         self._retained: dict[str, dict[str, Any]] = {}
@@ -50,35 +51,71 @@ class MqttBridge:
             self.topic("+/program/+/set"),
             # the retained states of an earlier run, to take out what they hold under a former name
             self.topic("+/state"),
+            # the retained metadata parts of an earlier run, to clear those the index no longer lists
+            self.topic(f"{metadata_parts.TOPIC}/+/+"),
         ]
 
     async def publish_startup(self) -> None:
         self._state = self._info = self._descriptor = self._metadata = None
+        self._parts = {}
         self._stated = set()
         self._retained = {}
         await self.publish_health()
         await self.publish_metadata()
         await self.publish_descriptor()
 
+    def _fits(self, topic: str, payload: str) -> bool:
+        """Whether `payload` is within `mqtt_max_payload`. A broker closes the connection of a client that sends a
+        packet over its limit, and the bridge would send it again at each reconnection and publish nothing else
+        (0.5.0 with the experimental reads: `bridge/metadata` of 3 MB): a message too big is logged, not sent."""
+        size = metadata_parts.size(payload)
+        if size <= self.config.mqtt_max_payload:
+            return True
+        _LOGGER.error("Not published: %s would be %d bytes, over mqtt_max_payload (%d)", topic, size,
+                      self.config.mqtt_max_payload)
+        return False
+
     async def publish_metadata(self) -> None:
-        """Publish `bridge/metadata` if it changed (at startup, and when a circuit appears): the metadata of the
-        circuits present, in compact JSON. A broker refuses a packet over its limit (Mosquitto 2.1: 2 MB by default)
-        by closing the connection, so the document is kept to what the installation has."""
-        payload = json.dumps(self.engine.filtered_metadata(), ensure_ascii=False, separators=(",", ":"))
-        if payload != self._metadata:
-            self._metadata = payload
-            await self.pub.publish(self.topic("bridge/metadata"), payload, retain=True, qos=1)
+        """Publish `bridge/metadata` if it changed (at startup, when a circuit appears, when ebusd lists other
+        hypotheses): the metadata of the circuits present, in parts of a quarter of `mqtt_max_payload` at most
+        (`metadata_parts`). The parts that changed go first, then the index, then the parts of the earlier index
+        that the new one does not list are cleared."""
+        index, parts = metadata_parts.split(self.engine.filtered_metadata(), self.config.mqtt_max_payload // 4)
+        if index == self._metadata:
+            return
+        if not self._fits(self.topic(metadata_parts.TOPIC), index):
+            return
+        for name, payload in parts.items():
+            topic = self.topic(f"{metadata_parts.TOPIC}/{name}")
+            if self._parts.get(name) != payload and self._fits(topic, payload):
+                await self.pub.publish(topic, payload, retain=True, qos=1)
+        self._metadata = index
+        await self.pub.publish(self.topic(metadata_parts.TOPIC), index, retain=True, qos=1)
+        for name in sorted(set(self._parts) - set(parts)):
+            await self.pub.publish(self.topic(f"{metadata_parts.TOPIC}/{name}"), "", retain=True, qos=1)
+        self._parts = parts
+
+    async def _metadata_part(self, name: str, raw_payload: str | bytes) -> None:
+        """A part of `bridge/metadata` the broker holds (subscription `bridge/metadata/+/+`): one the index of this
+        connection does not list is of an earlier run, and cleared."""
+        if not raw_payload or self._metadata is None or name in self._parts:
+            return
+        _LOGGER.info("Clearing the retained metadata part %s of an earlier run", name)
+        await self.pub.publish(self.topic(f"{metadata_parts.TOPIC}/{name}"), "", retain=True, qos=1)
 
     async def publish_descriptor(self) -> None:
         """Publish `bridge/descriptor` if it changed (at startup, and when a circuit appears: its write levels
-        depend on the definitions ebusd loaded). A descriptor that cannot be built is logged and the retained one
-        is cleared: it must never stop the bridge, nor leave a document of another state behind."""
+        depend on the definitions ebusd loaded), in compact JSON. A descriptor that cannot be built, or over
+        `mqtt_max_payload`, is logged and the retained one is cleared: it must never stop the bridge, nor leave a
+        document of another state behind."""
         try:
-            payload = json.dumps(self.engine.descriptor(), ensure_ascii=False)
+            payload = metadata_parts.dumps(self.engine.descriptor())
         except self.transport_errors:
             raise
         except Exception:  # noqa: BLE001 - the descriptor is an addition: reading and writing go on without it
             _LOGGER.exception("The regulation descriptor could not be built; none is published")
+            payload = ""
+        if payload and not self._fits(self.topic(descriptor.TOPIC), payload):
             payload = ""
         if payload != self._descriptor:
             self._descriptor = payload
@@ -134,9 +171,9 @@ class MqttBridge:
                 await self.publish_circuit_state(circuit)
 
         async def devices() -> None:
-            checksum = engine.checksum_capability
+            checksum, listed = engine.checksum_capability, list(engine.hypotheses_listed)
             new = await engine.refresh_devices()
-            if new or engine.checksum_capability != checksum:
+            if new or engine.checksum_capability != checksum or engine.hypotheses_listed != listed:
                 await self.publish_bridge_info()
                 await self.publish_metadata()
                 await self.publish_descriptor()
@@ -322,6 +359,10 @@ class MqttBridge:
         `retained`: the broker delivered a message it kept from before this connection. A command is never taken
         from one (see `_refuse_retained_command`); only the retained states are read."""
         try:
+            parts_prefix = self.topic(metadata_parts.TOPIC) + "/"
+            if topic.startswith(parts_prefix):
+                await self._metadata_part(topic[len(parts_prefix):], raw_payload)
+                return
             if retained and await self._refuse_retained_command(topic, raw_payload):
                 return
             await self._dispatch(topic, raw_payload)
@@ -554,18 +595,18 @@ async def run_forever(config: Config) -> None:
                 bridge = MqttBridge(config, engine, _AiomqttAdapter(client))
                 bridge.transport_errors = (aiomqtt.MqttError,)
                 for sub in bridge.subscriptions():
-                    if sub != bridge.topic("+/state"):
+                    if sub not in (bridge.topic("+/state"), bridge.topic(f"{metadata_parts.TOPIC}/+/+")):
                         await client.subscribe(sub, qos=1)
                         continue
-                    # Only to clean the retained states of an earlier run: a broker that refuses it leaves them as
-                    # they are, and the bridge goes on.
+                    # Only to clean the retained states and metadata parts of an earlier run: a broker that refuses
+                    # it leaves them as they are, and the bridge goes on.
                     try:
                         granted = await client.subscribe(sub, qos=1)
                     except aiomqtt.MqttError as err:
-                        _LOGGER.warning("No subscription to %s (%s): retained states left as they are", sub, err)
+                        _LOGGER.warning("No subscription to %s (%s): retained messages left as they are", sub, err)
                     else:
                         if _refused(granted):
-                            _LOGGER.warning("The broker refused %s: retained states left as they are", sub)
+                            _LOGGER.warning("The broker refused %s: retained messages left as they are", sub)
                 await bridge.publish_startup()
 
                 async def listen() -> None:

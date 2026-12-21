@@ -274,7 +274,7 @@ class Definitions37Case(unittest.IsolatedAsyncioTestCase):
             for topic in ("bridge/metadata", "bridge/descriptor"):
                 with self.subTest(files=sorted(files), topic=topic):
                     self.assertLess(pub.raw[f"{BASE}/{topic}"], CEILING)
-            metadata = pub.last(f"{BASE}/bridge/metadata")
+            metadata = pub.metadata(BASE)
             self.assertEqual({m["circuit"] for m in metadata["messages"].values()}, set(engine.present_circuits))
 
 
