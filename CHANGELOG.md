@@ -4,7 +4,7 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
-## 0.5.1 (unreleased)
+## 0.5.1 (2026-12-21)
 
 With the experimental reads on, `bridge/metadata` outgrew the broker's packet limit: the bridge lost
 its connection a second after each reconnection and published nothing. Field test of 2026-12-21
