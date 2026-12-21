@@ -531,7 +531,7 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
         section = report["hypotheses"]
         self.assertTrue(section["experimental_reads"])
         self.assertEqual(section["level"], HYPOTHESIS_LEVEL)
-        self.assertEqual(section["versions"], {"bridge": "0.5.1", "addon": "0.6.0", "definitions": "4.0.0-rc.2",
+        self.assertEqual(section["versions"], {"bridge": "0.5.2", "addon": "0.6.0", "definitions": "4.0.0-rc.2",
                                                "ebusd": "ebusd 26.1.p20261120"})
         self.assertIsNone(engine.bridge_info()["definitions_set"])  # outside the add-on
         engine.config.definitions_set = "preview"  # the add-on on its pre-release (option definitions_preview)

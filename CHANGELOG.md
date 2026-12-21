@@ -4,6 +4,21 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.5.2
+
+Failed slot reads are no longer published as schedule changes. A consumer of the weekly programs counted
+154 schedule changes in five days on the pilot site: days went to `[]` and back in bursts, during bus
+timeouts. The add-on that bundles this version is 0.7.1, with ebusd v26.1-weishaupt.3.
+
+- **A program whose slot read failed is not published.** `poll_programs` skipped a slot whose read failed
+  (`read timeout` and any other ebusd error but "no data stored" and "element not found") and published
+  the day with the slots left, `[]` when all had failed; the next pass published the true week as a
+  second change. Now a program with a failed slot read in a pass keeps its last published week (the
+  retained `<circuit>/program/<id>` is not touched, no `_updated` moves), and one that has not been read
+  completely yet is not published at all; the next complete pass publishes it. Writes were never based
+  on that state: `write_program` reads each slot from the bus before it writes. Payload format, topics
+  and the contract do not change.
+
 ## 0.5.1 (2026-12-21)
 
 With the experimental reads on, `bridge/metadata` outgrew the broker's packet limit: the bridge lost
