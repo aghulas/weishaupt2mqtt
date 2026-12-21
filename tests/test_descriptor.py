@@ -1844,8 +1844,9 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         retained = {topic: retain for topic, _, retain in publisher.messages}
         self.assertTrue(retained[f"{BASE}/bridge/descriptor"])
         self.assertEqual(publisher.last(f"{BASE}/bridge/descriptor"), json.loads(json.dumps(engine.descriptor())))
-        # `bridge/metadata` is the schema-1 document it was: the file, and a level on each message
-        metadata = publisher.last(f"{BASE}/bridge/metadata")
+        # `bridge/metadata` and its parts put together are the schema-1 document it was: the file, and a level on
+        # each message
+        metadata = publisher.metadata(BASE)
         self.assertEqual(metadata, engine.filtered_metadata())
         self.assertEqual(set(metadata), set(engine.raw_metadata))
         for key, message in metadata["messages"].items():

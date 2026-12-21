@@ -574,13 +574,13 @@ def _program(model: Model, group: Group, programs: dict[str, Program], config: C
 
 def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuits: Iterable[str],
           specs: dict[str, WriteSpec], programs: dict[str, Program], max_per_hour: int,
-          manager_status: bool = False) -> dict[str, Any]:
+          manager_status: bool = False, left_out: Iterable[str] = ()) -> dict[str, Any]:
     """The descriptor of the running bridge. `circuits`: those present on the bus (a device, and a regulation, is
     described only when its circuit answers); `specs` and `programs`: what the bridge accepts to write;
     `max_per_hour`: the hourly write limit in force; `manager_status`: ebusd lists the manager's status next to an
     automat with a status of its own (`Model.superseded`). `raw_metadata` gives what `Model` does not keep (checksum,
     review status, menu sources, manual codes). Nothing of the moment goes in: not the write switches, not the
-    writes left within the hour."""
+    writes left within the hour. `left_out`: keys of messages not described (the hypotheses ebusd does not list)."""
     base = config.base_topic.strip("/")
     present = set(circuits)
     definitions = raw_metadata.get("definitions", {})
@@ -608,7 +608,7 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
     # Its parameters come first, for all the devices: a loop may follow a value of another device. A broadcast
     # message ebusd leaves empty here (`broadcast/KaStatus` beside a system manager or an oil boiler, definitions
     # 3.0.0) is not read, and not described: the message that takes it over is, on its device.
-    superseded = model.superseded(present, manager_status)
+    superseded = model.superseded(present, manager_status) | set(left_out)
     for device in model.devices.values():
         circuits = {c.circuit for c in device.circuits} & present
         messages = [m for m in model.messages.values()

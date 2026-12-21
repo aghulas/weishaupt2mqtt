@@ -30,7 +30,8 @@ supervision tools — operates the heating installation exclusively through this
 |---|---|---|---|
 | `weishaupt/bridge/state` | pub | yes | Availability: `online` while values are being read, `offline` otherwise (also the LWT) |
 | `weishaupt/bridge/info` | pub | yes | Bridge health, bus signal, write budget, versions |
-| `weishaupt/bridge/metadata` | pub | yes | Schema-1 metadata for the scanned devices (ranges, units, menus, risk classes) |
+| `weishaupt/bridge/metadata` | pub | yes | Schema-1 metadata for the scanned devices (ranges, units, menus, risk classes); from 0.5.1 the index of its parts |
+| `weishaupt/bridge/metadata/<circuit>/<n>` | pub | yes | From 0.5.1: part `n` of the full messages of one circuit (see below) |
 | `weishaupt/bridge/descriptor` | pub | yes | Regulation descriptor: the control loops of every device on the bus, with where each value is read and written |
 | `weishaupt/bridge/config/set` | sub | no | Runtime bridge controls (`writes_enabled`, `sync_clock`, `refresh`) |
 | `weishaupt/bridge/result` | pub | no | Result of a `bridge/config/set` command |
@@ -114,7 +115,10 @@ Published at startup and whenever any field changes (looked at after each readin
   they are read with the settings (once an hour), published in `<circuit>/state` and named in its
   `_experimental`, described with `experimental`, marked `"experimental": true` (and `mqtt_level`
   `readonly`) in `bridge/metadata`, never written, and read once more in the installation report
-  (section `hypotheses`, see "Installation report").
+  (section `hypotheses`, see "Installation report"). Only those ebusd lists are in `bridge/metadata`
+  and the descriptor (from 0.5.1; 0.5.0 put in `bridge/metadata` every hypothesis of the circuits
+  present, those of files ebusd did not load too, such as the remote controls' `Fb…` lines beside
+  room units FS 2.0).
 - `install_level_missing` (from 0.5.0): `true` when the definitions put the ebusd level `install` on
   the write line of installer settings (4.0.0 and later) and ebusd lists none of them while it lists
   other write lines: it was not granted the level (`--accesslevel=install`), and those settings stay
@@ -159,6 +163,33 @@ Publishes the `weishaupt-metadata-<version>.json` document (see `docs/companion-
 schema 1), filtered to the devices present on the bus (or the full document plus `present_circuits`
 in `bridge/info`). Clients such as `ha-weishaupt` use it to build entities, labels (EN/FR), menus,
 linked bounds, `shared_with`, `stored_only` and risk classes without bundling a separate copy.
+
+**In parts, from 0.5.1.** A broker closes the connection of a client that sends a packet over its
+limit (Mosquitto logs `oversize packet`). The document of the circuits present grew to 1.8 MB with
+the definitions 4.0.0 and to 3.1 MB with the experimental reads: 0.5.0 then lost its connection a
+second after each reconnection and published nothing (Mosquitto 2.1 takes about 2 MB by default). No
+message of the bridge is now over `mqtt_max_payload` (`MQTT_MAX_PAYLOAD`, 1 900 000 bytes by
+default; a message over it is logged and not sent: lower it for a broker that takes less, EMQX 1 MB
+by default), and the document is cut into retained messages of 256 KiB at most (a quarter of
+`mqtt_max_payload` when that is less):
+
+- `weishaupt/bridge/metadata`: every part of the document but the full messages (`definitions`,
+  `devices`, `menus`, `groups`, `curves`, `open`…), as before, and `messages` as an **index**: per key
+  `circuit`, `name`, `kind`, `mqtt_level`, `experimental` (when set), `fields` reduced to `name`,
+  `kind`, `skip`, `guard`, and `part`, the name of the part that holds the full entry. `split` gives
+  `generation` (16 hex digits) and `parts`, the names of the parts in order (`bc1/1`, `fs2/1`,
+  `fs2/2`…). A client that reads only `mqtt_level`, or the kind of each field, reads this message as
+  before.
+- `weishaupt/bridge/metadata/<circuit>/<n>` (n from 1): `{"schema": 1, "generation", "circuit",
+  "part": n, "parts", "messages"}`, the full schema-1 entries of that part of the circuit's messages.
+
+The whole document is the index with each entry of `messages` replaced by the one of its part, and
+`split` taken out. The parts of one document carry the `generation` of its index; the bridge
+publishes the parts that changed first, then the index, then clears (empty retained message) the
+parts the new index no longer lists. It subscribes to `weishaupt/bridge/metadata/+/+` and clears a part
+the broker delivers retained (at subscription) that its index does not list: one of an earlier run.
+Its own parts come back to it unretained and are left. A client puts the document together
+once it holds every part its index lists with the index's `generation`.
 
 ### `weishaupt/bridge/descriptor` (retained)
 

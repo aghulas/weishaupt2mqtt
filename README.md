@@ -91,7 +91,7 @@ candidate 4.0.0-rc.2 of the definitions, which runs instead only with the option
 | `max_writes_per_hour` | `30` | Hourly write budget, 1 to 200. |
 | `clock_sync_enabled` | `false` | `true`: the bridge sets the date and time of the installation from its own clock every 30 minutes (first time 30 minutes after the start). It is a write: it also needs `writes_enabled`. See [Set the date and time](#set-the-date-and-time) before switching it on. |
 | `report_raw_reads` | `false` | `true`: the internal ebusd starts with `--enablehex`, so that the installation report (`report` of `bridge/config/set`, asked by the companion's *Prepare an installation report*) can also read, as raw bytes, the requests of its fixed list that no definition covers yet. Reads only; the bridge sends nothing else as `hex`, but any other program on the add-on's loopback could. Without it the report keeps the reads through definitions and says the others were not possible. |
-| `experimental_reads` | `false` | Bridge 0.5.0 and add-on 0.6.0 and later, with definitions 4.0.0 and later (no effect before: they carry no hypothesis). `true`: the internal ebusd is also granted the level `NOT_YET_CONFIRMED`, at which the definitions ship their **hypotheses**: values whose meaning comes from the vendor's software and is not established. The bridge reads them with the settings, publishes them marked experimental (`_experimental` in `<circuit>/state`, `experimental` in the descriptor and `bridge/metadata`), never writes them, and adds them to the installation report with what to compare on the panel and a link to a prefilled issue, so that your panel values can confirm or refute them. The hypotheses on program slots (210 in 4.0.0-rc.2, the remote controls' weekly programs) are not polled, published in `<circuit>/state` or described: they are listed in `bridge/metadata` and read in the installation report only. Reads only. With `ebusd_external`, grant the level to that ebusd yourself (`--accesslevel=install;NOT_YET_CONFIRMED`). |
+| `experimental_reads` | `false` | Bridge 0.5.0 and add-on 0.6.0 and later, with definitions 4.0.0 and later (no effect before: they carry no hypothesis). `true`: the internal ebusd is also granted the level `NOT_YET_CONFIRMED`, at which the definitions ship their **hypotheses**: values whose meaning comes from the vendor's software and is not established. The bridge reads them with the settings, publishes them marked experimental (`_experimental` in `<circuit>/state`, `experimental` in the descriptor and `bridge/metadata`), never writes them, and adds them to the installation report with what to compare on the panel and a link to a prefilled issue, so that your panel values can confirm or refute them. The hypotheses on program slots (210 in 4.0.0-rc.2, the remote controls' weekly programs) are not polled, published in `<circuit>/state` or described: they are listed in `bridge/metadata` and read in the installation report only. Only the hypotheses ebusd lists are published and described (from bridge 0.5.1: beside room units FS 2.0, ebusd does not load the remote controls' lines). Reads only. With `ebusd_external`, grant the level to that ebusd yourself (`--accesslevel=install;NOT_YET_CONFIRMED`). |
 | `definitions_preview` | `false` | Add-on 0.6.0 and later (0.6.1: the release candidate 4.0.0-rc.2). `true`: the bundled ebusd and the bridge run the pre-release of the definitions the add-on bundles instead of the stable set; the first lines of the log, `bridge/info` (`definitions_set`) and the installation report say which set and version run. No effect when the build bundles no pre-release newer than the stable set, or with `ebusd_external` (the log says so). Combines with `experimental_reads`. For testing before a release. |
 | `room_unit_modules` | *(empty)* | For the regulation descriptor only: which heating module drives the circuit of each room unit, by ebusd circuit, `fs2=em2,fs3=em3`. Empty: each device is described on its own. It changes neither reads nor writes. |
 | `log_level` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR`, for the bridge (ebusd logs at `notice`). |
@@ -119,7 +119,7 @@ Each add-on option is an environment variable here: `EBUS_DEVICE`, `EBUS_USB_DEV
 `INSTALLER_WRITES_ENABLED`, `ALLOW_STOCK_EBUSD`, `MAX_WRITES_PER_HOUR`, `CLOCK_SYNC_ENABLED`,
 `ROOM_UNIT_MODULES`, `REPORT_RAW_READS`, `EXPERIMENTAL_READS`, `DEFINITIONS_PREVIEW`, `SCAN_ADDRESSES` (default `08`), `LOG_LEVEL`. Only as environment variables, in seconds: `POLL_PASSIVE_INTERVAL` (15),
 `POLL_CYCLIC_INTERVAL` (60), `POLL_PROGRAM_INTERVAL` (3600: settings, counters and programs),
-`POLL_FAULTS_INTERVAL` (3600: fault memory), `CLOCK_SYNC_INTERVAL` (1800). Give `-e MQTT_USERNAME=… -e MQTT_PASSWORD=…` where the broker asks for a login.
+`POLL_FAULTS_INTERVAL` (3600: fault memory), `CLOCK_SYNC_INTERVAL` (1800). In bytes, from 0.5.1: `MQTT_MAX_PAYLOAD` (1900000, under Mosquitto 2.1's default limit of about 2 MB), the largest message the bridge sends; lower it for a broker that takes less (EMQX: 1 MB by default). Give `-e MQTT_USERNAME=… -e MQTT_PASSWORD=…` where the broker asks for a login.
 Differences from the add-on:
 
 - `WEISHAUPT_STATE_FILE` is not needed. Up to 0.4.0 it named a file in which the write switches
@@ -197,7 +197,7 @@ What must appear, all retained (they are there at once for a new subscriber):
 |---|---|
 | `weishaupt/bridge/state` | `online` while values are being read, `offline` otherwise |
 | `weishaupt/bridge/info` | versions, `"bus_signal"`, `"health"`, `"circuits"`, the write switches and the budget |
-| `weishaupt/bridge/metadata` | the metadata of the definitions, for the circuits present (large) |
+| `weishaupt/bridge/metadata` | the metadata of the definitions, for the circuits present: from 0.5.1 the index of its parts, the full messages in `weishaupt/bridge/metadata/<circuit>/<n>` (see the contract) |
 | `weishaupt/bridge/descriptor` | the regulation descriptor: the control loops of every device on the bus (heating circuits, cascade, hot water, boilers), and where each value is read and written (first version, see the contract) |
 | `weishaupt/<circuit>/state` | one JSON object per device code, keyed by message name, with `"_updated"` |
 | `weishaupt/<circuit>/program/<id>` | one per weekly program, by day |
@@ -500,7 +500,7 @@ Watch the time shown on a room unit after the first use.
 
 ## Definitions 4.0: access levels and hypotheses
 
-The bridge 0.5.0 reads the definitions 0.6.0 up to, not including, 5.0.0. From 4.0.0 the definitions put ebusd
+The bridge 0.5.0 and later reads the definitions 0.6.0 up to, not including, 5.0.0. From 4.0.0 the definitions put ebusd
 **access levels** on some lines, and ebusd neither lists nor writes nor reads a line whose level its client was not
 granted:
 
