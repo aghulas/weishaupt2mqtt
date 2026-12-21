@@ -4,7 +4,7 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
-## 0.5.2
+## 0.5.2 (2026-12-21)
 
 Failed slot reads are no longer published as schedule changes. A consumer of the weekly programs counted
 154 schedule changes in five days on the pilot site: days went to `[]` and back in bursts, during bus
