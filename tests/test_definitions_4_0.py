@@ -40,7 +40,7 @@ sys.path.insert(0, str(HERE))
 import jsonschema  # noqa: E402
 
 from test_definitions_3 import SCHEMA  # noqa: E402
-from test_definitions_3_3 import RawPublisher  # noqa: E402
+from test_definitions_3_3 import LARGE, RawPublisher  # noqa: E402
 from test_definitions_3_7 import BASE  # noqa: E402
 from test_definitions_3_9 import FIXTURES_39, METADATA_39, Ebusd39  # noqa: E402
 from test_oil_boiler import REFERENCE, _no_pause  # noqa: E402
@@ -153,9 +153,10 @@ class EbusdFs20(Ebusd40):
         return super()._granted(key, write)
 
 
-# Largest message a broker is taken to accept. Mosquitto closed the bridge's connection ("oversize packet") on the
-# `bridge/metadata` of 0.5.0 with the experimental reads (3.1 MB); EMQX takes 1 MB by default. Kept here, not taken
-# from the bridge, so that the test measures the bridge rather than agrees with it.
+# Largest message a broker is taken to accept. Mosquitto 2.1 (about 2 MB by default) closed the bridge's connection
+# ("oversize packet") on the `bridge/metadata` of 0.5.0 with the experimental reads (3.1 MB); EMQX takes 1 MB by
+# default, the bound here. Kept in the test, not taken from the bridge, so that it measures the bridge rather than
+# agrees with it.
 BROKER_PACKET = 1024 * 1024
 
 
@@ -429,6 +430,16 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
                     for key, entry in index["messages"].items():  # what the Home Assistant integration reads
                         self.assertIn(entry["mqtt_level"], ("user", "installer", "readonly"), key)
                     self._descriptor(pub)
+        # the largest installation of the definitions (four boilers, seven modules), every hypothesis listed: the
+        # metadata parts still fit 1 MB, and the descriptor, not cut, Mosquitto's 2 MB under the default limit
+        config = Config(metadata_path=METADATA_40, base_topic=BASE, experimental_reads=True)
+        engine = WeishauptEngine(config, client=Ebusd40(self.raw, LARGE, BOTH))  # type: ignore[arg-type]
+        await engine.start()
+        pub = RawPublisher()
+        await MqttBridge(config, engine, pub).publish_startup()
+        sizes = {t: len(p.encode()) for t, p in pub.retained.items()}
+        self.assertLessEqual(max(s for t, s in sizes.items() if t.startswith(f"{BASE}/bridge/metadata")), BROKER_PACKET)
+        self.assertLessEqual(sizes[f"{BASE}/bridge/descriptor"], 1_900_000)
 
     async def test_metadata_carries_the_hypotheses_ebusd_lists(self) -> None:
         """0.5.0 put in `bridge/metadata` every hypothesis of the circuits present (291 here), ebusd listing them or
@@ -464,6 +475,40 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pub.messages[-1], (f"{BASE}/bridge/metadata/fs4/1", "", True))
         self.assertNotIn(f"{BASE}/bridge/metadata/fs4/1", pub.retained)
         self.assertIn(f"{BASE}/bridge/metadata/+/+", bridge.subscriptions())
+
+    async def test_own_parts_coming_back_are_kept(self) -> None:
+        """The bridge receives its own parts back (subscription `bridge/metadata/+/+`), unretained, while it
+        publishes: a circuit that appears later adds a part name, and its part must not be taken for one of an
+        earlier run and cleared."""
+
+        class Echo(RawPublisher):
+            bridge: MqttBridge | None = None
+
+            async def publish(self, topic: str, payload: str, *, retain: bool = False, qos: int = 1) -> None:
+                await super().publish(topic, payload, retain=retain, qos=qos)
+                if self.bridge is not None:
+                    await self.bridge.handle_message(topic, payload, retained=False)
+
+        config = Config(metadata_path=METADATA_40, base_topic=BASE, experimental_reads=True)
+        bus = EbusdFs20(self.raw, {a: f for a, f in REFERENCE.items() if a != "50"}, BOTH)
+        engine = WeishauptEngine(config, client=bus)  # type: ignore[arg-type]
+        await engine.start()
+        pub = Echo()
+        bridge = MqttBridge(config, engine, pub)
+        pub.bridge = bridge
+        await bridge.publish_startup()
+        self.assertNotIn("em1", engine.present_circuits)
+        bus.files["50"] = REFERENCE["50"]
+        bus.circuits.add("em1")
+        for _ in range(3):
+            await bridge.poll_pass()
+            if "em1" in engine.present_circuits:
+                break
+        index = pub.last(f"{BASE}/bridge/metadata")
+        self.assertIn("em1/1", index["split"]["parts"])
+        self.assertEqual({t for t in pub.retained if t.startswith(f"{BASE}/bridge/metadata/")},
+                         {f"{BASE}/bridge/metadata/{n}" for n in index["split"]["parts"]})
+        self.assertEqual(pub.metadata(BASE), json.loads(json.dumps(engine.filtered_metadata())))
 
     async def test_a_message_over_the_limit_is_not_sent(self) -> None:
         """A document over `mqtt_max_payload` is logged and not sent, whatever it holds: the broker would close the

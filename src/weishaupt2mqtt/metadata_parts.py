@@ -3,7 +3,7 @@
 The schema-1 metadata of the circuits present grew past 1.8 MB with the definitions 4.0.0, and past 3 MB with the
 experimental reads. A broker closes the connection of a client that sends a packet over its limit (Mosquitto logs
 "oversize packet"); the bridge reconnected, published the same document again and never got further. So the
-document is published in pieces, none over `part_limit` bytes:
+document is published in pieces, none over `part_limit` bytes (256 KiB by default):
 
 - `bridge/metadata`: every part of the document but the full messages (devices, menus, groups, curves, ...), and
   `messages` as an index: per key the `circuit`, `name`, `kind`, `mqtt_level`, `experimental` when set, the `fields`
@@ -24,6 +24,12 @@ import json
 from typing import Any
 
 TOPIC = "bridge/metadata"
+PART_LIMIT = 256 * 1024  # bytes of a part at most: under the default limit of every common broker
+
+
+def part_limit(max_payload: int) -> int:
+    """The size of a part for a broker that takes `max_payload` bytes: 256 KiB, a quarter of it when that is less."""
+    return min(PART_LIMIT, max_payload // 4)
 # the keys of a field kept in the index: what a client needs to know which values are settings
 _FIELD_KEYS = ("name", "kind", "skip", "guard")
 _MESSAGE_KEYS = ("circuit", "name", "kind", "mqtt_level", "experimental")

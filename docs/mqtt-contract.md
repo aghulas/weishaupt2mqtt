@@ -167,9 +167,11 @@ linked bounds, `shared_with`, `stored_only` and risk classes without bundling a 
 **In parts, from 0.5.1.** A broker closes the connection of a client that sends a packet over its
 limit (Mosquitto logs `oversize packet`). The document of the circuits present grew to 1.8 MB with
 the definitions 4.0.0 and to 3.1 MB with the experimental reads: 0.5.0 then lost its connection a
-second after each reconnection and published nothing. No message of the bridge is now over
-`mqtt_max_payload` (`MQTT_MAX_PAYLOAD`, 1 MiB by default; a document over it is logged and not
-sent), and the document is cut into retained messages of a quarter of that at most:
+second after each reconnection and published nothing (Mosquitto 2.1 takes about 2 MB by default). No
+message of the bridge is now over `mqtt_max_payload` (`MQTT_MAX_PAYLOAD`, 1 900 000 bytes by
+default; a message over it is logged and not sent: lower it for a broker that takes less, EMQX 1 MB
+by default), and the document is cut into retained messages of 256 KiB at most (a quarter of
+`mqtt_max_payload` when that is less):
 
 - `weishaupt/bridge/metadata`: every part of the document but the full messages (`definitions`,
   `devices`, `menus`, `groups`, `curves`, `open`…), as before, and `messages` as an **index**: per key
@@ -184,8 +186,9 @@ sent), and the document is cut into retained messages of a quarter of that at mo
 The whole document is the index with each entry of `messages` replaced by the one of its part, and
 `split` taken out. The parts of one document carry the `generation` of its index; the bridge
 publishes the parts that changed first, then the index, then clears (empty retained message) the
-parts the new index no longer lists. It subscribes to `weishaupt/bridge/metadata/+/+` and clears a
-retained part of an earlier run that its index does not list. A client puts the document together
+parts the new index no longer lists. It subscribes to `weishaupt/bridge/metadata/+/+` and clears a part
+the broker delivers retained (at subscription) that its index does not list: one of an earlier run.
+Its own parts come back to it unretained and are left. A client puts the document together
 once it holds every part its index lists with the index's `generation`.
 
 ### `weishaupt/bridge/descriptor` (retained)

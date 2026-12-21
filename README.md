@@ -119,7 +119,7 @@ Each add-on option is an environment variable here: `EBUS_DEVICE`, `EBUS_USB_DEV
 `INSTALLER_WRITES_ENABLED`, `ALLOW_STOCK_EBUSD`, `MAX_WRITES_PER_HOUR`, `CLOCK_SYNC_ENABLED`,
 `ROOM_UNIT_MODULES`, `REPORT_RAW_READS`, `EXPERIMENTAL_READS`, `DEFINITIONS_PREVIEW`, `SCAN_ADDRESSES` (default `08`), `LOG_LEVEL`. Only as environment variables, in seconds: `POLL_PASSIVE_INTERVAL` (15),
 `POLL_CYCLIC_INTERVAL` (60), `POLL_PROGRAM_INTERVAL` (3600: settings, counters and programs),
-`POLL_FAULTS_INTERVAL` (3600: fault memory), `CLOCK_SYNC_INTERVAL` (1800). In bytes, from 0.5.1: `MQTT_MAX_PAYLOAD` (1048576), the largest message the bridge sends; lower it for a broker that takes less. Give `-e MQTT_USERNAME=… -e MQTT_PASSWORD=…` where the broker asks for a login.
+`POLL_FAULTS_INTERVAL` (3600: fault memory), `CLOCK_SYNC_INTERVAL` (1800). In bytes, from 0.5.1: `MQTT_MAX_PAYLOAD` (1900000, under Mosquitto 2.1's default limit of about 2 MB), the largest message the bridge sends; lower it for a broker that takes less (EMQX: 1 MB by default). Give `-e MQTT_USERNAME=… -e MQTT_PASSWORD=…` where the broker asks for a login.
 Differences from the add-on:
 
 - `WEISHAUPT_STATE_FILE` is not needed. Up to 0.4.0 it named a file in which the write switches

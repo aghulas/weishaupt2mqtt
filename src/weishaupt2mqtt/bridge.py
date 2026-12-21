@@ -23,7 +23,7 @@ class MqttBridge:
     def __init__(self, config: Config, engine: WeishauptEngine, publisher: MqttPublisher) -> None:
         self.config = config
         self.engine = engine
-        self.pub = publisher
+        self.pub: MqttPublisher = _Bounded(publisher, config.mqtt_max_payload)
         self.base = config.base_topic.strip("/")
         self.tick = 0  # reading passes done on this connection
         self._report_task: asyncio.Task[None] | None = None  # the installation report being read (`report`)
@@ -77,28 +77,31 @@ class MqttBridge:
 
     async def publish_metadata(self) -> None:
         """Publish `bridge/metadata` if it changed (at startup, when a circuit appears, when ebusd lists other
-        hypotheses): the metadata of the circuits present, in parts of a quarter of `mqtt_max_payload` at most
-        (`metadata_parts`). The parts that changed go first, then the index, then the parts of the earlier index
+        hypotheses): the metadata of the circuits present, in parts of 256 KiB at most (`metadata_parts`). The parts that changed go first, then the index, then the parts of the earlier index
         that the new one does not list are cleared."""
-        index, parts = metadata_parts.split(self.engine.filtered_metadata(), self.config.mqtt_max_payload // 4)
+        index, parts = metadata_parts.split(self.engine.filtered_metadata(),
+                                            metadata_parts.part_limit(self.config.mqtt_max_payload))
         if index == self._metadata:
             return
         if not self._fits(self.topic(metadata_parts.TOPIC), index):
             return
+        # the new names are known before the first part goes out: a part of an earlier run delivered meanwhile is
+        # compared with them (`_metadata_part`)
+        before, self._parts = self._parts, parts
         for name, payload in parts.items():
             topic = self.topic(f"{metadata_parts.TOPIC}/{name}")
-            if self._parts.get(name) != payload and self._fits(topic, payload):
+            if before.get(name) != payload and self._fits(topic, payload):
                 await self.pub.publish(topic, payload, retain=True, qos=1)
         self._metadata = index
         await self.pub.publish(self.topic(metadata_parts.TOPIC), index, retain=True, qos=1)
-        for name in sorted(set(self._parts) - set(parts)):
+        for name in sorted(set(before) - set(parts)):
             await self.pub.publish(self.topic(f"{metadata_parts.TOPIC}/{name}"), "", retain=True, qos=1)
-        self._parts = parts
 
-    async def _metadata_part(self, name: str, raw_payload: str | bytes) -> None:
+    async def _metadata_part(self, name: str, raw_payload: str | bytes, retained: bool) -> None:
         """A part of `bridge/metadata` the broker holds (subscription `bridge/metadata/+/+`): one the index of this
-        connection does not list is of an earlier run, and cleared."""
-        if not raw_payload or self._metadata is None or name in self._parts:
+        connection does not list is of an earlier run, and cleared. Only a message the broker delivers as retained
+        (at subscription) is looked at: the bridge's own parts come back to it unretained, while it publishes."""
+        if not retained or not raw_payload or self._metadata is None or name in self._parts:
             return
         _LOGGER.info("Clearing the retained metadata part %s of an earlier run", name)
         await self.pub.publish(self.topic(f"{metadata_parts.TOPIC}/{name}"), "", retain=True, qos=1)
@@ -361,7 +364,7 @@ class MqttBridge:
         try:
             parts_prefix = self.topic(metadata_parts.TOPIC) + "/"
             if topic.startswith(parts_prefix):
-                await self._metadata_part(topic[len(parts_prefix):], raw_payload)
+                await self._metadata_part(topic[len(parts_prefix):], raw_payload, retained)
                 return
             if retained and await self._refuse_retained_command(topic, raw_payload):
                 return
@@ -550,6 +553,23 @@ class MqttBridge:
                     await self.publish_program(c, pid)
                 await self.publish_bridge_info()
             return
+
+
+class _Bounded:
+    """Every message of the bridge goes through here: one over `mqtt_max_payload` (a broker would close the
+    connection) is logged and not sent. The documents check their size before (`MqttBridge._fits`), to clear
+    what they replace; this catches any other (a `bridge/result` with a large installation report)."""
+
+    def __init__(self, publisher: MqttPublisher, limit: int) -> None:
+        self._publisher = publisher
+        self._limit = limit
+
+    async def publish(self, topic: str, payload: str, *, retain: bool = False, qos: int = 1) -> None:
+        size = metadata_parts.size(payload)
+        if size > self._limit:
+            _LOGGER.error("Not published: %s would be %d bytes, over mqtt_max_payload (%d)", topic, size, self._limit)
+            return
+        await self._publisher.publish(topic, payload, retain=retain, qos=qos)
 
 
 class _AiomqttAdapter:

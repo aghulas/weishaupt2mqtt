@@ -14,8 +14,8 @@ had published `bridge/metadata` at 0.6 MB once, at start, while only the boilers
 manager could be read; with every circuit it was 3.1 MB (1.8 MB with the option off). The add-on
 that bundles this version is 0.6.2.
 
-- **`bridge/metadata` in parts.** The document is cut into retained messages of a quarter of
-  `mqtt_max_payload` at most: `bridge/metadata` keeps every part of the document but the full
+- **`bridge/metadata` in parts.** The document is cut into retained messages of 256 KiB at most
+  (a quarter of `mqtt_max_payload` when that is less): `bridge/metadata` keeps every part of the document but the full
   messages, and its `messages` become an index (per key `circuit`, `name`, `kind`, `mqtt_level`,
   `experimental`, the `fields` reduced to `name`, `kind`, `skip`, `guard`, and `part`); the full
   entries are in `bridge/metadata/<circuit>/<n>`. `split` in the index lists the parts and their
@@ -27,10 +27,12 @@ that bundles this version is 0.6.2.
   parts with the experimental reads beside room units FS 2.0; 358 kB and 17 parts with every
   hypothesis listed).
 - **No message over the broker's limit.** New setting `mqtt_max_payload` (`MQTT_MAX_PAYLOAD`,
-  1048576 bytes by default, at least 16384). A document over it (`bridge/metadata`, a part,
-  `bridge/descriptor`) is logged as an error and not sent, instead of making the broker close the
-  connection at each reconnection; the retained descriptor is then cleared. `bridge/descriptor` is
-  published in compact JSON (rc.2: 544 kB, 583 kB before).
+  1900000 bytes by default, under Mosquitto 2.1's default limit of about 2 MB; at least 16384;
+  lower it for a broker that takes less). A message over it is logged as an error and not sent,
+  instead of making the broker close the connection at each reconnection; a descriptor over it
+  clears the retained one. `bridge/descriptor` is published in compact JSON (rc.2, reference
+  installation: 544 kB, 583 kB before; 943 kB with seven modules, four boilers and every
+  hypothesis listed).
 - **Only the hypotheses ebusd lists.** With the experimental reads on, `bridge/metadata` and the
   descriptor carry the hypotheses ebusd lists (`listed` of `bridge/info`), no longer every
   hypothesis of the circuits present: beside room units FS 2.0 ebusd does not load the remote
