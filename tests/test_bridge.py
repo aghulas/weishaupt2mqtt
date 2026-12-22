@@ -812,3 +812,16 @@ class TestWeishaupt2Mqtt(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestVersion(unittest.TestCase):
+    def test_package_version_is_the_project_version(self) -> None:
+        """`__version__` is what `bridge/info`, the descriptor and the installation report give: the version of
+        pyproject.toml (it said 0.5.2 when pyproject.toml first said 0.6.0)."""
+        import tomllib
+        from pathlib import Path
+
+        from weishaupt2mqtt import __version__
+
+        project = tomllib.loads((Path(__file__).resolve().parent.parent / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertEqual(__version__, project["project"]["version"])
