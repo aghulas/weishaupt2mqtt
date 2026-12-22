@@ -4,12 +4,13 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
-## 0.6.0 (unreleased)
+## 0.6.0 (2026-12-22)
 
-The bridge for the definitions 4.1.0, and the end of what the 0.5 series kept for earlier releases. The
+The bridge for the definitions 4.1.0, and the end of what the 0.5 series kept for earlier releases. The add-on
+that bundles this version is 0.8.0, with the definitions 4.1.0 and ebusd v26.1-weishaupt.3. The
 reading, the writes and their guards, the topics and their payloads do not change otherwise: the code was
 reorganised (`decoding.py` and `discovery.py` taken out of `engine.py`, the long methods of `bridge.py`,
-`engine.py` and `descriptor.py` split). On the simulated buses of the tests (definitions 4.0.0-rc.2 and 3.7.0,
+`engine.py` and `descriptor.py` split). On the simulated buses of the tests (definitions 4.0.0-rc.2, 4.1.0 and 3.7.0,
 writes that succeed and writes refused), it publishes the same messages as 0.5.2 but for `sol/state` and the
 `sol` of `bridge/info` (below); with 4.1.0, `bridge/metadata` also leaves out `alternates`.
 
