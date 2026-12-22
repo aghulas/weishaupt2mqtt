@@ -124,6 +124,20 @@ class Config:
     # option definitions_preview: a pre-release, its version ending in -rc.N); empty outside the add-on
     definitions_set: str = ""
 
+    def poll_passes(self, interval: float) -> int:
+        """Number of passive polling ticks between runs of a task with period `interval`."""
+        return max(1, int(interval / max(1.0, self.poll_passive_interval)))
+
+    def max_age_for(self, reading_class: str | None) -> int | None:
+        """Cache max_age in seconds sent to ebusd (`read -m`) for a reading class."""
+        if reading_class == "passive":
+            return 3600
+        if reading_class == "cyclic":
+            return int(self.poll_cyclic_interval)
+        if reading_class == "on_demand":
+            return int(self.poll_program_interval)
+        return None
+
     @classmethod
     def from_sources(cls, options_path: Path | None = None) -> "Config":
         """Load from an optional JSON file (e.g. /data/options.json), overridden by env vars."""

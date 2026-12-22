@@ -13,6 +13,7 @@ import json
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -403,9 +404,18 @@ class Model:
     devices: dict[str, Device]
     messages: dict[str, Message]
     groups: dict[str, Group]
-    value_entities: tuple[ValueEntity, ...] = ()
-    group_entities: tuple[GroupEntity, ...] = ()
-    setting_entities: tuple[NumberDescription, ...] = ()
+
+    @cached_property
+    def value_entities(self) -> tuple[ValueEntity, ...]:
+        return _value_entities(self)
+
+    @cached_property
+    def group_entities(self) -> tuple[GroupEntity, ...]:
+        return _group_entities(self)
+
+    @cached_property
+    def setting_entities(self) -> tuple[NumberDescription, ...]:
+        return _setting_entities(self)
 
     @property
     def number_entities(self) -> tuple[NumberDescription, ...]:
@@ -475,9 +485,6 @@ class Model:
         model.write_levels = write_levels
         model.menus = {kind: tuple(Menu(m["id"], m.get("parent") or "", m["label"]) for m in items)
                        for kind, items in data.get("menus", {}).items()}
-        model.value_entities = _value_entities(model)
-        model.group_entities = _group_entities(model)
-        model.setting_entities = _setting_entities(model)
         return model
 
     def current_key(self, key: str) -> str | None:

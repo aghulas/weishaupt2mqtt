@@ -147,7 +147,59 @@ class MqttBridge:
         await self.pub.publish(self.topic("bridge/state"), "offline", retain=True, qos=1)
 
     def _due(self, interval: float) -> bool:
-        return self.tick % max(1, int(interval / max(1.0, self.config.poll_passive_interval))) == 0
+        return self.tick % self.config.poll_passes(interval) == 0
+
+    async def _poll_states(self, *classes: str, circuits: list[str] | None = None) -> None:
+        changed = (
+            await self.engine.poll_messages(classes)
+            if circuits is None
+            else await self.engine.poll_messages(classes, circuits)
+        )
+        for circuit in changed:
+            await self.publish_circuit_state(circuit)
+
+    async def _refresh_devices(self) -> None:
+        engine = self.engine
+        checksum, listed = engine.checksum_capability, list(engine.hypotheses_listed)
+        new = await engine.refresh_devices()
+        if new or engine.checksum_capability != checksum or engine.hypotheses_listed != listed:
+            await self.publish_bridge_info()
+            await self.publish_metadata()
+            await self.publish_descriptor()
+        self._first_read += [circuit for circuit in new if circuit not in self._first_read]
+
+    async def _poll_programs(self, circuits: list[str] | None = None) -> None:
+        changed = (
+            await self.engine.poll_programs()
+            if circuits is None
+            else await self.engine.poll_programs(circuits)
+        )
+        for circuit, program_id in changed:
+            await self.publish_program(circuit, program_id)
+
+    async def _poll_faults(self, circuits: list[str] | None = None) -> None:
+        changed = (
+            await self.engine.poll_faults()
+            if circuits is None
+            else await self.engine.poll_faults(circuits)
+        )
+        for circuit in changed:
+            await self.publish_faults(circuit)
+
+    async def _poll_first_read(self) -> None:
+        # A circuit ebusd became able to read (its scan succeeded late): read it in full now rather than at the
+        # next hourly pass of the settings. What the pass already read comes from ebusd's cache.
+        circuits, self._first_read = self._first_read, []
+        await self._poll_states("cyclic", "on_demand", circuits=circuits)
+        await self._poll_programs(circuits)
+        await self._poll_faults(circuits)
+        # a device there now can make a broadcast message of an earlier run's state superseded
+        for circuit in list(self._retained):
+            await self.clean_retained(circuit)
+
+    async def _sync_clock_periodic(self) -> None:
+        entry = await self.engine.sync_clock(periodic=True)
+        await self.pub.publish(self.topic("bridge/journal"), json.dumps(entry, ensure_ascii=False), retain=False, qos=1)
 
     async def poll_pass(self) -> None:
         """One reading pass. Each step is tried on its own: the exception of one is logged, kept for `bridge/info`
@@ -168,40 +220,6 @@ class MqttBridge:
                 _LOGGER.exception("Reading pass %d, step %s failed", self.tick, name)
                 errors.append(f"{name}: {type(err).__name__}: {err}")
 
-        async def states(*classes: str, circuits: list[str] | None = None) -> None:
-            for circuit in await (engine.poll_messages(classes) if circuits is None
-                                  else engine.poll_messages(classes, circuits)):
-                await self.publish_circuit_state(circuit)
-
-        async def devices() -> None:
-            checksum, listed = engine.checksum_capability, list(engine.hypotheses_listed)
-            new = await engine.refresh_devices()
-            if new or engine.checksum_capability != checksum or engine.hypotheses_listed != listed:
-                await self.publish_bridge_info()
-                await self.publish_metadata()
-                await self.publish_descriptor()
-            self._first_read += [circuit for circuit in new if circuit not in self._first_read]
-
-        async def programs(circuits: list[str] | None = None) -> None:
-            for circuit, program_id in await (engine.poll_programs() if circuits is None
-                                              else engine.poll_programs(circuits)):
-                await self.publish_program(circuit, program_id)
-
-        async def fault_memory(circuits: list[str] | None = None) -> None:
-            for circuit in await (engine.poll_faults() if circuits is None else engine.poll_faults(circuits)):
-                await self.publish_faults(circuit)
-
-        async def first_read() -> None:
-            # A circuit ebusd became able to read (its scan succeeded late): read it in full now rather than at the
-            # next hourly pass of the settings. What the pass already read comes from ebusd's cache.
-            circuits, self._first_read = self._first_read, []
-            await states("cyclic", "on_demand", circuits=circuits)
-            await programs(circuits)
-            await fault_memory(circuits)
-            # a device there now can make a broadcast message of an earlier run's state superseded
-            for circuit in list(self._retained):
-                await self.clean_retained(circuit)
-
         reader = asyncio.current_task()
         looking = False  # `look_again` is at work: its own reads must not start it again
 
@@ -216,34 +234,30 @@ class MqttBridge:
                 return
             looking = True
             try:
-                await step("devices", devices)
+                await step("devices", self._refresh_devices)
                 if self._first_read:
-                    await step("first read", first_read)
+                    await step("first read", self._poll_first_read)
             finally:
                 looking = False
-
-        async def clock_broadcast() -> None:
-            entry = await engine.sync_clock(periodic=True)
-            await self.pub.publish(self.topic("bridge/journal"), json.dumps(entry, ensure_ascii=False), retain=False, qos=1)
 
         engine.before_read = look_again
         try:
             if self._due(config.poll_cyclic_interval) or not engine.ebusd_reachable:
-                await step("devices", devices, always=True)
-            await step("passive", lambda: states("passive"))
+                await step("devices", self._refresh_devices, always=True)
+            await step("passive", lambda: self._poll_states("passive"))
             if self._due(config.poll_cyclic_interval):
-                await step("cyclic", lambda: states("cyclic"))
+                await step("cyclic", lambda: self._poll_states("cyclic"))
             if self._due(config.poll_program_interval):
-                await step("settings", lambda: states("on_demand"))
-                await step("programs", programs)
+                await step("settings", lambda: self._poll_states("on_demand"))
+                await step("programs", self._poll_programs)
                 if self._due(config.poll_faults_interval):
                     self._first_read = []  # every present circuit has just been read in full
             if self._due(config.poll_faults_interval):
-                await step("faults", fault_memory)
+                await step("faults", self._poll_faults)
             if self._first_read:
-                await step("first read", first_read)
+                await step("first read", self._poll_first_read)
             if engine.clock_due():
-                await step("clock", clock_broadcast)
+                await step("clock", self._sync_clock_periodic)
         finally:
             engine.before_read = None
             self.tick += 1
@@ -424,12 +438,80 @@ class MqttBridge:
         except self.transport_errors:
             _LOGGER.warning("Installation report finished after MQTT disconnected; result not published")
 
+    async def _publish_command_result(self, circuit: str, payload: dict[str, Any]) -> None:
+        encoded = json.dumps(payload, ensure_ascii=False)
+        await self.pub.publish(self.topic(f"{circuit}/result"), encoded, retain=False, qos=1)
+        await self.pub.publish(self.topic("bridge/journal"), encoded, retain=False, qos=1)
+
+    async def _handle_bridge_config_cmd(self, payload: dict[str, Any]) -> None:
+        if "report" in payload:
+            await self._start_report(payload)
+            return
+        res = await self.engine.handle_bridge_config(payload)
+        await self.pub.publish(self.topic("bridge/result"), json.dumps(res, ensure_ascii=False), retain=False, qos=1)
+        if "clock" in res:
+            await self.pub.publish(
+                self.topic("bridge/journal"), json.dumps(res["clock"], ensure_ascii=False), retain=False, qos=1
+            )
+        await self.publish_bridge_info()
+        for item in res.get("changed", {}).get("refreshed", []):
+            await self.publish_circuit_state(item.split("/", 1)[0])
+
+    async def _handle_setting_cmd(self, circuit: str, topic_level: str, payload: dict[str, Any]) -> None:
+        confirm = payload.get("confirm") is True
+        corr = payload.get("correlation_id")
+        control_keys = {"confirm", "correlation_id"}
+        settings = {k: v for k, v in payload.items() if k not in control_keys}
+        if not settings:
+            await self.pub.publish(
+                self.topic(f"{circuit}/result"),
+                json.dumps(
+                    {
+                        "correlation_id": corr,
+                        "circuit": circuit,
+                        "status": "refused",
+                        "reason": "invalid_payload",
+                        "detail": "no settings in payload",
+                    }
+                ),
+                retain=False,
+                qos=1,
+            )
+            return
+
+        any_written = False
+        for name, value in settings.items():
+            res = await self.engine.write_setting(
+                circuit,
+                name,
+                value,
+                topic_level=topic_level,  # type: ignore[arg-type]
+                confirm=confirm,
+                correlation_id=corr,
+            )
+            await self._publish_command_result(circuit, res)
+            if res.get("status") == "ok":
+                any_written = True
+        if any_written:
+            await self.publish_circuit_state(circuit)
+            await self.publish_bridge_info()
+
+    async def _handle_program_cmd(self, circuit: str, program_id: str, payload: dict[str, Any]) -> None:
+        res = await self.engine.write_program(
+            circuit, program_id, payload.get("days"), correlation_id=payload.get("correlation_id")
+        )
+        await self._publish_command_result(circuit, res)
+        if res.get("status") == "ok" or res.get("slots_written", 0) > 0:
+            changed = await self.engine.poll_programs([circuit])
+            for c, pid in changed:
+                await self.publish_program(c, pid)
+            await self.publish_bridge_info()
+
     async def _dispatch(self, topic: str, raw_payload: str | bytes) -> None:
         prefix = self.base + "/"
         if not topic.startswith(prefix):
             return
-        rel = topic[len(prefix):]
-        parts = rel.split("/")
+        parts = topic[len(prefix):].split("/")
         if len(parts) == 2 and parts[1] == "state":
             await self._retained_state(parts[0], raw_payload)
             return
@@ -437,10 +519,11 @@ class MqttBridge:
         text = raw_payload.decode("utf-8", errors="replace") if isinstance(raw_payload, bytes) else raw_payload
         if not text:
             return  # an empty message clears a retained one (also the bridge's own clearing): no command
+
+        result_topic = self.topic("bridge/result") if parts[0] == "bridge" else self.topic(f"{parts[0]}/result")
         try:
             payload = json.loads(text)
         except ValueError as err:
-            result_topic = self.topic("bridge/result") if parts[0] == "bridge" else self.topic(f"{parts[0]}/result")
             await self.pub.publish(
                 result_topic,
                 json.dumps({"status": "refused", "reason": "invalid_payload", "detail": str(err)}),
@@ -450,7 +533,6 @@ class MqttBridge:
             return
 
         if not isinstance(payload, dict):
-            result_topic = self.topic("bridge/result") if parts[0] == "bridge" else self.topic(f"{parts[0]}/result")
             await self.pub.publish(
                 result_topic,
                 json.dumps({"status": "refused", "reason": "invalid_payload", "detail": "JSON object required"}),
@@ -459,100 +541,14 @@ class MqttBridge:
             )
             return
 
-        # 1. bridge/config/set; `report` alone, read in the background (two to three minutes)
-        if parts == ["bridge", "config", "set"] and "report" in payload:
-            await self._start_report(payload)
-            return
         if parts == ["bridge", "config", "set"]:
-            res = await self.engine.handle_bridge_config(payload)
-            await self.pub.publish(self.topic("bridge/result"), json.dumps(res, ensure_ascii=False), retain=False, qos=1)
-            if "clock" in res:
-                await self.pub.publish(
-                    self.topic("bridge/journal"), json.dumps(res["clock"], ensure_ascii=False), retain=False, qos=1
-                )
-            await self.publish_bridge_info()
-            for item in res.get("changed", {}).get("refreshed", []):
-                await self.publish_circuit_state(item.split("/", 1)[0])
-            return
-
-        # 2. <circuit>/set  (End user level)  or  <circuit>/installer/set  (Heating engineer level)
-        if (len(parts) == 2 and parts[1] == "set") or (len(parts) == 3 and parts[1] == "installer" and parts[2] == "set"):
-            circuit = parts[0]
-            topic_level = "installer" if len(parts) == 3 else "user"
-            confirm = payload.get("confirm") is True
-            corr = payload.get("correlation_id")
-            control_keys = {"confirm", "correlation_id"}
-            settings = {k: v for k, v in payload.items() if k not in control_keys}
-            if not settings:
-                await self.pub.publish(
-                    self.topic(f"{circuit}/result"),
-                    json.dumps(
-                        {
-                            "correlation_id": corr,
-                            "circuit": circuit,
-                            "status": "refused",
-                            "reason": "invalid_payload",
-                            "detail": "no settings in payload",
-                        }
-                    ),
-                    retain=False,
-                    qos=1,
-                )
-                return
-
-            any_written = False
-            for name, value in settings.items():
-                res = await self.engine.write_setting(
-                    circuit,
-                    name,
-                    value,
-                    topic_level=topic_level,
-                    confirm=confirm,
-                    correlation_id=corr,
-                )
-                await self.pub.publish(
-                    self.topic(f"{circuit}/result"),
-                    json.dumps(res, ensure_ascii=False),
-                    retain=False,
-                    qos=1,
-                )
-                await self.pub.publish(
-                    self.topic("bridge/journal"),
-                    json.dumps(res, ensure_ascii=False),
-                    retain=False,
-                    qos=1,
-                )
-                if res.get("status") == "ok":
-                    any_written = True
-            if any_written:
-                await self.publish_circuit_state(circuit)
-                await self.publish_bridge_info()
-            return
-
-        # 3. <circuit>/program/<program_id>/set
-        if len(parts) == 4 and parts[1] == "program" and parts[3] == "set":
-            circuit, program_id = parts[0], parts[2]
-            corr = payload.get("correlation_id")
-            days = payload.get("days")
-            res = await self.engine.write_program(circuit, program_id, days, correlation_id=corr)
-            await self.pub.publish(
-                self.topic(f"{circuit}/result"),
-                json.dumps(res, ensure_ascii=False),
-                retain=False,
-                qos=1,
-            )
-            await self.pub.publish(
-                self.topic("bridge/journal"),
-                json.dumps(res, ensure_ascii=False),
-                retain=False,
-                qos=1,
-            )
-            if res.get("status") == "ok" or res.get("slots_written", 0) > 0:
-                changed = await self.engine.poll_programs([circuit])
-                for c, pid in changed:
-                    await self.publish_program(c, pid)
-                await self.publish_bridge_info()
-            return
+            await self._handle_bridge_config_cmd(payload)
+        elif (len(parts) == 2 and parts[1] == "set") or (
+            len(parts) == 3 and parts[1] == "installer" and parts[2] == "set"
+        ):
+            await self._handle_setting_cmd(parts[0], "installer" if len(parts) == 3 else "user", payload)
+        elif len(parts) == 4 and parts[1] == "program" and parts[3] == "set":
+            await self._handle_program_cmd(parts[0], parts[2], payload)
 
 
 class _Bounded:

@@ -356,18 +356,16 @@ def reading_period(config: Config, poll: str | None) -> float | None:
     name = INTERVALS.get(poll or "")
     if name is None:
         return None
-    passes = max(1, int(getattr(config, name) / max(1.0, config.poll_passive_interval)))
-    period = passes * config.poll_passive_interval
+    period = config.poll_passes(getattr(config, name)) * config.poll_passive_interval
     return period if period > 0 else None
 
 
 def max_age(config: Config, poll: str | None) -> int | None:
     """Seconds: the age up to which a read of this class takes the value ebusd holds instead of asking the device
     (`read -m`, as `WeishauptEngine.poll_messages` sets it). ebusd is a cache between the bridge and the bus."""
-    if poll == "passive":
-        return PASSIVE_MAX_AGE
-    name = INTERVALS.get(poll or "")
-    return None if name is None else int(getattr(config, name))
+    if poll not in INTERVALS:
+        return None
+    return config.max_age_for(poll)
 
 
 def write_state(message: Message, spec: WriteSpec | None) -> str | None:
@@ -572,6 +570,56 @@ def _program(model: Model, group: Group, programs: dict[str, Program], config: C
     return out
 
 
+def _build_menu_groups(model: Model, raw_metadata: dict[str, Any], parameters: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    cited = {p["group"] for p in parameters.values()}
+    parents = {f"{kind}/{menu.id}": f"{kind}/{menu.parent}" for kind, menus in model.menus.items()
+               for menu in menus if menu.parent}
+    for group_id in list(cited):  # a group named brings the groups it is nested in
+        while group_id in parents and parents[group_id] not in cited:
+            group_id = parents[group_id]
+            cited.add(group_id)
+    sources = {(kind, menu.get("id")): menu.get("source") for kind, menus in raw_metadata.get("menus", {}).items()
+               for menu in menus}
+    groups: list[dict[str, Any]] = []
+    for kind, menus in model.menus.items():
+        for menu in menus:
+            if f"{kind}/{menu.id}" not in cited:
+                continue
+            group: dict[str, Any] = {"id": f"{kind}/{menu.id}", "label": dict(menu.label)}
+            if menu.parent:
+                group["parent"] = f"{kind}/{menu.parent}"
+            if sources.get((kind, menu.id)):
+                group["source"] = sources[(kind, menu.id)]
+            groups.append(group)
+    return groups
+
+
+def _fault_block_for(
+    device_id: str,
+    circuit: str,
+    base: str,
+    raw_metadata: dict[str, Any],
+    history_groups: dict[str, Group],
+    shared_circuits: set[str],
+    fault_catalogue: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    if circuit in shared_circuits and fault_catalogue:
+        return {
+            "id": f"{device_id}/faults",
+            "device": device_id,
+            "catalogue_ref": faults.CATALOGUE_ID,
+            "history": {"topic": f"{base}/{circuit}/faults"},
+        }
+    if circuit in history_groups and circuit not in shared_circuits:
+        return {
+            "id": f"{device_id}/faults",
+            "device": device_id,
+            "catalogue": faults.own_catalogue(raw_metadata, history_groups[circuit]),
+            "history": {"topic": f"{base}/{circuit}/faults"},
+        }
+    return None
+
+
 def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuits: Iterable[str],
           specs: dict[str, WriteSpec], programs: dict[str, Program], max_per_hour: int,
           manager_status: bool = False, left_out: Iterable[str] = ()) -> dict[str, Any]:
@@ -695,46 +743,15 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
         entry["programs"] = followed
         entry["faults"] = []
         circuit = device.circuits[0].circuit
-        if circuit in shared_circuits and fault_catalogue:
-            block_id = f"{device.id}/faults"
-            fault_blocks.append({
-                "id": block_id,
-                "device": device.id,
-                "catalogue_ref": faults.CATALOGUE_ID,
-                "history": {"topic": f"{base}/{circuit}/faults"},
-            })
-            entry["faults"] = [block_id]
-        elif circuit in fault_history_circuits and circuit not in shared_circuits:
-            block_id = f"{device.id}/faults"
-            fault_blocks.append({
-                "id": block_id,
-                "device": device.id,
-                "catalogue": faults.own_catalogue(raw_metadata, history_groups[circuit]),
-                "history": {"topic": f"{base}/{circuit}/faults"},
-            })
-            entry["faults"] = [block_id]
+        block = _fault_block_for(
+            device.id, circuit, base, raw_metadata, history_groups, shared_circuits, fault_catalogue
+        )
+        if block is not None:
+            fault_blocks.append(block)
+            entry["faults"] = [block["id"]]
         regulations.append(entry)
 
-    cited = {p["group"] for p in parameters.values()}
-    parents = {f"{kind}/{menu.id}": f"{kind}/{menu.parent}" for kind, menus in model.menus.items()
-               for menu in menus if menu.parent}
-    for group_id in list(cited):  # a group named brings the groups it is nested in
-        while group_id in parents and parents[group_id] not in cited:
-            group_id = parents[group_id]
-            cited.add(group_id)
-    sources = {(kind, menu.get("id")): menu.get("source") for kind, menus in raw_metadata.get("menus", {}).items()
-               for menu in menus}
-    groups: list[dict[str, Any]] = []
-    for kind, menus in model.menus.items():
-        for menu in menus:
-            if f"{kind}/{menu.id}" not in cited:
-                continue
-            group: dict[str, Any] = {"id": f"{kind}/{menu.id}", "label": dict(menu.label)}
-            if menu.parent:
-                group["parent"] = f"{kind}/{menu.parent}"
-            if sources.get((kind, menu.id)):
-                group["source"] = sources[(kind, menu.id)]
-            groups.append(group)
+    groups = _build_menu_groups(model, raw_metadata, parameters)
 
     out: dict[str, Any] = {"schema": SCHEMA, "bridge": bridge, "languages": list(model.languages)}
     if isinstance(raw_metadata.get("status"), dict):
