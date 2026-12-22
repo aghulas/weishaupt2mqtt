@@ -388,7 +388,8 @@ Accepted keys (one or more per payload, optional `correlation_id`):
   unchanged). With the experimental reads off: `{"experimental_reads": false, "level":
   "NOT_YET_CONFIRMED", "available": [ids of the hypotheses for the devices on this bus]}`. On: after
   the list, each hypothesis of a device on the bus is read once through its loaded definition
-  (`read -f`, then the bytes from `find -e -h -vvv`; a `50 22` register read, a `09 02` service read or a
+  (`read -f`, then the bytes from `find -e -h -vvv`; a `50 22` register read, from 0.6.0 also of two
+  registers in one telegram (definitions 4.1.0, h436 to h438), a `09 02` service read or a
   `50 00` memory read of the boiler automat, never `hex`), and the section has `experimental_reads` `true`, `level`, `label`, `versions`
   (`bridge`, `addon` when the add-on runs it, `definitions`, `ebusd`), `planned`, `read`, `answered`,
   `entries` (per hypothesis: `id` `h001`…, `key`, `address`, `device` = `manufacturer`, `ident`,
@@ -1011,7 +1012,9 @@ Corrected in 0.4.1 (2026-12-17).
   stored in the state file (`WEISHAUPT_STATE_FILE`, `/data/state.json` in the add-on) and won over
   the options at the next start: a write switch turned on once stayed on after a restart or an
   update, even with its option `false`. 0.4.1 takes the switches out of that file at start and
-  never stores them again.
+  never stores them again. 0.6.0 no longer reads the file at all: an installation updated from
+  0.4.0 or earlier straight to 0.6.0 keeps it as it was, which matters only if it goes back to
+  0.4.0 or earlier.
 - **A retained command was carried out at each start.** A retained `{"writes_enabled": true}` on
   `bridge/config/set` (and any other retained command) was delivered by the broker at every
   connection and carried out, with the same effect. 0.4.1 refuses and clears retained commands. An

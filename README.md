@@ -514,6 +514,11 @@ granted:
   installer write. A script that wrote one of them on the other topic is refused (`installer_topic_required`
   or the reverse). With metadata before 4.0.0 the risk class decides, as before.
 - `NOT_YET_CONFIRMED` on every line of a **hypothesis**: see the option `experimental_reads`.
+- `service`, from 4.1.0, on the **alternate paths**: second reads of values the definitions establish otherwise
+  (register reads of the oil automat's statistics and of the boilers' burner hours, the system manager's hot-water
+  and circulation programs), for checking those values on a test bench. They are under the metadata's key
+  `alternates`, never in `messages`. The add-on does not grant `service`, an external ebusd needs no such option,
+  and the bridge neither reads nor describes them nor publishes the key (0.6.0 and later).
 
 ## Definitions 3.x
 

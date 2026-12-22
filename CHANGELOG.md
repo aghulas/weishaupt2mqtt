@@ -6,8 +6,41 @@ release. What a published version does differently from the contract is kept in
 
 ## 0.6.0 (unreleased)
 
-- **Removed 0.5.x deprecations.** The `sol/state` alias for `wrsol/state` (kept since 0.4.5 for definitions 3.4 to 3.6 clients) and `state_file` / `WEISHAUPT_STATE_FILE` switch-cleanup migration (from 0.4.1) have been removed.
-- **Internal refactoring.** Extracted `decoding.py` and `discovery.py` from `engine.py`, removed unused Home Assistant entity descriptors from `model.py`, and split large orchestration methods in `bridge.py` and `descriptor.py`.
+The bridge for the definitions 4.1.0, and the end of what the 0.5 series kept for earlier releases. The
+reading, the writes and their guards, the topics and their payloads do not change otherwise: the code was
+reorganised (`decoding.py` and `discovery.py` taken out of `engine.py`, the long methods of `bridge.py`,
+`engine.py` and `descriptor.py` split). On the simulated buses of the tests (definitions 4.0.0-rc.2 and 3.7.0,
+writes that succeed and writes refused), it publishes the same messages as 0.5.2 but for `sol/state` and the
+`sol` of `bridge/info` (below); with 4.1.0, `bridge/metadata` also leaves out `alternates`.
+
+**Breaking**
+
+- **No more `sol/state`.** The WRSol's state is published on `wrsol/state` only (since 0.4.5 and the
+  definitions 3.7.0, where the circuit `sol` became `wrsol`); the copy under the former circuit and names
+  is gone, `bridge/info` `circuits` no longer lists `sol`, and a retained `sol/state` of an earlier run is
+  cleared at start. The Home Assistant integration reads `wrsol` from 2.5.0 (the add-on 0.7.0 and later
+  already need 2.7.0); a dashboard, automation or other client that still reads `weishaupt/sol/state`
+  must read `weishaupt/wrsol/state`, where `BufferTopTemp` and `BufferBottomTemp` are `StorageTopTemp`
+  and `StorageBottomTemp`.
+- **`WEISHAUPT_STATE_FILE` (`state_file`) is no longer read.** Up to 0.4.0 the write switches changed at
+  run time were kept there; 0.4.1 to 0.5.2 took them out of the file at start. An installation updated
+  from 0.4.0 or earlier straight to 0.6.0 keeps the file as it was, which matters only if it goes back
+  to 0.4.0 or earlier. The options decide the switches at start, as since 0.4.1.
+
+**Definitions 4.1.0**
+
+- **`alternates` left out of `bridge/metadata`.** 4.1.0 adds a top-level key `alternates`: second paths
+  to values the definitions establish otherwise (register reads of the oil automat's statistics, of the
+  boilers' burner hours, the system manager's hot-water and circulation programs), whose lines carry the
+  ebusd level `service`. They are never in `messages`, ebusd is not granted that level, and the bridge
+  neither reads nor describes them nor reports them missing. It no longer publishes the key in the
+  retained `bridge/metadata` index (54 entries, about 120 kB, for every installation), as it leaves out
+  the messages of the circuits absent.
+- **Grouped reads in the installation report.** Three hypotheses of 4.1.0 (h436 to h438, the oil
+  automat's burner starts, burner hours and oil consumption) are one `50 22` read of two registers. The
+  report's section `hypotheses` refused them ("not one register read of a slave"); it now reads them
+  like a single register. Three registers or more are still refused.
+- The bridge reads the definitions 0.6.0 up to, not including, 5.0.0, as 0.5.x.
 
 ## 0.5.2 (2026-12-21)
 
