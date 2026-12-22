@@ -19,16 +19,16 @@ from typing import Any
 from unittest import mock
 
 
-import jsonschema  # noqa: E402
+import jsonschema
 
-from test_bridge import FakePublisher  # noqa: E402
-from test_oil_boiler import OIL_ALONE, REFERENCE, FixtureEbusd, _no_pause  # noqa: E402
-from weishaupt2mqtt import model as model_module  # noqa: E402
-from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
-from weishaupt2mqtt.config import Config  # noqa: E402
-from weishaupt2mqtt.ebusd import Definition, EbusdNotFound, FieldDefinition  # noqa: E402
-from weishaupt2mqtt.engine import WeishauptEngine, decode_message  # noqa: E402
-from weishaupt2mqtt.model import Model, accepts  # noqa: E402
+from test_bridge import FakePublisher
+from test_oil_boiler import OIL_ALONE, REFERENCE, FixtureEbusd, _no_pause
+from weishaupt2mqtt import model as model_module
+from weishaupt2mqtt.bridge import MqttBridge
+from weishaupt2mqtt.config import Config
+from weishaupt2mqtt.ebusd import Definition, EbusdNotFound, FieldDefinition
+from weishaupt2mqtt.engine import WeishauptEngine, decode_message
+from weishaupt2mqtt.model import Model, accepts
 
 HERE = Path(__file__).resolve().parent
 METADATA = HERE / "data" / "metadata-3.1.0.json"

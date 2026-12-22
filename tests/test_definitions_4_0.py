@@ -32,23 +32,23 @@ from typing import Any
 from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
-HERE = Path(__file__).resolve().parent
+import jsonschema
 
-import jsonschema  # noqa: E402
-
-from test_definitions_3 import SCHEMA  # noqa: E402
-from test_definitions_3_3 import LARGE, RawPublisher  # noqa: E402
-from test_definitions_3_7 import BASE  # noqa: E402
-from test_definitions_3_9 import FIXTURES_39, METADATA_39, Ebusd39  # noqa: E402
-from test_oil_boiler import REFERENCE, _no_pause  # noqa: E402
-from weishaupt2mqtt import hypotheses as hyp  # noqa: E402
-from weishaupt2mqtt import report_core as rc  # noqa: E402
-from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
-from weishaupt2mqtt.config import Config  # noqa: E402
-from weishaupt2mqtt.ebusd import BusAddress, Definition, EbusdError, EbusdInfo, EbusdNotFound  # noqa: E402
-from weishaupt2mqtt.engine import WeishauptEngine  # noqa: E402
-from weishaupt2mqtt.model import (ACCEPTED_DEFINITIONS, HYPOTHESIS_LEVEL, INSTALL_LEVEL, Model, accepts,  # noqa: E402
+from test_definitions_3 import SCHEMA
+from test_definitions_3_3 import LARGE, RawPublisher
+from test_definitions_3_7 import BASE
+from test_definitions_3_9 import FIXTURES_39, METADATA_39, Ebusd39
+from test_oil_boiler import REFERENCE, _no_pause
+from weishaupt2mqtt import hypotheses as hyp
+from weishaupt2mqtt import report_core as rc
+from weishaupt2mqtt.bridge import MqttBridge
+from weishaupt2mqtt.config import Config
+from weishaupt2mqtt.ebusd import BusAddress, Definition, EbusdError, EbusdInfo, EbusdNotFound
+from weishaupt2mqtt.engine import WeishauptEngine
+from weishaupt2mqtt.model import (ACCEPTED_DEFINITIONS, HYPOTHESIS_LEVEL, INSTALL_LEVEL, Model, accepts,
                                   loaded_circuits)
+
+HERE = Path(__file__).resolve().parent
 
 METADATA_40 = HERE / "data" / "metadata-4.0.0-rc.2.json"
 INSTALL = frozenset({INSTALL_LEVEL})
@@ -58,7 +58,6 @@ ON_REFERENCE = ("bc1", "bc2", "ka", "em2", "em3", "fs1", "fs2", "fs3")
 # settings of the reference installation's write lines in the simulated ebusd (Ebusd39), by their 4.0.0 tier
 INSTALLER_HERE = ("ka/DeCoupleMaxTemp", "ka/CalorifierSwitchDiff", "fs1/ControlVariation", "fs1/FrostProtectionLimitTemp")
 USER_HERE = ("fs1/HolidayStartYear", "fs1/HolidayEndYear")
-
 
 class Ebusd40(Ebusd39):
     """Ebusd39 on the definitions 4.0.0, granted `levels`: it neither lists nor reads nor writes a line whose level
@@ -137,7 +136,6 @@ class Ebusd40(Ebusd39):
             return f"{circuit} {name} = 31{row[5]}{row[6]}{len(row[7]) // 2:02x}{row[7]} / 020b00 [ZZ={row[5]}, active read]"
         raise EbusdError(f"{text}: element not found")
 
-
 class EbusdFs20(Ebusd40):
     """Ebusd40 beside room units FS 2.0, as on the reference installation: ebusd loads `35.w.fs1` and `75.w.fs2`
     for them, not the remote controls' `HW0000` files, so it neither lists nor reads the `Fb…` lines (the 210 program
@@ -149,13 +147,11 @@ class EbusdFs20(Ebusd40):
             return False
         return super()._granted(key, write)
 
-
 # Largest message a broker is taken to accept. Mosquitto 2.1 (about 2 MB by default) closed the bridge's connection
 # ("oversize packet") on the `bridge/metadata` of 0.5.0 with the experimental reads (3.1 MB); EMQX takes 1 MB by
 # default, the bound here. Kept in the test, not taken from the bridge, so that it measures the bridge rather than
 # agrees with it.
 BROKER_PACKET = 1024 * 1024
-
 
 class Definitions40Case(unittest.IsolatedAsyncioTestCase):
     @classmethod
@@ -612,7 +608,6 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(len(url), hyp.URL_LIMIT)
         self.assertIn("shortened", parse_qs(urlparse(url).query)["displays"][0])
         self.assertEqual(parse_qs(urlparse(url).query)["problem"], [hyp.PROBLEM_TEXT])  # required, prefilled
-
 
 if __name__ == "__main__":
     unittest.main()

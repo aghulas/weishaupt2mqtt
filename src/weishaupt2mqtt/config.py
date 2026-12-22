@@ -48,7 +48,12 @@ def _pairs(value: Any) -> dict[str, str]:
     if isinstance(value, dict):
         items = [(str(key), str(other)) for key, other in value.items()]
     else:
-        items = [tuple(part.strip() for part in pair.split("=", 1)) for pair in str(value or "").split(",") if "=" in pair]
+        items = [
+            (k.strip(), v.strip())
+            for pair in str(value or "").split(",")
+            if "=" in pair
+            for k, v in [pair.split("=", 1)]
+        ]
     return {key: other for key, other in items if key and other}
 
 
@@ -162,8 +167,9 @@ class Config:
                 pass_val = svc_mqtt.get("password")
                 if host_val in ("127.0.0.1", "localhost", "core-mosquitto") and svc_mqtt.get("host"):
                     host_val = str(svc_mqtt.get("host"))
-                if port_val == 1883 and svc_mqtt.get("port"):
-                    port_val = int(svc_mqtt.get("port"))
+                svc_port = svc_mqtt.get("port")
+                if port_val == 1883 and svc_port is not None:
+                    port_val = int(svc_port)
 
         def max_payload(val: int) -> int:
             if val < 16 * 1024:

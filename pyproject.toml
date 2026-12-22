@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "weishaupt2mqtt"
-version = "0.5.2"
+version = "0.6.0"
 description = "Functional MQTT bridge for Weishaupt WTC / Kromschröder WCM heating systems via ebusd"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -30,3 +30,22 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/weishaupt2mqtt/report_core.py" = ["F401"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "weishaupt2mqtt.report_core"
+ignore_errors = true

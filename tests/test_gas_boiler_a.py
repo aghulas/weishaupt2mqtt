@@ -17,24 +17,23 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import jsonschema
+
+from test_bridge import FakePublisher
+from test_definitions_3 import SCHEMA, Ebusd3
+from test_definitions_3_1 import FIXTURES_31, METADATA_31
+from test_oil_boiler import _no_pause
+from weishaupt2mqtt.bridge import MqttBridge
+from weishaupt2mqtt.config import Config
+from weishaupt2mqtt.engine import WeishauptEngine
+from weishaupt2mqtt.model import Model
+from weishaupt2mqtt.writes import WriteSpec
+
 HERE = Path(__file__).resolve().parent
-
-import jsonschema  # noqa: E402
-
-from test_bridge import FakePublisher  # noqa: E402
-from test_definitions_3 import SCHEMA, Ebusd3  # noqa: E402
-from test_definitions_3_1 import FIXTURES_31, METADATA_31  # noqa: E402
-from test_oil_boiler import _no_pause  # noqa: E402
-from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
-from weishaupt2mqtt.config import Config  # noqa: E402
-from weishaupt2mqtt.engine import WeishauptEngine  # noqa: E402
-from weishaupt2mqtt.model import Model  # noqa: E402
-from weishaupt2mqtt.writes import WriteSpec  # noqa: E402
 
 BASE = "weishaupt"
 GA12_ALONE = {"08": "08.w.ga12.SW1200"}
 GA315_ALONE = {"08": "08.w.ga315.SW0315"}
-
 
 def metadata_ga(device_type: str = "gas_boiler_a") -> dict[str, Any]:
     """The metadata 3.1.0, the device of the WTC-A automats under `device_type`."""
@@ -43,7 +42,6 @@ def metadata_ga(device_type: str = "gas_boiler_a") -> dict[str, Any]:
     if device_type != "gas_boiler_a":
         out["menus"][device_type] = out["menus"].pop("gas_boiler_a")
     return out
-
 
 class GasBoilerACase(unittest.IsolatedAsyncioTestCase):
     @classmethod
@@ -208,7 +206,6 @@ class GasBoilerACase(unittest.IsolatedAsyncioTestCase):
         self.assertIn("ga12/Status", document["parameters"])
         self.assertFalse([r for r in document["regulations"] if r["device"] == "gas-boiler-a"])
         self.assertEqual(pub.all(f"{BASE}/broadcast/state"), [])
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,25 +15,24 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import jsonschema
+
+from test_definitions_3 import SCHEMA
+from test_definitions_3_7 import BASE, WRSOL_37, Ebusd37
+from test_definitions_3_3 import RawPublisher
+from test_oil_boiler import OIL_ALONE, _no_pause
+from weishaupt2mqtt.bridge import MqttBridge
+from weishaupt2mqtt.config import Config
+from weishaupt2mqtt.engine import WeishauptEngine
+from weishaupt2mqtt.model import Model
+
 HERE = Path(__file__).resolve().parent
-
-import jsonschema  # noqa: E402
-
-from test_definitions_3 import SCHEMA  # noqa: E402
-from test_definitions_3_7 import BASE, WRSOL_37, Ebusd37  # noqa: E402
-from test_definitions_3_3 import RawPublisher  # noqa: E402
-from test_oil_boiler import OIL_ALONE, _no_pause  # noqa: E402
-from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
-from weishaupt2mqtt.config import Config  # noqa: E402
-from weishaupt2mqtt.engine import WeishauptEngine  # noqa: E402
-from weishaupt2mqtt.model import Model  # noqa: E402
 
 METADATA_38 = HERE / "data" / "metadata-3.8.0.json"
 FIXTURES_38 = HERE / "data" / "fixtures-3.8.0.json"
 # from the release's sha256sums-3.8.0.txt
 SHA256 = {METADATA_38: "007d247456c9d00d101f248b473cfc8d0eb588fd5717b3bcb8ab29d5f7736afd",
           FIXTURES_38: "3a219454ac35ac4c1226243fd2a74829c2f1954da5a0c67eb4de15816a923703"}
-
 
 class Definitions38Case(unittest.IsolatedAsyncioTestCase):
     @classmethod
@@ -86,7 +85,6 @@ class Definitions38Case(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(state["CollectorPumpSpeed"], (int, float))
         document = pub.last(f"{BASE}/bridge/descriptor")
         jsonschema.validate(document, json.loads(SCHEMA.read_text(encoding="utf-8")))
-
 
 if __name__ == "__main__":
     unittest.main()

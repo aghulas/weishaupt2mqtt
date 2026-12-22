@@ -18,10 +18,10 @@ from pathlib import Path
 from typing import Any
 
 
-from test_bridge import FakePublisher, _wcrc_def  # noqa: E402
-from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
-from weishaupt2mqtt.config import Config  # noqa: E402
-from weishaupt2mqtt.ebusd import (  # noqa: E402
+from test_bridge import FakePublisher, _wcrc_def
+from weishaupt2mqtt.bridge import MqttBridge
+from weishaupt2mqtt.config import Config
+from weishaupt2mqtt.ebusd import (
     BusAddress,
     Definition,
     EbusdError,
@@ -29,9 +29,9 @@ from weishaupt2mqtt.ebusd import (  # noqa: E402
     EbusdNoData,
     EbusdNotFound,
 )
-from weishaupt2mqtt.engine import WeishauptEngine  # noqa: E402
-from weishaupt2mqtt.model import Model  # noqa: E402
-from weishaupt2mqtt.writes import crc  # noqa: E402
+from weishaupt2mqtt.engine import WeishauptEngine
+from weishaupt2mqtt.model import Model
+from weishaupt2mqtt.writes import crc
 
 METADATA = Path(__file__).resolve().parent / "data" / "metadata-2.2.0.json"
 # The devices of the test installation, by slave address (`bridge/info` of 02/12/2026: ten circuits).

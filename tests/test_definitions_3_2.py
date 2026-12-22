@@ -23,18 +23,18 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import jsonschema
+
+from test_bridge import FakePublisher
+from test_definitions_3 import SCHEMA, Ebusd3, write_definitions
+from test_oil_boiler import OIL_ALONE, REFERENCE, _no_pause
+from weishaupt2mqtt.bridge import MqttBridge
+from weishaupt2mqtt.config import Config
+from weishaupt2mqtt.ebusd import Definition, FieldDefinition
+from weishaupt2mqtt.engine import WeishauptEngine
+from weishaupt2mqtt.model import Model, accepts
+
 HERE = Path(__file__).resolve().parent
-
-import jsonschema  # noqa: E402
-
-from test_bridge import FakePublisher  # noqa: E402
-from test_definitions_3 import SCHEMA, Ebusd3, write_definitions  # noqa: E402
-from test_oil_boiler import OIL_ALONE, REFERENCE, _no_pause  # noqa: E402
-from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
-from weishaupt2mqtt.config import Config  # noqa: E402
-from weishaupt2mqtt.ebusd import Definition, FieldDefinition  # noqa: E402
-from weishaupt2mqtt.engine import WeishauptEngine  # noqa: E402
-from weishaupt2mqtt.model import Model, accepts  # noqa: E402
 
 METADATA_32 = HERE / "data" / "metadata-3.2.1.json"
 FIXTURES_32 = HERE / "data" / "fixtures-3.2.1.json"
@@ -45,7 +45,6 @@ BASE = "weishaupt"
 MANAGER_WITH = {name: {**{a: f for a, f in REFERENCE.items() if a not in ("08", "18")}, "08": file}
                 for name, file in (("ga12", "08.w.ga12.SW1200"), ("ga315", "08.w.ga315.SW0315"),
                                    ("ob", "08.w.ob.HW5103"))}
-
 
 class Ebusd32(Ebusd3):
     """Ebusd3 on the files of 3.2.1: the write line of `DeCoupleMinTemp` too (register e7 fd, as the release's CSV).
@@ -65,7 +64,6 @@ class Ebusd32(Ebusd3):
         if write or self.known is None:
             return found
         return [d for d in found if f"{circuit}/{d.name}" in self.known]  # what an ebusd on older files holds
-
 
 class Definitions32Case(unittest.IsolatedAsyncioTestCase):
     @classmethod
@@ -230,7 +228,6 @@ class Definitions32Case(unittest.IsolatedAsyncioTestCase):
         outputs = self.model.messages["bc1/Outputs"]
         self.assertEqual([f.name for f in outputs.fields if not f.skip and not f.guard],
                          ["gasvalvesbit0", "ignition", "gasvalvesbit2", "gasvalvesbit3", "mfa1"])
-
 
 if __name__ == "__main__":
     unittest.main()

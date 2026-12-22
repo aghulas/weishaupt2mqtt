@@ -10,11 +10,11 @@ import unittest
 from pathlib import Path
 
 
-from weishaupt2mqtt import engine as engine_module  # noqa: E402
-from weishaupt2mqtt import report_core as rc  # noqa: E402
-from weishaupt2mqtt.ebusd import CommandRefused, EbusdError, check_command, check_report_hex, parse_info  # noqa: E402
+from weishaupt2mqtt import engine as engine_module
+from weishaupt2mqtt import report_core as rc
+from weishaupt2mqtt.ebusd import CommandRefused, EbusdError, check_command, check_report_hex, parse_info
 
-from test_bridge import FakePublisher, TestWeishaupt2Mqtt  # noqa: E402
+from test_bridge import TestWeishaupt2Mqtt
 
 INFO = ('version: ebusd 26.1\nsignal: acquired\naddress 31: master #8, ebusd\n'
         'address 08: slave #11, scanned "MF=Kromschroeder;ID=W;SW=0315;HW=0301", loaded "kromschroeder/08.w.ga315.SW0315.csv"\n'

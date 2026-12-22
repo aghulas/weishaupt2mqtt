@@ -23,20 +23,19 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import jsonschema
+
+from test_definitions_3 import SCHEMA
+from test_definitions_3_3 import RawPublisher
+from test_definitions_3_7 import BASE, WRSOL_37, Ebusd37
+from test_oil_boiler import REFERENCE, _no_pause
+from weishaupt2mqtt.bridge import MqttBridge
+from weishaupt2mqtt.config import Config
+from weishaupt2mqtt.ebusd import Definition, FieldDefinition
+from weishaupt2mqtt.engine import WeishauptEngine, _parse_scalar
+from weishaupt2mqtt.model import Model
+
 HERE = Path(__file__).resolve().parent
-
-import jsonschema  # noqa: E402
-
-from test_definitions_3 import SCHEMA  # noqa: E402
-from test_definitions_3_3 import RawPublisher  # noqa: E402
-from test_definitions_3_7 import BASE, WRSOL_37, Ebusd37  # noqa: E402
-from test_oil_boiler import REFERENCE, _no_pause  # noqa: E402
-from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
-from weishaupt2mqtt.config import Config  # noqa: E402
-from weishaupt2mqtt.ebusd import Definition, FieldDefinition  # noqa: E402
-from weishaupt2mqtt.engine import WeishauptEngine, _parse_scalar  # noqa: E402
-from weishaupt2mqtt.model import Model  # noqa: E402
-
 METADATA_39 = HERE / "data" / "metadata-3.9.0.json"
 FIXTURES_39 = HERE / "data" / "fixtures-3.9.0.json"
 METADATA_38 = HERE / "data" / "metadata-3.8.0.json"

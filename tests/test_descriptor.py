@@ -24,17 +24,16 @@ from unittest import mock
 
 import jsonschema
 
+from test_bridge import FakeEbusdClient, FakePublisher, _hc1_slot_defs, _slot_def, _wcrc_def
+from weishaupt2mqtt import __version__, descriptor, faults
+from weishaupt2mqtt.bridge import MqttBridge
+from weishaupt2mqtt.config import Config
+from weishaupt2mqtt.ebusd import BusAddress, EbusdInfo
+from weishaupt2mqtt.engine import WeishauptEngine
+from weishaupt2mqtt.guard import MAX_PER_HOUR, MIN_INTERVAL
+from weishaupt2mqtt.model import Message, Model, single_setting
+
 HERE = Path(__file__).resolve().parent
-
-from test_bridge import FakeEbusdClient, FakePublisher, _hc1_slot_defs, _slot_def, _wcrc_def  # noqa: E402
-from weishaupt2mqtt import __version__, descriptor, faults  # noqa: E402
-from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
-from weishaupt2mqtt.config import Config  # noqa: E402
-from weishaupt2mqtt.ebusd import BusAddress, EbusdInfo  # noqa: E402
-from weishaupt2mqtt.engine import WeishauptEngine  # noqa: E402
-from weishaupt2mqtt.guard import MAX_PER_HOUR, MIN_INTERVAL  # noqa: E402
-from weishaupt2mqtt.model import Message, Model, single_setting  # noqa: E402
-
 DOCS = HERE.parent / "docs"
 SCHEMA_FILE = DOCS / "regulation-descriptor.schema.json"
 SPECIFICATION = DOCS / "regulation-descriptor.md"
@@ -61,23 +60,19 @@ BOILER_UNITS_SINCE = (2, 2, 0)
 NO_UNIT = [f"{circuit}/{message}: no unit on the measured value {field}" for circuit in ("bc1", "bc2")
            for message, field in BOILER_UNITS]
 
-
 def no_unit(document: dict[str, Any]) -> list[str]:
     """The level-2 problems expected of the boilers of `document`: the six of `NO_UNIT` while its definitions are
     older than 2.2.0, none from 2.2.0 on."""
     version = tuple(int(part) for part in document["bridge"]["content_version"].split("."))
     return [] if version >= BOILER_UNITS_SINCE else list(NO_UNIT)
 
-
 def _validator() -> jsonschema.Draft202012Validator:
     schema = json.loads(SCHEMA_FILE.read_text(encoding="utf-8"))
     jsonschema.Draft202012Validator.check_schema(schema)
     return jsonschema.Draft202012Validator(schema)
 
-
 def _schema_errors(document: dict[str, Any]) -> list[str]:
     return [f"{'/'.join(map(str, e.path))}: {e.message}" for e in _validator().iter_errors(document)]
-
 
 def resolve(payload: Any, pointer: str) -> Any:
     """The value a JSON Pointer (RFC 6901) designates in a payload; `MISSING` when it leads nowhere. Written here
@@ -96,7 +91,6 @@ def resolve(payload: Any, pointer: str) -> Any:
             return MISSING
     return value
 
-
 def place(pointer: str, value: Any, **beside: Any) -> dict[str, Any]:
     """The JSON object to publish for a write: `value` where the pointer says, `beside` at the root."""
     payload: dict[str, Any] = dict(beside)
@@ -106,7 +100,6 @@ def place(pointer: str, value: Any, **beside: Any) -> dict[str, Any]:
         inner = inner.setdefault(token, {})
     inner[tokens[-1]] = value
     return payload
-
 
 def flatten(payload: dict[str, Any], prefix: str = "") -> dict[str, Any]:
     """A state as a collector that flattens messages keeps it: one dotted key per value, `Boiler1Status.load`."""
@@ -118,16 +111,13 @@ def flatten(payload: dict[str, Any], prefix: str = "") -> dict[str, Any]:
             out[f"{prefix}{key}"] = value
     return out
 
-
 def dotted(pointer: str) -> str:
     """The dotted key of a pointer: the leading `/` dropped, the others turned into dots."""
     return ".".join(token.replace("~1", "/").replace("~0", "~") for token in pointer[1:].split("/"))
 
-
 def _is_number(value: Any) -> bool:
     """A JSON number: `true` and `false` are not."""
     return isinstance(value, (int, float)) and not isinstance(value, bool)
-
 
 def level_problems(document: dict[str, Any]) -> dict[int, list[str]]:
     """What keeps a descriptor from each conformance level, beyond the schema (the table of the specification)."""
@@ -259,13 +249,11 @@ def level_problems(document: dict[str, Any]) -> dict[int, list[str]]:
         out[3].append("no dated status")
     return out
 
-
 def _published(message: Message, circuits: Any) -> bool:
     """A message the reading loop puts in `<circuit>/state`: one ebusd reads or hears, at some period, that is
     neither a slot of a program nor a slot of a fault memory."""
     return (message.circuit in circuits and message.kind != "program_slot" and message.family != "fault_history"
             and message.reading_class is not None and (message.read or message.passive))
-
 
 def setting_values(parameters: dict[str, Any], circuits: Any = None) -> list[tuple[str, str]]:
     """(parameter, field) of every value of kind `setting` a descriptor carries: its own kind, or that of its
@@ -273,7 +261,6 @@ def setting_values(parameters: dict[str, Any], circuits: Any = None) -> list[tup
     return [(key, field["name"]) for key, parameter in parameters.items() for field in parameter["fields"]
             if field.get("kind", parameter["kind"]) == "setting"
             and (circuits is None or key.split("/", 1)[0] in circuits)]
-
 
 def _definitions(model: Model, circuits: Any, slots: bool = False) -> dict[str, list[Any]]:
     """The write definitions ebusd would have loaded for these circuits: one for every setting the metadata
@@ -303,7 +290,6 @@ def _definitions(model: Model, circuits: Any, slots: bool = False) -> dict[str, 
             definitions += _hc1_slot_defs()
         out[circuit] = definitions
     return out
-
 
 class Bus(FakeEbusdClient):
     """The stand-in of `test_bridge` with the devices of `circuits` on the bus. It also keeps a written choice
@@ -353,10 +339,8 @@ class Bus(FakeEbusdClient):
         self.values[(circuit, found.name)] = (text,)
         return "00"
 
-
 async def _no_pause(delay: float, result: Any = None) -> Any:
     return result
-
 
 class DescriptorCase(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
@@ -1895,7 +1879,6 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn("messages", publisher.last(f"{BASE}/bridge/metadata"))
         await bridge.poll_pass()
         self.assertEqual(publisher.last(f"{BASE}/bridge/state"), "online")
-
 
 if __name__ == "__main__":
     unittest.main()

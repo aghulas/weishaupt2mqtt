@@ -11,15 +11,15 @@ from typing import Any
 from unittest import mock
 
 
-import jsonschema  # noqa: E402
+import jsonschema
 
-from test_bridge import FakePublisher  # noqa: E402
-from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
-from weishaupt2mqtt.config import Config  # noqa: E402
-from weishaupt2mqtt.ebusd import BusAddress, Definition, EbusdInfo, EbusdNoData, EbusdNotFound  # noqa: E402
-from weishaupt2mqtt.engine import WeishauptEngine  # noqa: E402
-from weishaupt2mqtt.model import Model, loaded_circuits  # noqa: E402
-from weishaupt2mqtt.writes import WriteSpec  # noqa: E402
+from test_bridge import FakePublisher
+from weishaupt2mqtt.bridge import MqttBridge
+from weishaupt2mqtt.config import Config
+from weishaupt2mqtt.ebusd import BusAddress, Definition, EbusdInfo, EbusdNoData, EbusdNotFound
+from weishaupt2mqtt.engine import WeishauptEngine
+from weishaupt2mqtt.model import Model, loaded_circuits
+from weishaupt2mqtt.writes import WriteSpec
 
 HERE = Path(__file__).resolve().parent
 METADATA = HERE / "data" / "metadata-2.4.0.json"

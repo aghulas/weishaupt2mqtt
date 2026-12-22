@@ -4,6 +4,11 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.6.0 (unreleased)
+
+- **Removed 0.5.x deprecations.** The `sol/state` alias for `wrsol/state` (kept since 0.4.5 for definitions 3.4 to 3.6 clients) and `state_file` / `WEISHAUPT_STATE_FILE` switch-cleanup migration (from 0.4.1) have been removed.
+- **Internal refactoring.** Extracted `decoding.py` and `discovery.py` from `engine.py`, removed unused Home Assistant entity descriptors from `model.py`, and split large orchestration methods in `bridge.py` and `descriptor.py`.
+
 ## 0.5.2 (2026-12-21)
 
 Failed slot reads are no longer published as schedule changes. A consumer of the weekly programs counted

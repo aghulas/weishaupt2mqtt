@@ -122,9 +122,7 @@ Each add-on option is an environment variable here: `EBUS_DEVICE`, `EBUS_USB_DEV
 `POLL_FAULTS_INTERVAL` (3600: fault memory), `CLOCK_SYNC_INTERVAL` (1800). In bytes, from 0.5.1: `MQTT_MAX_PAYLOAD` (1900000, under Mosquitto 2.1's default limit of about 2 MB), the largest message the bridge sends; lower it for a broker that takes less (EMQX: 1 MB by default). Give `-e MQTT_USERNAME=… -e MQTT_PASSWORD=…` where the broker asks for a login.
 Differences from the add-on:
 
-- `WEISHAUPT_STATE_FILE` is not needed. Up to 0.4.0 it named a file in which the write switches
-  changed at run time were kept over a restart; from 0.4.1 they never are, and the bridge only
-  takes them out of that file if it is still named.
+- `WEISHAUPT_STATE_FILE` was removed in 0.6.0 (used up to 0.4.0 for persisted write switches, and cleaned up at startup from 0.4.1 to 0.5.x).
 - A serial adapter can be passed with Docker's `--device` and named in `EBUS_DEVICE`
   (`enh:/dev/ttyUSB0` for the enhanced protocol); that was not tried.
 - The container exits when ebusd or the bridge does; `--restart unless-stopped` starts it again.
@@ -577,8 +575,7 @@ read-only settings of the automat 03.15, `ga315/InstallerParameters2` (P20) and
 
 With 3.7.0 the WRSol's circuit is `wrsol` (on `weishaupt/wrsol/state`), and its tank temperatures are
 `StorageTopTemp` and `StorageBottomTemp` (sensors TSO / TSU) where 3.4 to 3.6 had `BufferTopTemp` and
-`BufferBottomTemp`; the other five keep their names. Until 0.6.0 the bridge also publishes the same
-state on `sol/state` under the former names, read only, for the integration 2.4 (deprecated alias). 3.7.0 also adds five read-only settings of the WTC-A automats
+`BufferBottomTemp`; the other five keep their names. From 0.6.0 the deprecated `sol/state` alias is removed and any retained `sol/state` from an earlier run is cleared. 3.7.0 also adds five read-only settings of the WTC-A automats
 (`ga12/InstallerParameters2` and `3`, `ga315/InstallerParameters0`, `4` and `5`), and the operating
 mode `BoilerStandby` (20) of the room units and heating modules.
 

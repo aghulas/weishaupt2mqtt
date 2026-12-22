@@ -21,20 +21,20 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import jsonschema
+
+from test_definitions_3 import SCHEMA, Ebusd3
+from test_definitions_3_3 import CEILING, LARGE, RawPublisher
+from test_oil_boiler import REFERENCE, _no_pause
+from weishaupt2mqtt import report_core as rc
+from weishaupt2mqtt.bridge import MqttBridge
+from weishaupt2mqtt.config import Config
+from weishaupt2mqtt.descriptor import LOOPS
+from weishaupt2mqtt.ebusd import BusAddress, EbusdInfo
+from weishaupt2mqtt.engine import WeishauptEngine
+from weishaupt2mqtt.model import Model, accepts, loaded_circuits
+
 HERE = Path(__file__).resolve().parent
-
-import jsonschema  # noqa: E402
-
-from test_definitions_3 import SCHEMA, Ebusd3  # noqa: E402
-from test_definitions_3_3 import CEILING, LARGE, RawPublisher  # noqa: E402
-from test_oil_boiler import REFERENCE, _no_pause  # noqa: E402
-from weishaupt2mqtt import report_core as rc  # noqa: E402
-from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
-from weishaupt2mqtt.config import Config  # noqa: E402
-from weishaupt2mqtt.descriptor import LOOPS  # noqa: E402
-from weishaupt2mqtt.ebusd import BusAddress, EbusdInfo  # noqa: E402
-from weishaupt2mqtt.engine import WeishauptEngine  # noqa: E402
-from weishaupt2mqtt.model import Model, accepts, loaded_circuits  # noqa: E402
 
 METADATA_34 = HERE / "data" / "metadata-3.4.0.json"
 FIXTURES_34 = HERE / "data" / "fixtures-3.4.0.json"
@@ -50,7 +50,6 @@ SOL_VALUES = {"BufferTopTemp": 53.5, "BufferBottomTemp": 29.1, "CollectorTemp": 
               "YieldPartial": 7724, "YieldTotal": 107.7, "CollectorPumpHours": 22017}
 COUNTERS = ("YieldPartial", "YieldTotal", "CollectorPumpHours")
 
-
 class Ebusd34(Ebusd3):
     """The simulated ebusd, with the WRSol as ebusd's `info` lists it: manufacturer TEM, its file under `tem/`."""
 
@@ -62,7 +61,6 @@ class Ebusd34(Ebusd3):
                 addresses[address] = BusAddress(address, "slave", manufacturer="TEM", ident="19146",
                                                 software="2522", hardware="1112", files=(f"tem/{name}.csv",))
         return EbusdInfo(version=found.version, signal=found.signal, addresses=addresses)
-
 
 class Definitions34Case(unittest.IsolatedAsyncioTestCase):
     @classmethod
@@ -193,7 +191,6 @@ class Definitions34Case(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len({r["message"] for r in readings}), 7)
         for reading in readings:
             self.assertIn(reading["telegram"][2:].split("/")[0], telegrams, reading["message"])
-
 
 if __name__ == "__main__":
     unittest.main()

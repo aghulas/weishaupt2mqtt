@@ -259,7 +259,8 @@ def loops_of(device: Device, modules: dict[str, str], present: set[str] | frozen
         watch = texts(per_boiler(loop.watch)) + (texts(loop.linked_watch) if words["m"] else ())
         actuators = roles(loop.actuators) + (roles(loop.linked_actuators) if words["m"] else ())
         out.append(replace(
-            loop, id=text(loop.id), label={lang: text(value) for lang, value in loop.label.items()},
+            loop, id=text(loop.id) or loop.id,
+            label={lang: text(value) or "" for lang, value in loop.label.items()},
             setpoint=text(loop.setpoint), setpoint_setting=text(loop.setpoint_setting),
             measured=text(loop.measured), actuators=actuators, watch=tuple(dict.fromkeys(watch)),
             linked_watch=(), linked_actuators=(), circuits=texts(loop.circuits),
@@ -327,7 +328,7 @@ def split_vendor_code(label: dict[str, str]) -> tuple[str | None, dict[str, str]
     codes = {match.group(1) for match in found.values() if match}
     if not label or len(codes) != 1 or not all(found.values()):
         return None, dict(label)
-    return codes.pop(), {lang: text[: found[lang].start()] for lang, text in label.items()}
+    return codes.pop(), {lang: text[: m.start()] for lang, text in label.items() if (m := found[lang]) is not None}
 
 
 def vendor_codes(raw: dict[str, Any] | None, label: dict[str, str] | None) -> tuple[list[dict[str, str]], dict[str, str]]:
@@ -434,6 +435,9 @@ def _field(message: Message, fld: Field, spec: WriteSpec | None, single: bool,
         out["value_labels"] = {name: dict(labels.get(raw) or {lang: name for lang in message.label})
                                for raw, name in fld.values.items()}
         return out
+    minimum: float | None
+    maximum: float | None
+    step: float | None
     if spec is not None and single and spec.values is None:
         minimum, maximum, step = spec.minimum, spec.maximum, spec.step  # what the bridge enforces
     else:
@@ -717,8 +721,8 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
     fault_blocks: list[dict[str, Any]] = []
 
     regulations: list[dict[str, Any]] = []
-    for device, loop, members, followed in loops:
-        if not members:  # none of its circuits answers
+    for device, loop, loop_members, loop_followed in loops:
+        if not loop_members:  # none of its circuits answers
             continue
         measured = known(loop.measured)
         actuators = [{"role": role, **(spot if isinstance(spot, dict) else {"parameter": spot})}
@@ -738,8 +742,8 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
             entry["cadence_s"] = cadence  # the period of the measured value; a setting is read far less often
         watch = [spot for raw in loop.watch if (spot := point(raw, parameters, model)) is not None]
         entry["watch"] = watch  # the points of a device that is there
-        entry["parameters"] = members
-        entry["programs"] = followed
+        entry["parameters"] = loop_members
+        entry["programs"] = loop_followed
         entry["faults"] = []
         circuit = device.circuits[0].circuit
         block = _fault_block_for(

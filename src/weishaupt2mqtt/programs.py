@@ -106,8 +106,10 @@ def raw_of_fields(values: tuple[str, ...]) -> int | None:
     if len(values) != 4:
         return None
     try:
-        to_q = _quarter(*values[0].split(":"), values[0])
-        from_q = _quarter(*values[2].split(":"), values[2])
+        to_h, to_m = values[0].split(":")
+        from_h, from_m = values[2].split(":")
+        to_q = _quarter(to_h, to_m, values[0])
+        from_q = _quarter(from_h, from_m, values[2])
     except (DayError, TypeError, ValueError):
         return None
     flags = {"Enabled": 0, "Disabled": 0x80}
@@ -171,9 +173,10 @@ def program_specs(model: Model, loaded: dict[str, list[Definition]]) -> tuple[di
             continue
         if not all(m.write is not None for m in members):
             continue  # not proven on this device (room unit 2): never offered
-        if any(m.write.risk != "comfort" for m in members):
+        if any(m.write is None or m.write.risk != "comfort" for m in members):
             # a day is written at once, without a confirmation: a program of another class is not offered
-            refused.append(f"{group.key}: risk class {sorted({m.write.risk for m in members})}, needs a confirmation")
+            risks = sorted({m.write.risk for m in members if m.write is not None})
+            refused.append(f"{group.key}: risk class {risks}, needs a confirmation")
             continue
         slots: dict[int, list[str]] = {}
         group_specs, reason = {}, ""
@@ -188,8 +191,14 @@ def program_specs(model: Model, loaded: dict[str, list[Definition]]) -> tuple[di
             refused.append(f"{group.key}: {reason or 'incomplete'}")
             continue
         specs.update(group_specs)
-        programs[group.key] = Program(group.key, group.circuit, group.id, group.device, group.label,
-                                      {day: tuple(keys) for day, keys in sorted(slots.items())})
+        programs[group.key] = Program(
+            group.key,
+            group.circuit,
+            group.id,
+            group.device,
+            group.label,
+            {day: (keys[0], keys[1], keys[2]) for day, keys in sorted(slots.items())},
+        )
     return programs, specs, refused
 
 

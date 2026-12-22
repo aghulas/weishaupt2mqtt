@@ -658,13 +658,16 @@ class WeishauptEngine:
 
     @staticmethod
     def _names(spec: WriteSpec) -> str:
-        return ", ".join(spec.values[raw] for raw in sorted(spec.values or {}))
+        values = spec.values or {}
+        return ", ".join(values[raw] for raw in sorted(values))
 
     @staticmethod
     def _ends(spec: WriteSpec) -> dict[str, str]:
         """The first and the last entry of a value list, by name, for the text of `out_of_range`."""
-        raws = sorted(spec.values or {})
-        return {"minimum": spec.values[raws[0]], "maximum": spec.values[raws[-1]]} if raws and spec.values else {}
+        if not spec.values:
+            return {}
+        raws = sorted(spec.values)
+        return {"minimum": spec.values[raws[0]], "maximum": spec.values[raws[-1]]}
 
     def _telegram_for(self, spec: WriteSpec, value: float) -> str:
         if self.checksum_capability == "present":

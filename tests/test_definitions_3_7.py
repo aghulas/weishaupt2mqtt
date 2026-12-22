@@ -21,21 +21,21 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import jsonschema
+
+from test_definitions_3 import SCHEMA
+from test_definitions_3_3 import CEILING, LARGE, RawPublisher
+from test_definitions_3_4 import WRSOL, Ebusd34
+from test_gas_boiler_a import GA12_ALONE
+from test_oil_boiler import REFERENCE, _no_pause
+from weishaupt2mqtt import report_core as rc
+from weishaupt2mqtt.bridge import MqttBridge
+from weishaupt2mqtt.config import Config
+from weishaupt2mqtt.ebusd import BusAddress, EbusdInfo
+from weishaupt2mqtt.engine import WeishauptEngine, decode_message
+from weishaupt2mqtt.model import Model, accepts
+
 HERE = Path(__file__).resolve().parent
-
-import jsonschema  # noqa: E402
-
-from test_definitions_3 import SCHEMA  # noqa: E402
-from test_definitions_3_3 import CEILING, LARGE, RawPublisher  # noqa: E402
-from test_definitions_3_4 import WRSOL, Ebusd34  # noqa: E402
-from test_gas_boiler_a import GA12_ALONE  # noqa: E402
-from test_oil_boiler import REFERENCE, _no_pause  # noqa: E402
-from weishaupt2mqtt import report_core as rc  # noqa: E402
-from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
-from weishaupt2mqtt.config import Config  # noqa: E402
-from weishaupt2mqtt.ebusd import BusAddress, EbusdInfo  # noqa: E402
-from weishaupt2mqtt.engine import WeishauptEngine, decode_message  # noqa: E402
-from weishaupt2mqtt.model import Model, accepts  # noqa: E402
 
 METADATA_37 = HERE / "data" / "metadata-3.7.0.json"
 FIXTURES_37 = HERE / "data" / "fixtures-3.7.0.json"
@@ -53,7 +53,6 @@ NEW = ("ga12/InstallerParameters2", "ga12/InstallerParameters3", "ga315/Installe
        "ga315/InstallerParameters4", "ga315/InstallerParameters5")
 MODES = tuple(f"em{n}/OperatingMode" for n in range(2, 9)) + tuple(f"fs{n}/OperatingMode" for n in range(1, 4))
 
-
 class Ebusd37(Ebusd34):
     """The simulated ebusd with the WRSol under the circuit of its file, `sol` (3.4 to 3.6) or `wrsol` (3.7)."""
 
@@ -66,7 +65,6 @@ class Ebusd37(Ebusd34):
                                                 software="2522", hardware="1112", files=(f"tem/{name}.csv",))
         return EbusdInfo(version=found.version, signal=found.signal, addresses=addresses)
 
-
 class QosPublisher(RawPublisher):
     """RawPublisher that also keeps the retain flag and QoS of each publish."""
 
@@ -77,7 +75,6 @@ class QosPublisher(RawPublisher):
     async def publish(self, topic: str, payload: str, *, retain: bool = False, qos: int = 1) -> None:
         self.flags.append((topic, retain, qos))
         await super().publish(topic, payload, retain=retain, qos=qos)
-
 
 class Definitions37Case(unittest.IsolatedAsyncioTestCase):
     @classmethod
@@ -239,7 +236,6 @@ class Definitions37Case(unittest.IsolatedAsyncioTestCase):
                     self.assertLess(pub.raw[f"{BASE}/{topic}"], CEILING)
             metadata = pub.metadata(BASE)
             self.assertEqual({m["circuit"] for m in metadata["messages"].values()}, set(engine.present_circuits))
-
 
 if __name__ == "__main__":
     unittest.main()

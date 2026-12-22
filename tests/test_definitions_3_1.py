@@ -16,21 +16,20 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from test_bridge import FakePublisher
+from test_definitions_3 import FIXTURES, METADATA, METADATA_302, SCHEMA, Ebusd3
+
+from test_oil_boiler import OIL_ALONE, REFERENCE, _no_pause
+from weishaupt2mqtt.bridge import MqttBridge
+from weishaupt2mqtt.config import Config
+from weishaupt2mqtt.engine import WeishauptEngine, decode_message
+from weishaupt2mqtt.model import Model, accepts
+
+import jsonschema
+
 HERE = Path(__file__).resolve().parent
-
-from test_bridge import FakePublisher  # noqa: E402
-from test_definitions_3 import FIXTURES, METADATA, METADATA_302, SCHEMA, Ebusd3  # noqa: E402
-
 METADATA_31 = METADATA  # the reference of the suite since 3.1.0
 FIXTURES_31 = FIXTURES
-from test_oil_boiler import OIL_ALONE, REFERENCE, _no_pause  # noqa: E402
-from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
-from weishaupt2mqtt.config import Config  # noqa: E402
-from weishaupt2mqtt.ebusd import Definition, FieldDefinition  # noqa: E402
-from weishaupt2mqtt.engine import WeishauptEngine, decode_message  # noqa: E402
-from weishaupt2mqtt.model import Model, accepts  # noqa: E402
-
-import jsonschema  # noqa: E402
 
 BASE = "weishaupt"
 # The five status messages whose byte 6 3.1 renames; nothing else changes.
@@ -38,10 +37,8 @@ STATUS = ("broadcast/KaStatus", "ka/Boiler1Status", "ka/Boiler2Status", "ka/Stat
 STORAGE_LABEL = {"en": "Storage tank temperature", "fr": "Température du réservoir de stockage",
                  "de": "Speichertemperatur", "nl": "Temperatuur opslagvat"}
 
-
 def byte6(model: Model, key: str) -> int:
     return next(f.index for f in model.messages[key].fields if f.name == "storagetemp")
-
 
 class Definitions31Case(unittest.IsolatedAsyncioTestCase):
     @classmethod

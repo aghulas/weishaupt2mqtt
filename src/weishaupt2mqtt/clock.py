@@ -50,7 +50,9 @@ def parse_find(answer: str) -> Broadcast | None:
     try:
         carried = datetime(2000 + _from_bcd(data[8]), _from_bcd(data[6]), _from_bcd(data[5]),
                            _from_bcd(data[4]), _from_bcd(data[3]), _from_bcd(data[2]))
-        received = datetime(*(int(match[i]) for i in range(2, 8)))
+        received = datetime(
+            int(match[2]), int(match[3]), int(match[4]), int(match[5]), int(match[6]), int(match[7])
+        )
     except ValueError:
         return None
     outside = int.from_bytes(data[0:2], "little", signed=True) / 256

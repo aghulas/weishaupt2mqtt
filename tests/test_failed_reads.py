@@ -5,16 +5,15 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+from test_bridge import FakeEbusdClient
+from weishaupt2mqtt.config import Config
+from weishaupt2mqtt.ebusd import EbusdError
+from weishaupt2mqtt.engine import WeishauptEngine
 
-from test_bridge import FakeEbusdClient  # noqa: E402
-from weishaupt2mqtt.config import Config  # noqa: E402
-from weishaupt2mqtt.ebusd import EbusdError  # noqa: E402
-from weishaupt2mqtt.engine import WeishauptEngine  # noqa: E402
+HERE = Path(__file__).resolve().parent
 
 PROGRAM = ("fs1", "heating1")
 MON1 = ("fs1", "HCProgram1Mon1")
-
 
 class FlakyBus(FakeEbusdClient):
     """The fake bus, with the slots in `failing` answering `ERR: read timeout`."""
@@ -27,7 +26,6 @@ class FlakyBus(FakeEbusdClient):
         if (circuit, name) in self.failing:
             raise EbusdError("read: read timeout")
         return await super().read(circuit, name, max_age)
-
 
 class FailedProgramReads(unittest.IsolatedAsyncioTestCase):
     async def _engine(self) -> tuple[FlakyBus, WeishauptEngine]:
@@ -64,7 +62,6 @@ class FailedProgramReads(unittest.IsolatedAsyncioTestCase):
         bus, engine = await self._engine()
         del bus.values[("fs1", "HCProgram1Mon2")]
         self.assertIn(PROGRAM, await engine.poll_programs())
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,29 +10,26 @@ from pathlib import Path
 
 import pytest
 
-HERE = Path(__file__).resolve().parent
+from test_bridge import FakeEbusdClient, FakePublisher, _wcrc_def
+from weishaupt2mqtt.bridge import MqttBridge
+from weishaupt2mqtt.config import Config
+from weishaupt2mqtt.engine import WeishauptEngine, decode_message
+from weishaupt2mqtt.model import Model
+from weishaupt2mqtt.writes import WriteSpec, write_specs
 
-from test_bridge import FakeEbusdClient, FakePublisher, _wcrc_def  # noqa: E402
-from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
-from weishaupt2mqtt.config import Config  # noqa: E402
-from weishaupt2mqtt.engine import WeishauptEngine, decode_message  # noqa: E402
-from weishaupt2mqtt.model import Model  # noqa: E402
-from weishaupt2mqtt.writes import WriteSpec, write_specs  # noqa: E402
+HERE = Path(__file__).resolve().parent
 
 METADATA = HERE / "data" / "metadata-2.0.0.json"
 KEY = "fs1/SwitchOnRuntime"
 
-
 def _model() -> Model:
     return Model.load(METADATA)
-
 
 def _spec(model: Model | None = None) -> WriteSpec:
     model = model or _model()
     loaded = {"fs1": [_wcrc_def("fs1", "SwitchOnRuntime", "35", "1001", "UIN", "-15", "min")]}
     specs, _, _ = write_specs(model, loaded)
     return specs[KEY]
-
 
 def test_real_2_0_0_metadata_loads() -> None:
     model = _model()
@@ -41,13 +38,11 @@ def test_real_2_0_0_metadata_loads() -> None:
         fld = model.messages[f"{circuit}/SwitchOnRuntime"].fields[0]
         assert (fld.divisor, fld.minimum, fld.maximum, fld.step, fld.unit) == (-15, 0, 240, 15, "min")
 
-
 def test_spec_from_the_real_field() -> None:
     spec = _spec()
     assert (spec.divisor, spec.multiplier) == (-15, 15)
     assert (spec.minimum, spec.maximum, spec.step) == (0.0, 240.0, 15.0)
     assert spec.decimals == 0
-
 
 def test_write_raw_is_value_divided_by_n() -> None:
     spec = _spec()
@@ -56,14 +51,12 @@ def test_write_raw_is_value_divided_by_n() -> None:
     assert spec.raw(240) == 16
     assert spec.raw(45.0) == 3
 
-
 def test_read_value_is_raw_times_n() -> None:
     spec = _spec()
     assert spec.value_of(3) == 45.0
     assert spec.value_of(16) == 240.0
     assert spec.raw_of_text("45") == 3  # what ebusd answers to a read is the value in minutes
     assert spec.raw_of_values(("240",)) == 16
-
 
 @pytest.mark.parametrize("value", [3, 50, 7.5, 14, 16, 1])
 def test_value_off_the_step_is_refused_by_the_spec(value: float) -> None:
@@ -72,11 +65,9 @@ def test_value_off_the_step_is_refused_by_the_spec(value: float) -> None:
     with pytest.raises(ValueError):
         spec.raw(value)
 
-
 @pytest.mark.parametrize("value", [0, 15, 30, 45, 60, 225, 240])
 def test_value_on_the_step(value: float) -> None:
     assert _spec().on_step(value)
-
 
 def test_telegram_carries_the_raw_value() -> None:
     spec = _spec()
@@ -84,12 +75,10 @@ def test_telegram_carries_the_raw_value() -> None:
     assert spec.telegram(45).endswith("1001" + "0300")
     assert spec.telegram(240).endswith("1001" + "1000")
 
-
 def test_value_too_big_for_the_type_is_refused() -> None:
     spec = _spec()
     with pytest.raises(ValueError):
         spec.raw(15 * 0x10000)
-
 
 def test_decode_published_value_is_an_integer() -> None:
     message = _model().messages[KEY]
@@ -97,13 +86,11 @@ def test_decode_published_value_is_an_integer() -> None:
     value = decode_message(message, ("45",))[1]
     assert isinstance(value, int) and json.dumps(value) == "45"
 
-
 class _Client(FakeEbusdClient):
     def __init__(self) -> None:
         super().__init__()
         self.values[("fs1", "SwitchOnRuntime")] = ("30",)
         self.defs["fs1"].append(_wcrc_def("fs1", "SwitchOnRuntime", "35", "1001", "UIN", "-15", "min"))
-
 
 async def _bridge():
     cfg = Config(writes_enabled=True, installer_writes_enabled=True, metadata_path=METADATA, max_writes_per_hour=30)
@@ -112,7 +99,6 @@ async def _bridge():
     await engine.start()
     pub = FakePublisher()
     return client, pub, engine, MqttBridge(cfg, engine, pub)
-
 
 class TestSwitchOnRuntimeWrites(unittest.IsolatedAsyncioTestCase):
     async def _set(self, value: float):

@@ -18,18 +18,18 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import jsonschema
+
+from test_bridge import FakePublisher
+from test_definitions_3 import SCHEMA, Ebusd3
+from test_definitions_3_1 import FIXTURES_31, METADATA_31
+from test_oil_boiler import REFERENCE, _no_pause
+from weishaupt2mqtt.bridge import MqttBridge
+from weishaupt2mqtt.config import Config
+from weishaupt2mqtt.engine import WeishauptEngine
+from weishaupt2mqtt.model import Model, loaded_circuits
+
 HERE = Path(__file__).resolve().parent
-
-import jsonschema  # noqa: E402
-
-from test_bridge import FakePublisher  # noqa: E402
-from test_definitions_3 import SCHEMA, Ebusd3  # noqa: E402
-from test_definitions_3_1 import FIXTURES_31, METADATA_31  # noqa: E402
-from test_oil_boiler import REFERENCE, _no_pause  # noqa: E402
-from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
-from weishaupt2mqtt.config import Config  # noqa: E402
-from weishaupt2mqtt.engine import WeishauptEngine  # noqa: E402
-from weishaupt2mqtt.model import Model, loaded_circuits  # noqa: E402
 
 BASE = "weishaupt"
 BOILERS_AT_08 = {"bc1", "ob", "ga12", "ga315"}
@@ -38,7 +38,6 @@ MANAGER_WITH = {name: {**{a: f for a, f in REFERENCE.items() if a not in ("08", 
                 for name, file in (("ga12", "08.w.ga12.SW1200"), ("ga315", "08.w.ga315.SW0315"),
                                    ("ob", "08.w.ob.HW5103"))}
 UPSTREAM_HC = {**{a: f for a, f in REFERENCE.items() if a not in ("08", "18")}, "08": "08..hc"}
-
 
 class StatusOwnerCase(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
@@ -143,7 +142,6 @@ class StatusOwnerCase(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("Status", pub.last(f"{BASE}/{circuit}/state"))
                 self.assertIn(f"{circuit}/Status", self._descriptor(pub)["parameters"])
                 self.assertNotIn("broadcast/KaStatus", bus.reads)
-
 
 if __name__ == "__main__":
     unittest.main()

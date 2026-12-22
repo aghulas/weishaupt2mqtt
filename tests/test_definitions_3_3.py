@@ -21,19 +21,19 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import jsonschema
+
+from test_bridge import FakePublisher
+from test_definitions_3 import SCHEMA, Ebusd3
+from test_oil_boiler import REFERENCE, _no_pause
+from weishaupt2mqtt.bridge import MqttBridge
+from weishaupt2mqtt.config import Config
+from weishaupt2mqtt.descriptor import boiler_circuits
+from weishaupt2mqtt.engine import WeishauptEngine
+from weishaupt2mqtt.model import Model, accepts
+from weishaupt2mqtt.writes import WriteSpec
+
 HERE = Path(__file__).resolve().parent
-
-import jsonschema  # noqa: E402
-
-from test_bridge import FakePublisher  # noqa: E402
-from test_definitions_3 import SCHEMA, Ebusd3  # noqa: E402
-from test_oil_boiler import REFERENCE, _no_pause  # noqa: E402
-from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
-from weishaupt2mqtt.config import Config  # noqa: E402
-from weishaupt2mqtt.descriptor import boiler_circuits  # noqa: E402
-from weishaupt2mqtt.engine import WeishauptEngine  # noqa: E402
-from weishaupt2mqtt.model import Model, accepts  # noqa: E402
-from weishaupt2mqtt.writes import WriteSpec  # noqa: E402
 
 METADATA_33 = HERE / "data" / "metadata-3.3.0.json"
 FIXTURES_33 = HERE / "data" / "fixtures-3.3.0.json"
@@ -48,12 +48,10 @@ LARGE = {**REFERENCE, "38": "38.w.bc3.SW1104", "78": "78.w.bc4.SW1104",
 # The same file at another address: the reading of its first one.
 COPIED = {"bc3": "bc1", "bc4": "bc2", **{f"em{n}": "em3" for n in range(4, 9)}}
 
-
 # The packet limit of a Mosquitto 2.1 broker by default (no `max_packet_size` set): a client that publishes more is
 # disconnected ("oversize packet"), and the bridge never comes online. A retained document must stay well under it.
 BROKER_LIMIT = 2_000_000
 CEILING = 1_850_000
-
 
 class RawPublisher(FakePublisher):
     """FakePublisher that also keeps the bytes handed to the broker, per topic (the last)."""
@@ -66,7 +64,6 @@ class RawPublisher(FakePublisher):
         self.raw[topic] = len(payload.encode("utf-8"))
         await super().publish(topic, payload, retain=retain, qos=qos)
 
-
 class Ebusd33(Ebusd3):
     def __init__(self, model: Model, files: dict[str, str], fixtures: Path) -> None:
         super().__init__(model, files, fixtures)
@@ -75,7 +72,6 @@ class Ebusd33(Ebusd3):
             for copy, source in COPIED.items():
                 if source == circuit and f"{copy}/{name}" in model.messages:
                     self.recorded.setdefault(f"{copy}/{name}", values)
-
 
 class Definitions33Case(unittest.IsolatedAsyncioTestCase):
     @classmethod
@@ -228,7 +224,6 @@ class Definitions33Case(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("write", parameter)
         self.assertNotEqual(parameter.get("write_state"), "open")
         self.assertEqual(bus.writes, [])
-
 
 if __name__ == "__main__":
     unittest.main()
