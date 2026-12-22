@@ -10,10 +10,7 @@ https://github.com/aghulas/weishaupt-ebus). A message is identified by `<circuit
 from __future__ import annotations
 
 import json
-import re
-from collections import Counter
 from dataclasses import dataclass, field
-from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -76,8 +73,6 @@ TAKEN_OVER_UNDER_MANAGER = ("ka/Status", "broadcast/KaStatus", KASTATUS_FIELDS_U
 # ebusd may run older files than the metadata (`manager_status` of `Model.superseded`).
 OWN_STATUS_UNDER_MANAGER = ("ka/Status", ("ob/Status", "ga12/Status", "ga315/Status"))
 
-ON_OFF = {"0": "off", "1": "on"}
-NAME_SEPARATOR = " – "
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
@@ -96,12 +91,6 @@ def accepts(version: str) -> bool:
         return False
     first, beyond = ACCEPTED_DEFINITIONS
     return first <= parts < beyond
-
-
-def slug(text: str) -> str:
-    """`BurnerInOperation` -> `burner_in_operation`: a translation key for a value-list entry."""
-    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", text)
-    return re.sub(r"[^a-z0-9]+", "_", words.lower()).strip("_")
 
 
 @dataclass(frozen=True)
@@ -268,119 +257,6 @@ class Group:
 
 
 @dataclass(frozen=True)
-class ValueEntity:
-    """One value of one message, shown as a sensor or a binary sensor."""
-
-    message: Message
-    field: Field
-    translation_key: str
-    name: dict[str, str]
-
-    @property
-    def key(self) -> str:
-        """Identity of the entity: circuit, message and field, never a label."""
-        return f"{self.message.key}/{self.field.name}"
-
-    @property
-    def platform(self) -> str:
-        return "binary_sensor" if self.field.values == ON_OFF else "sensor"
-
-    @property
-    def kind(self) -> str:
-        return self.field.kind
-
-    @property
-    def options(self) -> dict[str, str] | None:
-        """ebusd name of each value-list entry -> state key, for an enumeration sensor."""
-        if self.field.values is None or self.platform != "sensor":
-            return None
-        return {name: slug(name) for name in self.field.values.values()}
-
-    def option_labels(self, language: str) -> dict[str, str]:
-        """State key -> label of the value-list entry, for the translations."""
-        values, labels = self.field.values or {}, self.field.value_labels or {}
-        return {slug(name): labels[raw][language] for raw, name in values.items()}
-
-    @property
-    def former_key(self) -> str | None:
-        """Key the entity had before its message or its field was renamed, None when neither was."""
-        return former_key(self.message, self.field)
-
-    @property
-    def diagnostic(self) -> bool:
-        """Shown in the diagnostic section of the device: everything that is not a live value or a state.
-        Settings are there too in a read-only version (a sensor cannot be in the configuration section)."""
-        return self.kind not in ("live", "state")
-
-    @property
-    def enabled_default(self) -> bool:
-        """Enabled when created: live values, states and the operating counters. Settings, diagnostics and the
-        per-fault counters are created disabled; a disabled entity is never requested from the bus."""
-        if self.message.family == "fault_counter":
-            return False
-        return self.kind in ("live", "state", "counter")
-
-
-@dataclass(frozen=True)
-class NumberDescription:
-    """The entity of a writable setting: a number, or a select when its field has a value list. It has the name
-    and translation key of the sensor that shows the same register, and writes through its own message."""
-
-    message: Message
-    field: Field
-    translation_key: str
-    name: dict[str, str]
-
-    @property
-    def key(self) -> str:
-        return f"{self.message.key}/{self.field.name}"
-
-    @property
-    def former_key(self) -> str | None:
-        return former_key(self.message, self.field)
-
-    @property
-    def platform(self) -> str:
-        return "select" if self.field.values else "number"
-
-    @property
-    def options(self) -> dict[str, str]:
-        """Option key (slug of the ebusd name) -> raw value, for a select."""
-        return {slug(name): raw for raw, name in (self.field.values or {}).items()}
-
-    def option_labels(self, language: str) -> dict[str, str]:
-        values, labels = self.field.values or {}, self.field.value_labels or {}
-        return {slug(name): labels[raw][language] for raw, name in values.items()}
-
-
-@dataclass(frozen=True)
-class GroupEntity:
-    """One sensor for a group of messages."""
-
-    group: Group
-    translation_key: str
-    name: dict[str, str]
-
-    @property
-    def key(self) -> str:
-        return f"{self.group.circuit}/group/{self.group.id}"
-
-    @property
-    def enabled_default(self) -> bool:
-        """The fault history of a boiler is enabled when created; the weekly programs are not."""
-        return self.group.family == "fault_history"
-
-
-@dataclass(frozen=True)
-class Mismatch:
-    """A message of the metadata that ebusd did not load, or loaded with another definition."""
-
-    key: str
-    reason: str  # "missing" or "differs"
-    detail: str = ""
-
-
-@dataclass(frozen=True)
 class Hypothesis:
     """A message whose meaning is a hypothesis (metadata `status: "hypothesis"`): what the installation report needs to
     read it and to say what to compare (`hypothesis` of the message)."""
@@ -404,34 +280,6 @@ class Model:
     devices: dict[str, Device]
     messages: dict[str, Message]
     groups: dict[str, Group]
-
-    @cached_property
-    def value_entities(self) -> tuple[ValueEntity, ...]:
-        return _value_entities(self)
-
-    @cached_property
-    def group_entities(self) -> tuple[GroupEntity, ...]:
-        return _group_entities(self)
-
-    @cached_property
-    def setting_entities(self) -> tuple[NumberDescription, ...]:
-        return _setting_entities(self)
-
-    @property
-    def number_entities(self) -> tuple[NumberDescription, ...]:
-        return tuple(d for d in self.setting_entities if d.platform == "number")
-
-    @property
-    def select_entities(self) -> tuple[NumberDescription, ...]:
-        return tuple(d for d in self.setting_entities if d.platform == "select")
-
-    @property
-    def writable_programs(self) -> tuple[Group, ...]:
-        """Programs whose 21 slots all have write conditions (proven on that device) and are kept by that device
-        (not read from another device's store, `shared_with`)."""
-        return tuple(g for g in self.groups.values() if g.family == "program"
-                     and all(self.messages[k].write is not None and not self.messages[k].shared_with
-                             for k in g.members))
 
     def shared_group(self, group: Group) -> Group | None:
         """The program of another device whose store this program reads (`shared_with` on its slots), if any."""
@@ -525,19 +373,6 @@ class Model:
         theirs = {k for k in automats if k in self.messages and self.messages[k].circuit in present}
         return theirs | {manager} if theirs else set()
 
-    def circuit_aliases(self) -> dict[str, tuple[str, dict[str, str]]]:
-        """Circuit now -> (former circuit, {name now: former name}) for a circuit a release renamed, which no message
-        of this metadata still has (definitions 3.7.0: the WRSol's `sol` became `wrsol`, `BufferTopTemp` became
-        `StorageTopTemp`), from the messages' `renamed_from`. The bridge also publishes the state of such a circuit
-        under its former names for the clients of the earlier release (deprecated, `Bridge.publish_circuit_state`)."""
-        circuits = {m.circuit for m in self.messages.values()}
-        out: dict[str, tuple[str, dict[str, str]]] = {}
-        for message in self.messages.values():
-            former, _, name = (message.renamed_from or "").partition("/")
-            if former and name and former != message.circuit and former not in circuits:
-                out.setdefault(message.circuit, (former, {}))[1][message.name] = name
-        return out
-
     def former_names(self, circuit: str, state: dict[str, Any], circuits: set[str] | list[str],
                      manager_status: bool = False) -> list[str]:
         """The keys of a `<circuit>/state` object (`Message`, or `Message.field`) that hold a value under a name the
@@ -612,23 +447,6 @@ class Model:
                             if all(c.address == "fe" for c in device.circuits)})
         return present
 
-    def compare(self, circuits: set[str], loaded: dict[str, list]) -> list[Mismatch]:
-        """Compare the messages of `circuits` with the definitions ebusd loaded (`loaded`: circuit -> list of
-        ebusd.Definition). ebusd cannot tell which release it runs, so this is done message by message."""
-        mismatches = []
-        for message in self.messages.values():
-            if message.circuit not in circuits or not (message.read or message.passive):
-                continue
-            candidates = [d for d in loaded.get(message.circuit, [])
-                          if d.name == message.name and (d.is_passive if message.passive else d.is_read)]
-            if not candidates:
-                mismatches.append(Mismatch(message.key, "missing"))
-                continue
-            detail = _difference(message, candidates[0])
-            if detail:
-                mismatches.append(Mismatch(message.key, "differs", detail))
-        return mismatches
-
 
 def is_hypothesis(data: dict[str, Any]) -> bool:
     """A message of the metadata whose meaning is a hypothesis: `status` "hypothesis" (definitions 4.0.0, and the
@@ -660,93 +478,6 @@ def _message(key: str, data: dict[str, Any], write_levels: bool = False) -> Mess
                    data.get("shared_with"), data.get("part_of"), hypothesis)
 
 
-def _base_type(name: str) -> str:
-    """`BI0:1` of ebusd is the `BI0` of the metadata; other lengths (`BI0:7`, `HEX:2`) are written in both."""
-    return name[:-2] if name.startswith("BI") and name.endswith(":1") else name
-
-
-def former_key(message: Message, fld: Field) -> str | None:
-    """`<message>/<field>` before a release renamed the message (`renamed_from` on the message) or the field
-    (`renamed_from` on the field, definitions 0.6.0 and later); None when neither was renamed."""
-    if not message.renamed_from and not fld.renamed_from:
-        return None
-    return f"{message.renamed_from or message.key}/{fld.renamed_from or fld.name}"
-
-
-def _difference(message: Message, definition) -> str:
-    """Empty when the definition ebusd loaded is the one the metadata describes. A field renamed by a later release
-    (`renamed_from`) may still carry its former name in ebusd: the values are the same, read by position."""
-    loaded = [f for f in definition.fields if not f.type.startswith("IGN")]
-    names = [f.name for f in loaded]
-    if len(names) != len(message.fields) or any(
-            name not in (ours.name, ours.renamed_from) for name, ours in zip(names, message.fields)):
-        return f"fields {','.join(f.name for f in loaded)}"
-    for ours, theirs in zip(message.fields, loaded):
-        if _base_type(theirs.type) != _base_type(ours.type):
-            return f"{ours.name}: type {theirs.type}, expected {ours.type}"
-        if ours.values is not None:
-            expected = ";".join(f"{raw}={name}" for raw, name in sorted(ours.values.items(), key=lambda i: int(i[0])))
-        else:
-            expected = "" if ours.divisor is None else str(ours.divisor)
-        if theirs.divisor_or_values != expected:
-            return f"{ours.name}: divisor or values {theirs.divisor_or_values!r}, expected {expected!r}"
-        if theirs.unit != (ours.unit or ""):
-            return f"{ours.name}: unit {theirs.unit!r}, expected {ours.unit!r}"
-    return ""
-
-
-def _value_entities(model: Model) -> tuple[ValueEntity, ...]:
-    """One entity per value that is not part of a group, with a name that is unique on its device.
-
-    The translation key is `<device type>_<message>` (one value) or `<device type>_<message>_<field>`: devices of
-    one type share their names. A message that reads the same register as another of its device is left out."""
-    drafts = []
-    for message in model.messages.values():
-        if message.same_as or message.family in ("program", "fault_history"):
-            continue
-        # a hypothesis (experimental reads) is no entity of its own: its name may be that of an established value
-        # of its device (`em2/MixerClosing` and the field `valveclosing` of `HcMode`, definitions 4.0.0)
-        if message.experimental:
-            continue
-        if not (message.read or message.passive):  # write-only (the date and time broadcast): nothing to show
-            continue
-        shown = [f for f in message.fields if f.shown]
-        for fld in shown:  # a time of day (TTQ, LegionellaStartTime from 0.6.0) is shown as its text, 08:30
-            single = len(shown) == 1
-            label = message.label if single or fld.label is None else fld.label
-            composed = {lang: f"{message.label[lang]}{NAME_SEPARATOR}{text}" for lang, text in label.items()}
-            name = label if single or not message.compose else composed
-            drafts.append([message, fld, single, name, composed])
-    device_type = {m.key: model.device_of(m).type for m in model.messages.values()}
-    scope = _name_scopes(model)
-    # a field whose name is already used on its device is prefixed with the label of its message
-    for _ in range(2):
-        used = Counter((scope[message.circuit], name["en"]) for message, _, _, name, _ in drafts)
-        for draft in drafts:
-            message, _, single, name, composed = draft
-            if used[(scope[message.circuit], name["en"])] > 1 and not single:
-                draft[3] = composed
-    entities = []
-    for message, fld, single, name, _ in drafts:
-        key = f"{device_type[message.key]}_{message.name.lower()}" + ("" if single else f"_{fld.name.lower()}")
-        entities.append(ValueEntity(message, fld, key, name))
-    _check_unique(entities, scope)
-    return tuple(entities)
-
-
-def _name_scopes(model: Model) -> dict[str, str]:
-    """Circuit -> where the names of its values must be unique: its device, or the circuit alone where another
-    circuit of the device is at the same address. Those are files of which ebusd loads one (`gas_boiler_a`: `ga12`
-    or `ga315` at 08, definitions 3.1), never on the bus together; the circuits of the system manager (`ka` at 15,
-    `em1` at 50) are, and share one scope."""
-    out: dict[str, str] = {}
-    for device in model.devices.values():
-        at = Counter(c.address for c in device.circuits)
-        for c in device.circuits:
-            out[c.circuit] = f"{device.id}/{c.circuit}" if at[c.address] > 1 else device.id
-    return out
-
-
 def single_setting(message: Message) -> Field | None:
     """The field of a writable setting of one value, None for anything else (program slots, the date and time
     broadcast: several fields, not exposed by this version)."""
@@ -754,50 +485,6 @@ def single_setting(message: Message) -> Field | None:
     if not message.writable or message.kind != "setting" or message.family or len(shown) != 1:
         return None
     return shown[0]
-
-
-def _setting_entities(model: Model) -> tuple[NumberDescription, ...]:
-    """One entity per writable register of a device. A writable message that reads the same register as another
-    message of its device (`same_as`, e.g. the system manager's own circuit `em1` and `ka`) gets none when the
-    other one is writable too, and otherwise takes the name of the other one's sensor, which is the one shown."""
-    shown = {e.message.key: e for e in model.value_entities}
-    numbers = []
-    for message in model.messages.values():
-        if single_setting(message) is None:
-            continue
-        if message.same_as:
-            if model.messages[message.same_as].writable:
-                continue
-            base = shown[message.same_as]
-        else:
-            base = shown[message.key]
-        numbers.append(NumberDescription(message, base.field, base.translation_key, base.name))
-    return tuple(numbers)
-
-
-def _group_entities(model: Model) -> tuple[GroupEntity, ...]:
-    entities = []
-    for group in model.groups.values():
-        if group.family == "fault_counter":  # its counters are value entities
-            continue
-        prefix = "program" if group.family == "program" else model.devices[group.device].type
-        entities.append(GroupEntity(group, f"{prefix}_{group.id}", group.label))
-    _check_unique(entities, _name_scopes(model))
-    return tuple(entities)
-
-
-def _check_unique(entities, scope: dict[str, str]) -> None:
-    names: dict[str, dict[str, str]] = {}
-    for entity in entities:
-        known = names.setdefault(entity.translation_key, entity.name)
-        if known != entity.name:
-            raise ValueError(f"translation key {entity.translation_key}: {known} and {entity.name}")
-    per_device = Counter(
-        ((scope.get(e.message.circuit, e.message.device) if isinstance(e, ValueEntity)
-          else scope.get(e.group.circuit, e.group.device)), e.name["en"]) for e in entities)
-    twice = [key for key, count in per_device.items() if count > 1]
-    if twice:
-        raise ValueError(f"names used twice on a device: {twice}")
 
 
 def loaded_circuits(files_by_address: dict[str, tuple[str, ...]]) -> dict[str, set[str]]:

@@ -17,7 +17,7 @@ from .decoding import (
     echo_json as _echo,
     finite_number as _finite,
     now_iso as _now_iso,
-    parse_scalar as _parse_scalar,
+    parse_scalar as _parse_scalar,  # noqa: F401
     ranges_to_list as _ranges_to_list,
 )
 from .ebusd import (
@@ -59,8 +59,6 @@ CLOCK_REGISTER = "fe:0700"  # key of the clock broadcast in the write guard
 CLOCK_QUIET = 1.0  # seconds before second 00 during which the reading loop sends nothing to ebusd
 REPORT_GAP = report_core.DEFAULT_GAP  # seconds between two requests of the installation report
 STALL_AFTER = 300.0  # seconds without any reading activity after which the reading loop counts as stalled
-# the write switches stored in the state file up to 0.4.0: taken out at start, never used (see `_clear_persisted_switches`)
-SWITCH_KEYS = frozenset({"writes_enabled", "installer_writes_enabled"})
 
 
 class _ReportEbusd:
@@ -101,7 +99,6 @@ class WeishauptEngine:
             installer_writes_enabled=config.installer_writes_enabled,
             max_per_hour=config.max_writes_per_hour,
         )
-        self._clear_persisted_switches()  # the options decide at start, never a stored value
 
         self.info: EbusdInfo | None = None
         self.present_circuits: list[str] = []  # circuits ebusd can read (it holds their definitions)
@@ -157,36 +154,6 @@ class WeishauptEngine:
         for group in self.model.groups.values():
             if group.family in ("program", "dhw_program", "circ_program"):
                 self._groups_by_circuit.setdefault(group.circuit, {})[group.id] = group
-
-    def _clear_persisted_switches(self) -> None:
-        """Take the write switches out of the state file of an earlier version, without using them.
-
-        Up to 0.4.0 a switch changed at run time was stored there and won over the options at the next
-        start, so that a write switch turned on once stayed on over restarts and updates. The options
-        decide at start now; the stored values are removed so that going back to 0.4.0 or before does
-        not turn writes on again from the stale file.
-        """
-        path = self.config.state_file
-        if path is None or not path.is_file():
-            return
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return
-        if not isinstance(data, dict) or not (SWITCH_KEYS & data.keys()):
-            return
-        for key in sorted(SWITCH_KEYS & data.keys()):
-            if data[key] is True and not getattr(self.guard, key):
-                _LOGGER.warning("The state file %s held %s = true from an earlier run: ignored, the option "
-                                "(false) is in force", path, key)
-        rest = {k: v for k, v in data.items() if k not in SWITCH_KEYS}
-        try:
-            if rest:
-                path.write_text(json.dumps(rest, indent=2), encoding="utf-8")
-            else:
-                path.unlink()
-        except OSError as err:
-            _LOGGER.warning("Could not take the write switches out of %s: %s", path, err)
 
     async def start(self, *, wait_for_slaves: bool = False) -> None:
         """Query ebusd info, load definitions for present circuits, and probe write capability."""
@@ -348,13 +315,6 @@ class WeishauptEngine:
             self._health_reason, self._health_since = reason, _now_iso()
         return {"ok": reason is None, "reason": reason, "detail": detail, "since": self._health_since}
 
-    def alias_circuits(self) -> dict[str, str]:
-        """Circuit present -> its former name, under which its state is also published (`Model.circuit_aliases`):
-        `wrsol` -> `sol` from definitions 3.7.0, for the clients of 3.4 to 3.6 (the Home Assistant integration 2.4).
-        Deprecated: kept through the bridge 0.5 series, removed in 0.6.0. Read only: nothing is written to it."""
-        aliases = self.model.circuit_aliases()
-        return {c: aliases[c][0] for c in self.present_circuits if c in aliases}
-
     def bridge_info(self) -> dict[str, Any]:
         """Payload for `weishaupt/bridge/info`."""
         return {
@@ -366,8 +326,7 @@ class WeishauptEngine:
             "run_time_checksum": self.checksum_capability,
             "bus_signal": bool(self.ebusd_reachable and self.info and self.info.signal),
             "health": self.health(),
-            # with, for a circuit a release renamed, its former name (`alias_circuits`), read only
-            "circuits": list(self.present_circuits) + [former for former in self.alias_circuits().values()],
+            "circuits": list(self.present_circuits),
             "circuits_waiting": list(self.waiting_circuits),
             "manager_status": self.manager_status,
             # the hypotheses of the definitions (4.0.0 and later): read and published marked experimental only when
@@ -627,8 +586,9 @@ class WeishauptEngine:
             if msg.family == "fault_history":
                 max_age = int(self.config.faults_cache_age)
             elif msg.family == "fault_counter" or msg.name == pointer_name:
-                max_age = self.config.max_age_for("passive" if msg.passive else (msg.poll or "on_demand"))
-                assert max_age is not None
+                resolved_age = self.config.max_age_for("passive" if msg.passive else (msg.poll or "on_demand"))
+                assert resolved_age is not None
+                max_age = resolved_age
             else:
                 continue
             try:
@@ -942,7 +902,7 @@ class WeishauptEngine:
         self,
         circuit: str,
         program_id: str,
-        days_payload: dict[str, Any],
+        days_payload: Any,
         *,
         correlation_id: str | None = None,
     ) -> dict[str, Any]:

@@ -16,7 +16,6 @@ if [ -f "${OPTIONS_FILE}" ]; then
     EXPERIMENTAL_READS="${EXPERIMENTAL_READS:-$(jq -r '.experimental_reads // false' "${OPTIONS_FILE}")}"
     DEFINITIONS_PREVIEW="${DEFINITIONS_PREVIEW:-$(jq -r '.definitions_preview // false' "${OPTIONS_FILE}")}"
     SCAN_ADDRESSES="${SCAN_ADDRESSES-$(jq -r 'if has("scan_addresses") then (.scan_addresses // "") else "08" end' "${OPTIONS_FILE}")}"
-    export WEISHAUPT_STATE_FILE="${WEISHAUPT_STATE_FILE:-/data/state.json}"
 else
     EBUSD_EXTERNAL="${EBUSD_EXTERNAL:-false}"
     EBUS_DEVICE="${EBUS_DEVICE:-}"

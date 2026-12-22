@@ -11,15 +11,12 @@ against its `sha256sums-3.1.0.txt`). Byte 6 reads `-` (0xff) on the test install
 from __future__ import annotations
 
 import json
-import sys
 import unittest
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "src"))
-sys.path.insert(0, str(HERE))
 
 from test_bridge import FakePublisher  # noqa: E402
 from test_definitions_3 import FIXTURES, METADATA, METADATA_302, SCHEMA, Ebusd3  # noqa: E402
@@ -212,31 +209,6 @@ class Definitions31Case(unittest.IsolatedAsyncioTestCase):
         pub, bridge = await self._restarted(bus, {"ka": kept})
         await bridge.poll_pass()
         self.assertEqual(pub.all(f"{BASE}/ka/state"), [])
-
-    # ---- an ebusd still on the definitions 3.0.x -----------------------------------------------------------
-
-    def test_compare_names_the_status_of_an_ebusd_on_3_0(self) -> None:
-        """An ebusd on 3.0.x has the same message names, byte 6 as `fluegastemp` in whole degrees. The bridge reads
-        by position, so it would publish that value as `storagetemp`; the comparison with what ebusd loaded tells
-        the two apart (`differs`), while the same definition as the metadata's is no mismatch."""
-        message = self.model.messages["ka/Status"]
-
-        def loaded(byte6_name: str, byte6_type: str) -> dict[str, list[Definition]]:
-            fields = []
-            for f in message.fields:
-                name, ftype = (byte6_name, byte6_type) if f.name == "storagetemp" else (f.name, f.type)
-                values = "" if f.values is None else ";".join(
-                    f"{raw}={n}" for raw, n in sorted(f.values.items(), key=lambda i: int(i[0])))
-                if f.divisor is not None:
-                    values = str(f.divisor)
-                fields.append(FieldDefinition(name, "m", ftype, values, f.unit or ""))
-            return {"ka": [Definition("u", "ka", "Status", "", tuple(fields))]}
-
-        self.assertEqual([m for m in self.model.compare({"ka"}, loaded("storagetemp", "D1C")) if m.key == message.key],
-                         [])
-        mismatch = [m for m in self.model.compare({"ka"}, loaded("fluegastemp", "UCH")) if m.key == message.key]
-        self.assertEqual([m.reason for m in mismatch], ["differs"])
-
 
 if __name__ == "__main__":
     unittest.main()

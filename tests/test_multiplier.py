@@ -5,15 +5,12 @@ in steps of 15). No bus, no broker."""
 from __future__ import annotations
 
 import json
-import sys
 import unittest
 from pathlib import Path
 
 import pytest
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parent / "src"))
 
 from test_bridge import FakeEbusdClient, FakePublisher, _wcrc_def  # noqa: E402
 from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402
@@ -106,8 +103,6 @@ class _Client(FakeEbusdClient):
         super().__init__()
         self.values[("fs1", "SwitchOnRuntime")] = ("30",)
         self.defs["fs1"].append(_wcrc_def("fs1", "SwitchOnRuntime", "35", "1001", "UIN", "-15", "min"))
-
-
 
 
 async def _bridge():

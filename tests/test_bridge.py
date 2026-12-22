@@ -3,14 +3,12 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from weishaupt2mqtt.bridge import MqttBridge
 from weishaupt2mqtt.config import Config
@@ -273,7 +271,6 @@ class TestWeishaupt2Mqtt(unittest.IsolatedAsyncioTestCase):
         stock_ebusd: bool = False,
         allow_stock_ebusd: bool = False,
         max_writes_per_hour: int = 30,
-        state_file: Path | None = None,
         **more: Any,
     ) -> tuple[FakeEbusdClient, FakePublisher, WeishauptEngine, MqttBridge]:
         cfg = Config(
@@ -282,7 +279,6 @@ class TestWeishaupt2Mqtt(unittest.IsolatedAsyncioTestCase):
             installer_writes_enabled=installer_writes_enabled,
             allow_stock_ebusd=allow_stock_ebusd,
             max_writes_per_hour=max_writes_per_hour,
-            state_file=state_file,
         )
         fake_ebusd = FakeEbusdClient(stock_ebusd=stock_ebusd)
         engine = WeishauptEngine(cfg, client=fake_ebusd)
@@ -435,72 +431,30 @@ class TestWeishaupt2Mqtt(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res["slots_unchanged"], 2)
         self.assertEqual(len(fake.writes), 1)
 
-    # ---- the write switches at start: the options decide, never a stored value (0.4.1) ----------------------
-
-    async def test_stale_state_file_does_not_turn_writes_on(self) -> None:
-        """Up to 0.4.0 a switch turned on at run time was stored and won over the options at the next start."""
-        with tempfile.TemporaryDirectory() as td:
-            sf = Path(td) / "state.json"
-            sf.write_text(json.dumps({"writes_enabled": True, "installer_writes_enabled": True}), encoding="utf-8")
-            with self.assertLogs("weishaupt2mqtt.engine", level="WARNING") as logs:
-                _, pub, engine, bridge = await self._make_bridge(
-                    writes_enabled=False, installer_writes_enabled=False, state_file=sf)
-            self.assertFalse(engine.guard.writes_enabled)
-            self.assertFalse(engine.guard.installer_writes_enabled)
-            self.assertTrue(any("writes_enabled = true" in line for line in logs.output))
-            # taken out of the file: going back to 0.4.0 does not turn writes on from it
-            self.assertFalse(sf.exists())
-            await bridge.publish_startup()
-            info = pub.last("weishaupt/bridge/info")
-            self.assertFalse(info["writes"]["enabled"])
-            self.assertFalse(info["writes"]["installer_enabled"])
-
-    async def test_state_file_keeps_other_keys(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            sf = Path(td) / "state.json"
-            sf.write_text(json.dumps({"writes_enabled": True, "other": 1}), encoding="utf-8")
-            _, _, engine, _ = await self._make_bridge(writes_enabled=False, state_file=sf)
-            self.assertFalse(engine.guard.writes_enabled)
-            self.assertEqual(json.loads(sf.read_text(encoding="utf-8")), {"other": 1})
-
-    async def test_options_true_turn_writes_on_whatever_the_file(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            sf = Path(td) / "state.json"
-            sf.write_text(json.dumps({"writes_enabled": False, "installer_writes_enabled": False}), encoding="utf-8")
-            _, _, engine, _ = await self._make_bridge(
-                writes_enabled=True, installer_writes_enabled=True, state_file=sf)
-            self.assertTrue(engine.guard.writes_enabled)
-            self.assertTrue(engine.guard.installer_writes_enabled)
-            self.assertFalse(sf.exists())
+    # ---- the write switches at start: the options decide, never kept across restarts ----------------------
 
     async def test_runtime_enable_does_not_survive_a_restart(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            sf = Path(td) / "state.json"
-            _, pub, engine, bridge = await self._make_bridge(
-                writes_enabled=False, installer_writes_enabled=False, state_file=sf)
-            await bridge.handle_message(
-                "weishaupt/bridge/config/set",
-                json.dumps({"writes_enabled": True, "installer_writes_enabled": True}),
-            )
-            self.assertEqual(pub.last("weishaupt/bridge/result")["status"], "ok")
-            self.assertTrue(engine.guard.writes_enabled)
-            self.assertTrue(engine.guard.installer_writes_enabled)
-            self.assertFalse(sf.exists())  # nothing stored
-            # the restart: a new engine on the same options and file
-            _, _, engine, _ = await self._make_bridge(
-                writes_enabled=False, installer_writes_enabled=False, state_file=sf)
-            self.assertFalse(engine.guard.writes_enabled)
-            self.assertFalse(engine.guard.installer_writes_enabled)
+        _, pub, engine, bridge = await self._make_bridge(
+            writes_enabled=False, installer_writes_enabled=False)
+        await bridge.handle_message(
+            "weishaupt/bridge/config/set",
+            json.dumps({"writes_enabled": True, "installer_writes_enabled": True}),
+        )
+        self.assertEqual(pub.last("weishaupt/bridge/result")["status"], "ok")
+        self.assertTrue(engine.guard.writes_enabled)
+        self.assertTrue(engine.guard.installer_writes_enabled)
+        _, _, engine, _ = await self._make_bridge(
+            writes_enabled=False, installer_writes_enabled=False)
+        self.assertFalse(engine.guard.writes_enabled)
+        self.assertFalse(engine.guard.installer_writes_enabled)
 
     async def test_runtime_disable_does_not_survive_a_restart(self) -> None:
         """The other side of the same rule: with the option on, writes are on again after a restart."""
-        with tempfile.TemporaryDirectory() as td:
-            sf = Path(td) / "state.json"
-            _, _, engine, bridge = await self._make_bridge(writes_enabled=True, state_file=sf)
-            await bridge.handle_message("weishaupt/bridge/config/set", json.dumps({"writes_enabled": False}))
-            self.assertFalse(engine.guard.writes_enabled)
-            _, _, engine, _ = await self._make_bridge(writes_enabled=True, state_file=sf)
-            self.assertTrue(engine.guard.writes_enabled)
+        _, _, engine, bridge = await self._make_bridge(writes_enabled=True)
+        await bridge.handle_message("weishaupt/bridge/config/set", json.dumps({"writes_enabled": False}))
+        self.assertFalse(engine.guard.writes_enabled)
+        _, _, engine, _ = await self._make_bridge(writes_enabled=True)
+        self.assertTrue(engine.guard.writes_enabled)
 
     async def test_retained_command_is_not_carried_out(self) -> None:
         """Up to 0.4.0 a retained `{"writes_enabled": true}` on `bridge/config/set` turned writes on at each start."""

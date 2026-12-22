@@ -711,7 +711,6 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
     # oil boiler has a catalogue of its own in its block (empty while the definitions carry no list of its codes).
     # The reading loop publishes `<circuit>/faults` for these same circuits.
     history_groups = {g.circuit: g for g in model.groups.values() if g.family == "fault_history" and g.circuit in present}
-    fault_history_circuits = set(history_groups)
     shared_circuits = {c for c, g in history_groups.items() if faults.shares_catalogue(model, raw_metadata, g)}
     fault_catalogue = (faults.catalogue(model, raw_metadata, sorted(shared_circuits))
                        if shared_circuits else [])

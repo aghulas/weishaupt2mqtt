@@ -6,12 +6,9 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from weishaupt2mqtt import engine as engine_module  # noqa: E402
 from weishaupt2mqtt import report_core as rc  # noqa: E402

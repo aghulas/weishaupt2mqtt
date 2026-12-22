@@ -105,10 +105,6 @@ class Config:
     clock_sync_enabled: bool = False
     clock_sync_interval: float = 1800.0
 
-    # File in which up to 0.4.0 the write switches changed at run time were kept. From 0.4.1 they are never
-    # kept: the bridge only takes them out of this file at start (the options decide).
-    state_file: Path | None = None
-
     # Regulation descriptor: which heating module drives the circuit of a room unit, by ebusd circuit
     # ({"fs2": "em2"}). A fact of the installation, so it is not assumed: empty, each device is described on its own.
     # It changes the descriptor only (what a heating circuit follows), neither reads nor writes.
@@ -151,7 +147,6 @@ class Config:
             return raw.get(key, default)
 
         metadata_val = get("metadata_path", "WEISHAUPT_METADATA_PATH", str(DEFAULT_METADATA_PATH))
-        state_val = get("state_file", "WEISHAUPT_STATE_FILE", None)
         base_topic = str(get("base_topic", "WEISHAUPT_BASE_TOPIC", "weishaupt")).strip("/") or "weishaupt"
 
         user_val = get("mqtt_username", "MQTT_USERNAME", None) or None
@@ -202,7 +197,6 @@ class Config:
             max_writes_per_hour=hourly_limit(int(get("max_writes_per_hour", "MAX_WRITES_PER_HOUR", MAX_PER_HOUR))),
             clock_sync_enabled=_bool(get("clock_sync_enabled", "CLOCK_SYNC_ENABLED", False)),
             clock_sync_interval=positive_float("clock_sync_interval", "CLOCK_SYNC_INTERVAL", 1800.0),
-            state_file=Path(state_val) if state_val else None,
             room_unit_modules=_pairs(get("room_unit_modules", "ROOM_UNIT_MODULES", "")),
             experimental_reads=_bool(get("experimental_reads", "EXPERIMENTAL_READS", False)),
             addon_version=str(get("addon_version", "WEISHAUPT_ADDON_VERSION", "") or ""),

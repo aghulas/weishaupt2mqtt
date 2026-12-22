@@ -11,7 +11,6 @@ Nothing goes to a bus; the only writes are to the simulated ebusd.
 from __future__ import annotations
 
 import json
-import sys
 import tempfile
 import unittest
 from dataclasses import replace
@@ -19,8 +18,6 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import jsonschema  # noqa: E402
 
@@ -617,25 +614,6 @@ class Definitions3Case(unittest.IsolatedAsyncioTestCase):
                          {"parameter": "broadcast/KaStatus", "field": "powerrequested"})
 
         # an ebusd on definitions 2.x: the same fields, two of them under their former names
-        message = self.model.messages["broadcast/KaStatus"]
-
-        def loaded(names: dict[str, str]) -> dict[str, list[Definition]]:
-            fields = []
-            for f in message.fields:
-                if f.values is not None:
-                    shown = ";".join(f"{raw}={name}" for raw, name in sorted(f.values.items(), key=lambda i: int(i[0])))
-                else:
-                    shown = "" if f.divisor is None else str(f.divisor)
-                fields.append(FieldDefinition(names.get(f.name, f.name), "m", f.type, shown, f.unit or ""))
-            return {"broadcast": [Definition("u", "broadcast", "KaStatus", "", tuple(fields))]}
-
-        compare = [m for m in self.model.compare({"broadcast"}, loaded({})) if m.key == message.key]
-        self.assertEqual(compare, [])
-        older = {new: old for old, new in renamed.items()}
-        self.assertEqual([m for m in self.model.compare({"broadcast"}, loaded(older)) if m.key == message.key], [])
-        self.assertTrue([m for m in self.model.compare({"broadcast"}, loaded({"powerrequested": "fanspeed"}))
-                         if m.key == message.key])
-
         updated = "2026-12-01T10:00:00+00:00"
         pub, _, _ = await self._restarted(
             {"broadcast": {"KaStatus": {"fan": "off", "burnerstatus": "on", "pump": "on"}, "_updated": updated}},

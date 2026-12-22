@@ -12,14 +12,11 @@ bus; a read ebusd answers from its cache (younger than `-m`) costs nothing.
 """
 from __future__ import annotations
 
-import sys
 import time
 import unittest
 from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_bridge import FakePublisher, _wcrc_def  # noqa: E402
 from weishaupt2mqtt.bridge import MqttBridge  # noqa: E402

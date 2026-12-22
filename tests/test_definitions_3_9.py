@@ -18,15 +18,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sys
 import unittest
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "src"))
-sys.path.insert(0, str(HERE))
 
 import jsonschema  # noqa: E402
 
@@ -150,8 +147,6 @@ class Definitions39Case(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(message.read)
                 self.assertIsNone(message.write)
                 self.assertFalse(message.writable)
-        self.assertFalse([d for d in self.model.number_entities if d.message.key in NEW])
-        self.assertFalse([d for d in self.model.select_entities if d.message.key in NEW])
 
     async def test_new_settings_read_and_never_written(self) -> None:
         bus, pub, engine = await self._bridge(REFERENCE, writes_enabled=True, installer_writes_enabled=True)

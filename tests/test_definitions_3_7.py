@@ -16,15 +16,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sys
 import unittest
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "src"))
-sys.path.insert(0, str(HERE))
 
 import jsonschema  # noqa: E402
 
@@ -149,48 +146,20 @@ class Definitions37Case(unittest.IsolatedAsyncioTestCase):
             self.assertIn(reading["telegram"][2:].split("/")[0], telegrams, reading["message"])
 
     async def test_wrsol_published_under_its_new_names(self) -> None:
-        _, pub, engine, _ = await self._bridge(WRSOL_37)
+        _, pub, engine, bridge = await self._bridge(WRSOL_37)
         self.assertIn("wrsol", engine.present_circuits)
         state = pub.last(f"{BASE}/wrsol/state")
         self.assertTrue(set(RENAMED) <= set(state), sorted(state))
         parameters = self._descriptor(pub)["parameters"]
         self.assertIn("wrsol/StorageTopTemp", parameters)
         self.assertFalse([k for k in parameters if k.startswith("sol/")])
-
-    async def test_former_circuit_published_as_an_alias(self) -> None:
-        """Deprecated, until 0.6.0: the WRSol's state is also published as `sol/state` under the names of 3.4 to
-        3.6, same retain and QoS, and `bridge/info` lists `sol` after the circuits present, for the integration 2.4
-        (which reads `sol`). Read only: nothing of `sol` is in the descriptor, a write to it is refused, a refresh of
-        a former name reads the message of now."""
-        pub = QosPublisher()
-        _, pub, engine, bridge = await self._bridge(WRSOL_37, pub=pub)
-        new = pub.last(f"{BASE}/wrsol/state")
-        alias = pub.last(f"{BASE}/sol/state")
-        self.assertEqual(alias, {RENAMED.get(k, k): v for k, v in new.items()})
-        self.assertEqual({(t, r, q) for t, r, q in pub.flags if t.endswith("sol/state")},
-                         {(f"{BASE}/wrsol/state", True, 0), (f"{BASE}/sol/state", True, 0)})
-        info = pub.last(f"{BASE}/bridge/info")
-        self.assertEqual(info["circuits"][-1], "sol")
-        self.assertEqual(info["circuits"][:-1], engine.present_circuits)
-        self.assertNotIn("sol", engine.present_circuits)
-        self.assertFalse([k for k in self._descriptor(pub)["parameters"] if k.startswith("sol/")])
-        await bridge.handle_message(f"{BASE}/sol/set", json.dumps({"BufferTopTemp": 50}))
-        result = pub.last(f"{BASE}/sol/result")
-        self.assertEqual(result["status"], "refused", result)
         await bridge.handle_message(f"{BASE}/bridge/config/set", json.dumps({"refresh": ["sol/BufferTopTemp"]}))
         result = pub.last(f"{BASE}/bridge/result")
         self.assertEqual(result["changed"]["refreshed"], ["wrsol/StorageTopTemp"], result)
 
-    async def test_without_a_wrsol_no_alias(self) -> None:
-        _, pub, _, _ = await self._bridge(GA12_ALONE)
-        self.assertEqual(pub.all(f"{BASE}/sol/state"), [])
-        self.assertNotIn("sol", pub.last(f"{BASE}/bridge/info")["circuits"])
-
-    async def test_upgrade_from_3_5_keeps_the_values_and_the_former_topic(self) -> None:
-        """Bench profile wtc25a-0315-wrsol. The bridge on 3.5.0 (ebusd loading `15..sol.SW2522`) left a retained
-        `sol/state`; the bridge on 3.7.0 (ebusd loading `15..wrsol.SW2522`) publishes the same values on
-        `wrsol/state` under the names of 3.7.0, and on `sol/state` under those of 3.5.0 (the alias, never cleared:
-        the integration 2.4 keeps reading it). Every other circuit keeps its topic."""
+    async def test_upgrade_from_3_5_clears_former_sol_topic(self) -> None:
+        """Bench profile wtc25a-0315-wrsol. The bridge on 3.5.0 left a retained `sol/state`; the bridge on 3.7.0
+        publishes the same values on `wrsol/state` under the new names and clears the retained `sol/state`."""
         _, before, _, _ = await self._bridge(WRSOL, METADATA_35, FIXTURES_35)
         old = before.last(f"{BASE}/sol/state")
         self.assertTrue({"BufferTopTemp", "BufferBottomTemp"} <= set(old))
@@ -201,11 +170,7 @@ class Definitions37Case(unittest.IsolatedAsyncioTestCase):
         for name, former in RENAMED.items():
             with self.subTest(name=name):
                 self.assertEqual(new[name], old[former])
-        self.assertNotIn("", pub.all(f"{BASE}/sol/state"))  # never cleared
-        alias = pub.last(f"{BASE}/sol/state")
-        for name, former in RENAMED.items():
-            with self.subTest(former=former):
-                self.assertEqual(alias[former], old[former])
+        self.assertEqual(pub.all(f"{BASE}/sol/state")[-1], "")  # cleared
         for topic in retained:
             circuit = topic.split("/")[1]
             if circuit not in ("sol", "bridge"):
@@ -232,8 +197,6 @@ class Definitions37Case(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(message.write)
                 self.assertFalse(message.writable)
                 self.assertEqual(message.reading_class, "on_demand")
-        self.assertFalse([d for d in self.model.number_entities if d.message.key in NEW])
-        self.assertFalse([d for d in self.model.select_entities if d.message.key in NEW])
 
     async def test_new_settings_polled_and_never_written(self) -> None:
         for files, circuit in ((WRSOL_37, "ga315"), (GA12_ALONE, "ga12")):

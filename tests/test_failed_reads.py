@@ -2,13 +2,10 @@
 broker."""
 from __future__ import annotations
 
-import sys
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parent / "src"))
 
 from test_bridge import FakeEbusdClient  # noqa: E402
 from weishaupt2mqtt.config import Config  # noqa: E402

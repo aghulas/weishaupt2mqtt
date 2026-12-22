@@ -16,15 +16,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sys
 import unittest
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "src"))
-sys.path.insert(0, str(HERE))
 
 import jsonschema  # noqa: E402
 
@@ -103,8 +100,6 @@ class Definitions35Case(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((message.poll, message.reading_class), (known.poll, known.reading_class))
                 self.assertEqual(message.reading_class, "on_demand")
                 self.assertIn(field, [f.name for f in message.fields])
-        self.assertFalse([d for d in self.model.number_entities if d.message.key in {f"ga315/{n}" for n in NEW}])
-        self.assertFalse([d for d in self.model.select_entities if d.message.key in {f"ga315/{n}" for n in NEW}])
 
     async def test_eeprom_reads_polled_and_described_read_only(self) -> None:
         bus, pub, engine, _ = await self._bridge(WRSOL)
@@ -181,32 +176,6 @@ class Definitions35Case(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(published["roomtemp"], decoded["roomtemp"])
                 self.assertIsInstance(published["roomtemp"], int)
                 self.assertNotEqual(published["supplyhcsettemp"], round(published["supplyhcsettemp"]))
-
-    def test_compare_tells_the_layouts_apart(self) -> None:
-        """An ebusd on 3.4 (both fields `D2B`) differs from the 3.5 metadata, and an ebusd on 3.5 from the 3.4 one:
-        `em*/HcMode` is then not used, so the bridge and the definitions it runs with go together. The bytes ebusd
-        skips (`IGN`) are not compared."""
-        old = Model.from_dict(json.loads(METADATA_34.read_text(encoding="utf-8")))
-
-        def loaded(model: Model, em: str, ignored: bool) -> dict[str, list[Definition]]:
-            fields = [FieldDefinition("ign1", "m", "IGN:1", "", "")] if ignored else []
-            for f in model.messages[f"{em}/HcMode"].fields:
-                values = "" if f.values is None else ";".join(
-                    f"{raw}={n}" for raw, n in sorted(f.values.items(), key=lambda i: int(i[0])))
-                if f.divisor is not None:
-                    values = str(f.divisor)
-                fields.append(FieldDefinition(f.name, "m", f.type, values, f.unit or ""))
-            return {em: [Definition("u", em, "HcMode", "", tuple(fields))]}
-
-        for em in MODULES:
-            with self.subTest(em=em):
-                key = f"{em}/HcMode"
-                same = self.model.compare({em}, loaded(self.model, em, True))
-                self.assertEqual([m for m in same if m.key == key], [])
-                for ours, theirs in ((self.model, old), (old, self.model)):
-                    mismatch = [m for m in ours.compare({em}, loaded(theirs, em, theirs is self.model))
-                                if m.key == key]
-                    self.assertEqual([m.reason for m in mismatch], ["differs"])
 
     # ---- what the broker takes ---------------------------------------------------------------------------------
 

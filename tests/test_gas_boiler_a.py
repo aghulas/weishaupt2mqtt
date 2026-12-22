@@ -11,7 +11,6 @@ byte 6 reads a tank at 48.0) and with the 03.15 settings they hold."""
 from __future__ import annotations
 
 import json
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,8 +18,6 @@ from typing import Any
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "src"))
-sys.path.insert(0, str(HERE))
 
 import jsonschema  # noqa: E402
 
@@ -100,15 +97,13 @@ class GasBoilerACase(unittest.IsolatedAsyncioTestCase):
 
     def test_names_of_the_two_files_do_not_clash(self) -> None:
         """`ga12` and `ga315` are one device whose two files ebusd never loads together: both have a `Status` with
-        the same names, which the metadata loads (0.2.0 refused it: names used twice on a device)."""
+        the same field names, which the metadata loads cleanly."""
         _, model = self._metadata()
-        names = {}
-        for entity in model.value_entities:
-            if entity.message.key in ("ga12/Status", "ga315/Status"):
-                names.setdefault(entity.message.circuit, set()).add(entity.name["en"])
-        self.assertTrue(names["ga12"])
-        self.assertEqual(names["ga12"], names["ga315"])
-        self.assertIn("Storage tank temperature", names["ga12"])
+        ga12_fields = {f.name: f.label for f in model.messages["ga12/Status"].fields if f.shown}
+        ga315_fields = {f.name: f.label for f in model.messages["ga315/Status"].fields if f.shown}
+        self.assertTrue(ga12_fields)
+        self.assertEqual(ga12_fields, ga315_fields)
+        self.assertIn("storagetemp", ga12_fields)
 
     async def test_only_the_loaded_file_is_present(self) -> None:
         """At 08 ebusd loads one file: with `ga12` loaded, neither `bc1`, `ob` nor `ga315` is present."""
