@@ -21,8 +21,10 @@ class FlakyBus(FakeEbusdClient):
     def __init__(self) -> None:
         super().__init__()
         self.failing: set[tuple[str, str]] = set()
+        self.asked: list[tuple[str, str]] = []
 
     async def read(self, circuit: str, name: str, max_age: int = 60) -> tuple[str, ...]:
+        self.asked.append((circuit, name))
         if (circuit, name) in self.failing:
             raise EbusdError("read: read timeout")
         return await super().read(circuit, name, max_age)
@@ -50,6 +52,17 @@ class FailedProgramReads(unittest.IsolatedAsyncioTestCase):
         bus.values[MON1] = ("20:00", "Enabled", "08:00", "Enabled")
         self.assertIn(PROGRAM, await engine.poll_programs())
         self.assertEqual(engine.programs_state["fs1"]["heating1"]["days"]["1"], ["08:00-20:00"])
+
+    async def test_the_slots_after_a_failed_one_are_still_read(self) -> None:
+        """As in 0.5.2: a failed slot does not end the pass over the program. The slots after it are asked all the
+        same, so that ebusd holds them and the next pass of a noisy bus needs only the slot that failed."""
+        bus, engine = await self._engine()
+        bus.failing.add(MON1)
+        bus.asked.clear()
+        self.assertNotIn(PROGRAM, await engine.poll_programs(["fs1"]))
+        asked = bus.asked[bus.asked.index(MON1) + 1:]
+        self.assertIn(("fs1", "HCProgram1Mon2"), asked)
+        self.assertIn(("fs1", "HCProgram1Sun3"), asked)
 
     async def test_nothing_is_published_for_a_program_never_read(self) -> None:
         bus, engine = await self._engine()

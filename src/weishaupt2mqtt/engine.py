@@ -515,6 +515,7 @@ class WeishauptEngine:
         days_map: dict[str, list[str]] = {}
         shared_with: str | None = None
         stored_only = False
+        incomplete = False  # a slot read failed in this pass: the week read is not the week of the device
         for day in range(1, 8):
             ranges: list[tuple[int, int]] = []
             for slot in range(1, 4):
@@ -536,7 +537,9 @@ class WeishauptEngine:
                     continue
                 except EbusdError as err:
                     _LOGGER.debug("Read %s/%s failed: %s", circuit, msg.name, err)
-                    return False  # a failed slot read must not publish a partial/empty schedule
+                    # the other slots are still read, so that ebusd holds them for the next pass
+                    incomplete = True
+                    continue
                 raw_val = raw_of_fields(raw_fields)
                 if raw_val is not None:
                     r = range_of_raw(raw_val)
@@ -545,6 +548,10 @@ class WeishauptEngine:
             ranges.sort()
             days_map[str(day)] = _ranges_to_list(ranges)
 
+        if incomplete:
+            # a failed read is not an empty slot: the last good week stays (nothing is published for a program that
+            # never had one), so that a bus timeout is not published as a schedule change
+            return False
         prog_key = f"{circuit}/{prog_id}"
         payload = {
             "circuit": circuit,
