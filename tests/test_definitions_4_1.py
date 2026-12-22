@@ -1,11 +1,12 @@
-"""The bridge with what the definitions 4.1.0 add to the metadata. Not published yet: the release candidate's document
-is not in tests/data; these tests put its new parts into the metadata of 4.0.0-rc.2.
+"""The bridge with the metadata of the definitions 4.1.0 (`data/metadata-4.1.0.json`, the release's
+`weishaupt-metadata-4.1.0.json`, SHA-256 d1a7a3b7…ce8c as in its `sha256sums-4.1.0.txt`): 1376 messages, 373 of them
+hypotheses (level NOT_YET_CONFIRMED), and 54 alternate paths.
 
 - `alternates`, a new top-level key: second paths to values the definitions establish otherwise (register reads of
   the oil automat's statistics, of the boilers' burner hours, the system manager's hot-water and circulation
   programs). Their lines carry the ebusd level `service`, which the add-on does not grant, and they are never in
   `messages`. The bridge neither reads nor publishes nor describes them, and leaves the key out of
-  `bridge/metadata` (`data/alternates-4.1.0.json`: three entries of the candidate, as built).
+  `bridge/metadata`: the bridge publishes the same with them as without them.
 - Hypotheses of a grouped register read (h436 to h438): one `50 22` telegram that asks two registers of the oil
   automat. The installation report reads them as it reads a single register.
 
@@ -22,32 +23,45 @@ from unittest import mock
 
 from test_definitions_3_3 import RawPublisher
 from test_definitions_3_7 import BASE
-from test_definitions_4_0 import BOTH, INSTALL, METADATA_40, Ebusd40
+from test_definitions_4_0 import BOTH, INSTALL, Ebusd40
 from test_oil_boiler import REFERENCE, _no_pause
 from weishaupt2mqtt import hypotheses as hyp
 from weishaupt2mqtt.bridge import MqttBridge
 from weishaupt2mqtt.config import Config
 from weishaupt2mqtt.engine import WeishauptEngine
-from weishaupt2mqtt.model import Model
+from weishaupt2mqtt.model import HYPOTHESIS_LEVEL, Model, accepts
 from weishaupt2mqtt.report_core import crc
 
 HERE = Path(__file__).resolve().parent
 TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[^\"]*")
-ALTERNATES = json.loads((HERE / "data" / "alternates-4.1.0.json").read_text(encoding="utf-8"))["alternates"]
+METADATA_41 = HERE / "data" / "metadata-4.1.0.json"
+RAW_41 = json.loads(METADATA_41.read_text(encoding="utf-8"))
+ALTERNATES = RAW_41["alternates"]
+SERVICE = "service"  # the ebusd level of the alternate paths, which the add-on never grants
 
 
-def _with_alternates(raw: dict[str, Any]) -> dict[str, Any]:
-    out = json.loads(json.dumps(raw))
-    out["definitions"]["version"] = "4.1.0"
-    out["alternates"] = ALTERNATES
-    return out
+class Definitions41(unittest.TestCase):
+    def test_accepted_and_counted(self) -> None:
+        self.assertEqual(RAW_41["definitions"]["version"], "4.1.0")
+        self.assertEqual(RAW_41["definitions"]["commit"], "3210b52")
+        self.assertTrue(accepts("4.1.0"))
+        self.assertEqual(len(RAW_41["messages"]), 1376)
+        self.assertEqual(sum(m.get("level") == HYPOTHESIS_LEVEL for m in RAW_41["messages"].values()), 373)
+        self.assertEqual(len(ALTERNATES), 54)
+        self.assertEqual({m["level"] for m in ALTERNATES.values()}, {SERVICE})
+        self.assertFalse(set(ALTERNATES) & set(RAW_41["messages"]))
+        self.assertFalse(any(m.get("level") == SERVICE for m in RAW_41["messages"].values()))
+        model = Model.from_dict(RAW_41, experimental=True)
+        self.assertEqual(len(model.hypotheses), 373)
+        grouped = sorted(h.key for h in model.hypotheses.values() if "registers" in h.record)
+        self.assertEqual(grouped, ["ob/BurnerHoursPair", "ob/BurnerStartsPair", "ob/OilConsumptionPair"])
 
 
 class Alternates41Case(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.raw40 = json.loads(METADATA_40.read_text(encoding="utf-8"))
-        cls.raw41 = _with_alternates(cls.raw40)
+        cls.raw41 = RAW_41
+        cls.bare = {key: value for key, value in RAW_41.items() if key != "alternates"}  # the same, without them
 
     def setUp(self) -> None:
         patcher = mock.patch("weishaupt2mqtt.engine.asyncio.sleep", _no_pause)
@@ -76,25 +90,25 @@ class Alternates41Case(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(set(ALTERNATES) & set(model.messages), experimental)
             self.assertFalse(set(ALTERNATES) & set(model.hypotheses), experimental)
             self.assertEqual(set(model.messages),
-                             set(Model.from_dict(self.raw40, experimental=experimental).messages))
+                             set(Model.from_dict(self.bare, experimental=experimental).messages))
 
     async def test_nothing_published_differs(self) -> None:
-        """Every message the bridge publishes is the same with `alternates` as without, but the version of the
-        definitions; nothing is reported missing (`install_level_missing`, the hypotheses ebusd lists)."""
+        """Every message the bridge publishes is the same with `alternates` as without; nothing is reported missing
+        (`install_level_missing`, the hypotheses ebusd lists)."""
         for levels, more in ((INSTALL, {}), (BOTH, {"experimental_reads": True})):
             with self.subTest(levels=sorted(levels)):
-                pub40, engine40 = await self._run(self.raw40, levels, **more)
+                pub_bare, engine_bare = await self._run(self.bare, levels, **more)
                 pub41, engine41 = await self._run(self.raw41, levels, **more)
                 self.assertEqual(engine41.install_hidden, [])
-                self.assertEqual(engine41.hypotheses_listed, engine40.hypotheses_listed)
+                self.assertEqual(engine41.hypotheses_listed, engine_bare.hypotheses_listed)
                 self.assertEqual(engine41.bridge_info()["install_level_missing"], False)
 
                 def topics(pub: RawPublisher) -> list[tuple[str, Any]]:
                     # the time of each value is taken out: two runs may straddle a second
                     text = json.dumps([(t, p) for t, p, _ in pub.messages if not t.endswith("/bridge/info")])
-                    return json.loads(TIME.sub("<time>", text.replace('"4.1.0"', '"4.0.0-rc.2"')))
+                    return json.loads(TIME.sub("<time>", text))
 
-                self.assertEqual(topics(pub41), topics(pub40))
+                self.assertEqual(topics(pub41), topics(pub_bare))
                 metadata = pub41.metadata(BASE)
                 self.assertNotIn("alternates", metadata)
                 self.assertNotIn("alternates", json.loads(pub41.retained[f"{BASE}/bridge/metadata"]))
