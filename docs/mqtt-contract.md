@@ -164,6 +164,10 @@ schema 1), filtered to the devices present on the bus (or the full document plus
 in `bridge/info`). Clients such as `ha-weishaupt` use it to build entities, labels (EN/FR), menus,
 linked bounds, `shared_with`, `stored_only` and risk classes without bundling a separate copy.
 
+The top-level key `alternates` of the definitions 4.1.0 and later (second paths to established
+values, lines at the ebusd level `service`) is not published (from 0.6.0): the bridge neither reads
+nor describes those messages, and ebusd is not granted that level. They are never in `messages`.
+
 **In parts, from 0.5.1.** A broker closes the connection of a client that sends a packet over its
 limit (Mosquitto logs `oversize packet`). The document of the circuits present grew to 1.8 MB with
 the definitions 4.0.0 and to 3.1 MB with the experimental reads: 0.5.0 then lost its connection a

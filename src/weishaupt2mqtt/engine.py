@@ -356,7 +356,9 @@ class WeishauptEngine:
         """Schema-1 metadata of the circuits present (`present_circuits`), each message enriched with its write access
         level (`user` / `installer` / `readonly`). The messages and groups of the other circuits are left out: the
         whole document of the definitions 3.3.0 (958 messages) is over 2 MB, the default packet limit of a Mosquitto
-        2.1 broker, which closes the connection of a client that sends more. Every other part is the document's."""
+        2.1 broker, which closes the connection of a client that sends more. `alternates` (definitions 4.1.0: second
+        paths to established values, at the ebusd level `service` the bridge is not given) is left out too: the bridge
+        reads none of them. Every other part is the document's."""
         present = set(self.present_circuits)
         unlisted = self.unlisted_hypotheses()
         messages: dict[str, Any] = {}
@@ -371,7 +373,7 @@ class WeishauptEngine:
                 spec = self.specs.get(key)
                 entry["mqtt_level"] = ("installer" if spec.installer else "user") if spec is not None else "readonly"
             messages[key] = entry
-        meta = dict(self.raw_metadata)
+        meta = {key: value for key, value in self.raw_metadata.items() if key != "alternates"}
         meta["messages"] = messages
         if isinstance(self.raw_metadata.get("groups"), list):
             meta["groups"] = [group for group in self.raw_metadata["groups"] if group.get("circuit") in present]
