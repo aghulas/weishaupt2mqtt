@@ -6,6 +6,8 @@ is not in tests/data; these tests put its new parts into the metadata of 4.0.0-r
   programs). Their lines carry the ebusd level `service`, which the add-on does not grant, and they are never in
   `messages`. The bridge neither reads nor publishes nor describes them, and leaves the key out of
   `bridge/metadata` (`data/alternates-4.1.0.json`: three entries of the candidate, as built).
+- Hypotheses of a grouped register read (h436 to h438): one `50 22` telegram that asks two registers of the oil
+  automat. The installation report reads them as it reads a single register.
 
 Nothing goes to a bus."""
 
@@ -22,10 +24,12 @@ from test_definitions_3_3 import RawPublisher
 from test_definitions_3_7 import BASE
 from test_definitions_4_0 import BOTH, INSTALL, METADATA_40, Ebusd40
 from test_oil_boiler import REFERENCE, _no_pause
+from weishaupt2mqtt import hypotheses as hyp
 from weishaupt2mqtt.bridge import MqttBridge
 from weishaupt2mqtt.config import Config
 from weishaupt2mqtt.engine import WeishauptEngine
 from weishaupt2mqtt.model import Model
+from weishaupt2mqtt.report_core import crc
 
 HERE = Path(__file__).resolve().parent
 TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[^\"]*")
@@ -99,6 +103,31 @@ class Alternates41Case(unittest.IsolatedAsyncioTestCase):
                 for circuit in engine41.present_circuits:
                     names = {f"{circuit}/{name}" for name in engine41.states.get(circuit, {})}
                     self.assertFalse(names & set(ALTERNATES), circuit)
+
+
+class GroupedHypothesisRead(unittest.TestCase):
+    """h436 to h438: one `50 22` read of two registers of the oil automat (`a4 7e 0c 7f 0c`: registers 3198 and
+    3199 with their check byte). Read once in the installation report like a single register."""
+
+    def test_two_registers_in_one_read(self) -> None:
+        registers = bytes.fromhex("7e0c7f0c")
+        self.assertEqual(f"08502205{crc(registers):02x}{registers.hex()}", "08502205a47e0c7f0c")
+        # the three of the candidate's CSV: burner starts h436, burner hours h437, oil consumption h438
+        for ident in ("0c7c0c7d0c", "a47e0c7f0c", "82d00ed10e"):
+            with self.subTest(ident=ident):
+                hyp.check_read(f"08502205{ident}")
+
+    def test_still_refused(self) -> None:
+        for telegram, why in (
+            ("08502205a57e0c7f0c", "wrong check byte"),
+            ("085022047e0c7f0c", "registers without their check byte"),
+            ("08502204a47e0c7f", "a register cut"),
+            (f"08502207{crc(bytes.fromhex('7e0c7f0c800c')):02x}7e0c7f0c800c", "three registers"),
+            ("fe502205a47e0c7f0c", "broadcast"),
+            ("08502305a47e0c7f0c", "another service"),
+        ):
+            with self.subTest(why=why), self.assertRaises(hyp.NotARead):
+                hyp.check_read(telegram)
 
 
 if __name__ == "__main__":
