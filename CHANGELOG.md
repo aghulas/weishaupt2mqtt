@@ -4,7 +4,7 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
-## 0.6.1 (unreleased)
+## 0.6.1 (2026-12-23)
 
 The bridge for the definitions 4.2.0. The add-on that bundles both is 0.9.0. Topics, writes and their guards do not
 change.
