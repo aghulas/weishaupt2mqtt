@@ -40,7 +40,7 @@ def telegram_of(definition: Definition) -> str:
 
 def check_read(telegram: str) -> None:
     """NotARead unless `telegram` is a read of a hypothesis to a slave address: the register read `50 22` with its
-    check byte, of one register or of two in one telegram (definitions 4.1.0, h436 to h438), the service read `09 02` of one register (the twin of an established message), or the memory read
+    check byte, of one register or of two in one telegram (h436 to h438 of 4.1.0), the service read `09 02` of one register (the twin of an established message), or the memory read
     `50 00` of the boiler automat (check byte, then items "code, address": the high nibble of the code is the number
     of bytes minus one, the low nibble the area 1 RAM, 2 EEPROM, 3 XRAM; code 06 sets the high byte of the address).
     Unlike the report's raw reads (`report_core.check_read`), a byte a9 or aa is allowed: these go out through

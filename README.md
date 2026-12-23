@@ -568,7 +568,8 @@ device `solar`): buffer top and bottom, collector and its daily maximum every mi
 total yield and the collector pump hours every hour, on `weishaupt/sol/state`. It has no write and
 no regulation in the descriptor. A system manager is at 15 too: the file ebusd loaded there decides
 which device is present. From 0.4.3 a counter the definitions give no polling class (these three,
-and the boilers' `BurnerServiceHours`) is read with the settings; up to 0.4.2 it was never read.
+and the boilers' `BurnerServiceHours`) is read with the settings; up to 0.4.2 it was never read. A state without a polling class (`MixerPump`, `H1Status`, the outputs of the
+system manager) is read every minute; up to 0.6.0 it was never read.
 
 With 3.5.0 the heating modules' `HcMode` is read with its corrected layout: `supplyhcsettemp` in
 whole degrees and 1/256, `roomtemp` in whole degrees (-100, published as `null`, when the room unit

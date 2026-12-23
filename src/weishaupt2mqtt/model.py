@@ -194,9 +194,14 @@ class Message:
     def reading_class(self) -> str | None:
         """How the reading loop reads the message: its `poll`, except a counter the definitions give no class
         (`poll` null: the boilers' service hours, from 3.4.0 the yields and pump hours of the WRSol), read with the
-        settings, every `poll_program_interval`. Up to 0.4.2 such a counter was never read."""
-        if self.poll is None and self.kind == "counter":
-            return "on_demand"
+        settings, every `poll_program_interval`, and a state without one (the pump and the H1 release of a heating
+        module, the outputs of the system manager, the pump of the oil boiler), read as a live value, as the
+        integration does. Up to 0.4.2 such a counter was never read, up to 0.6.0 such a state."""
+        if self.poll is None and not self.passive:
+            if self.kind == "counter":
+                return "on_demand"
+            if self.kind == "state":
+                return "cyclic"
         return self.poll
 
     @property

@@ -482,9 +482,10 @@ which point. A point is a parameter, or a field of a message of several values (
   `/HcMode/supplyhcsettemp`, on `<base>/em<n>/state`. Heating modules 2 and 3 also answer a read of the flow
   temperature and of the flow setpoint (`SupplyHCTemp`, `SupplyHCSetTemp`); the manager's own circuit does not.
   The pump and the two mixer outputs are the loop's `actuators` (roles `pump`, `open`, `close`); on a room unit's
-  circuit they are filled only when `room_unit_modules` names its module. **Not read:** the registers `MixerPump`
-  and `H1Status` of a module, whose reading class is open in the definitions; a mixer position (the device gives
-  two on/off outputs, no opening).
+  circuit they are filled only when `room_unit_modules` names its module. The registers `MixerPump` and `H1Status`
+  of a module, whose reading class is open in the definitions, are read each minute from 0.6.1 (not read before):
+  parameters of the module, not actuators of the loop. **Not read:** a mixer position (the device gives two on/off
+  outputs, no opening).
 - **What it reads of the cascade and of the boilers.** `ka/Boiler<n>Status`, heard from each boiler: operating
   phase, flame, pump, fault, circulation pump, hot water pump (`on` / `off`), burner load, boiler flow temperature
   and setpoint, each a field with its pointer (`/Boiler1Status/load`, `/Boiler1Status/dhwpump`).
@@ -546,7 +547,7 @@ which point. A point is a parameter, or a field of a message of several values (
 | *(a table of the bridge, per type of device)* | `regulations[].loop.setpoint`/`measured`/`actuators`, `.watch` | a point is a message, or `message#field` for a value given only as a field (pump, mixer, burner load, hot water pump). |
 | `messages[].vendor_codes`, `fields[].vendor_codes` (definitions 1.4.1 and later); else a manual's code at the end of a label, `(i35)` | `vendor_codes` of the parameter, or of the field | a list `{code, source}`, every code the metadata lists; a code written in a label is taken out of it, with no source. |
 | `messages[].same_as`, `.shared_with` | `same_as`, `shared_with` of the parameter | named when the target is a described parameter. |
-| `messages[].poll` (`passive`, `cyclic`, `on_demand`) | `read.cadence_s` | 15 s, 60 s, 3600 s by default; a whole number of reading passes. A counter with `poll` null (the boilers' service hours, the WRSol's yields and pump hours) is read as `on_demand` from 0.4.3; a message of another kind with `poll` null is not read. |
+| `messages[].poll` (`passive`, `cyclic`, `on_demand`) | `read.cadence_s` | 15 s, 60 s, 3600 s by default; a whole number of reading passes. A counter with `poll` null (the boilers' service hours, the WRSol's yields and pump hours) is read as `on_demand` from 0.4.3; a state with `poll` null (a pump, an H1 release, an output of the system manager) is read as `cyclic` from 0.6.1, and was not read before. |
 | the age the reading loop gives ebusd (`read -m`) | `read.max_age_s` | ebusd keeps what it read: 3600 s for what it heard, 60 s for live values, 3600 s for settings; 86400 s for programs. |
 | `fields[].values` (raw → name) + `fields[].value_labels` (raw → labels) | `fields[].value_labels` (name → labels) | the state publishes the ebusd name of an entry. |
 | `fields[].divisor`, `fields[].absent`, `fields[].absent_below` | *(not carried)* | the state is scaled and gives `null` (from 0.2.1 also below `absent_below`); `step` is 1 / divisor for a 16-bit number without a step. |

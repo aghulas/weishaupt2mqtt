@@ -1129,7 +1129,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
                     self.assertIsInstance(values[field["name"]], str, key)
                 else:
                     self.assertIsInstance(values[field["name"]], (int, float), key)
-        self.assertEqual((len(document["parameters"]), several, fields_read), (313, 45, 521))  # 0.4.3: bc1/bc2 BurnerServiceHours (counter, no class) read hourly
+        self.assertEqual((len(document["parameters"]), several, fields_read), (317, 45, 525))  # 0.4.3: bc1/bc2 BurnerServiceHours (counter, no class) read hourly
         # nothing is published in a state that the descriptor does not describe, but the time of the last change
         # and the date and time broadcast, should ebusd answer a read of it
         for circuit in engine.present_circuits:
@@ -1201,7 +1201,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
                 keys += 1
         self.assertEqual(dotted("/Boiler1Status/load"), "Boiler1Status.load")
         self.assertEqual(dotted("/RoomTemp"), "RoomTemp")
-        self.assertEqual(keys, 521)
+        self.assertEqual(keys, 525)
         # and every key such a collector keeps is one the descriptor describes, but the time of the last change
         for circuit, state in flat.items():
             described = {dotted(f.get("key", p["read"]["key"])) for key, p in document["parameters"].items()
@@ -1415,7 +1415,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         # kept by another device: changed there
         self.assertEqual(states["read_only"], ["fs2/RoomSetbackTemp", "fs2/RoomFrostProtectionTemp"])
         # values that are not settings: no state, no write
-        self.assertEqual(len(states[None]), 151)
+        self.assertEqual(len(states[None]), 155)
         self.assertIn("fs1/RoomTemp", states[None])
         self.assertNotIn("unproven", states)
         self.assertEqual(sum(len(keys) for keys in states.values()), len(document["parameters"]))
@@ -1450,7 +1450,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([key for key, p in document["parameters"].items() if p.get("write_state") == "open"],
                          ["em2/SupplyMaxTemp", "em2/SupplyMinTemp", "fs1/RoomNormalTemp", "fs1/RoomSetbackTemp"])
         self.assertEqual(Counter(p.get("write_state") for p in document["parameters"].values()),
-                         {"open": 4, "closed_here": 88, "unknown": 68, "read_only": 2, None: 151})
+                         {"open": 4, "closed_here": 88, "unknown": 68, "read_only": 2, None: 155})
         # a write definition ebusd loaded with another divisor than the release has is not the one it proves
         self.assertEqual(document["parameters"]["ka/BlockingTime"]["write_state"], "closed_here")
         gradient = document["parameters"]["fs1/GradientCurve"]
@@ -1468,7 +1468,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(engine.checksum_capability, "absent")
         document = json.loads(json.dumps(engine.descriptor()))
         self.assertEqual(Counter(p.get("write_state") for p in document["parameters"].values()),
-                         {"closed_here": 92, "unknown": 68, "read_only": 2, None: 151})
+                         {"closed_here": 92, "unknown": 68, "read_only": 2, None: 155})
         self.assertEqual(Counter(p["write_state"] for p in document["programs"]), {"closed_here": 12, "read_only": 5})
         self.assertEqual(_schema_errors(document), [])
         problems = level_problems(document)

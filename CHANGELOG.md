@@ -4,6 +4,21 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.6.1 (unreleased)
+
+The bridge for the definitions 4.2.0. The add-on that bundles both is 0.9.0. Topics, writes and their guards do not
+change.
+
+- **States without a polling class are read.** A state the definitions give no class (`poll` null) was described but
+  never read: `MixerPump` and `H1Status` of the heating modules, `PumpStatus` and `ErrorStatus` of the oil boiler
+  (`ob`), and, from the definitions 4.2.0, `OutputMFA1State` and `OutputVAState` of the system manager and
+  `ScreedDryingDay` of the heating modules 2 and 3. They are now read with the live values, every
+  `poll_cyclic_interval`, as the Home Assistant integration does with ebusd; its entities for them had no value
+  through the bridge.
+- **Definitions 4.2.0**: 42 hypotheses of 4.1.0 are ordinary read-only messages, published without the experimental
+  reads and no longer named in `_experimental`; the three grouped reads of the oil automat are alternates, left alone
+  as the others. An ebusd still on 4.1.0 is fine: it hides the 42, and the rest is read as before.
+
 ## 0.6.0 (2026-12-22)
 
 The bridge for the definitions 4.1.0, and the end of what the 0.5 series kept for earlier releases. The add-on
