@@ -16,6 +16,7 @@ The bridge for the definitions 4.5.0. The add-on that bundles both is 0.12.0. Wr
 - **Definitions 4.5.0**: `CollectorPower` of a WRSol 2.40 (software 2422) is published without the experimental reads;
   the hypothesis `CollectorPowerRaw` is gone.
 
+## 0.6.1 (2026-12-23)
 
 The bridge for the definitions 4.2.0. The add-on that bundles both is 0.9.0. Topics, writes and their guards do not
 change.
