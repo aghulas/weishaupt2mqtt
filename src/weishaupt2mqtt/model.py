@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 SCHEMA = 1
 METADATA_FILE = Path(__file__).parent / "metadata.json"
@@ -490,6 +490,34 @@ def single_setting(message: Message) -> Field | None:
     if not message.writable or message.kind != "setting" or message.family or len(shown) != 1:
         return None
     return shown[0]
+
+
+# A heating module can answer at the room-unit address of its circuit (`1c`, circuit 4 of definitions 4.5.0). ebusd
+# then holds only these messages of the circuit's file: the others are under a condition on the scan answer, which
+# the metadata does not state. Circuit -> the names a module has.
+MODULE_ANSWERS: dict[str, frozenset[str]] = {"fs4": frozenset({
+    "PowerDemand", "SolarSetpointReduction", "SupplyHCSetTemp", "RoomSetpointTemp", "OperatingMode", "VersionMajor",
+    "RoomNormalTemp", "GradientCurve", "SummerWinterChangeOverTemp", "RoomSetbackTemp", "RoomFrostProtectionTemp"})}
+
+
+def is_module(circuit: str, listed: Iterable[str]) -> bool:
+    """Whether what ebusd lists of `circuit` (message names) is what a module at a room-unit address gives. Nothing
+    listed says nothing (a scan not finished)."""
+    names = set(listed)
+    return bool(names) and names <= MODULE_ANSWERS.get(circuit, frozenset())
+
+
+def without_module_messages(data: dict[str, Any], circuits: Iterable[str]) -> dict[str, Any]:
+    """`data` (the metadata) without the messages of `circuits` a module does not have, and their groups."""
+    circuits = set(circuits)
+    if not circuits:
+        return data
+    dropped = {key for key, message in data["messages"].items()
+               if message.get("circuit") in circuits and message.get("name") not in MODULE_ANSWERS[message["circuit"]]}
+    out = {**data, "messages": {k: v for k, v in data["messages"].items() if k not in dropped}}
+    if isinstance(data.get("groups"), list):
+        out["groups"] = [g for g in data["groups"] if not dropped & set(g.get("members", ()))]
+    return out
 
 
 def loaded_circuits(files_by_address: dict[str, tuple[str, ...]]) -> dict[str, set[str]]:

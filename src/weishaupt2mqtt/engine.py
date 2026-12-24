@@ -32,10 +32,13 @@ from .ebusd import (
 from .guard import WriteGuard, WriteRefused
 from .model import (
     ACCEPTED_DEFINITIONS,
+    MODULE_ANSWERS,
     Hypothesis,
     Message,
     Model,
     accepts,
+    is_module,
+    without_module_messages,
 )
 from .programs import (
     DayError,
@@ -146,7 +149,14 @@ class WeishauptEngine:
         self._health_reason: str | None = None
         self._health_since = _now_iso()
 
-        # Pre-index messages and program groups by circuit
+        # circuits whose room-unit address a heating module answers at (`model.MODULE_ANSWERS`): their other messages
+        # leave the metadata the engine works from
+        self.module_circuits: list[str] = []
+        self._full_metadata = self.raw_metadata
+        self._index()
+
+    def _index(self) -> None:
+        """Pre-index messages and program groups by circuit."""
         self._messages_by_circuit: dict[str, list[Message]] = {}
         for msg in self.model.messages.values():
             self._messages_by_circuit.setdefault(msg.circuit, []).append(msg)
@@ -154,6 +164,30 @@ class WeishauptEngine:
         for group in self.model.groups.values():
             if group.family in ("program", "dhw_program", "circ_program"):
                 self._groups_by_circuit.setdefault(group.circuit, {})[group.id] = group
+
+    async def _take_modules(self) -> None:
+        """Find the present circuits a module answers at, by what ebusd lists of them, and work from the metadata
+        without the messages such a module does not have."""
+        modules = []
+        for circuit in self.present_circuits:
+            if circuit not in MODULE_ANSWERS:
+                continue
+            try:
+                listed = [d.name for d in await self.client.definitions(circuit)]
+            except EbusdConnectionError:
+                raise
+            except EbusdError as err:
+                _LOGGER.debug("Could not load definitions for %s: %s", circuit, err)
+                listed = []
+            if is_module(circuit, listed) or (not listed and circuit in self.module_circuits):
+                modules.append(circuit)
+        if modules == self.module_circuits:
+            return
+        self.module_circuits = modules
+        self.raw_metadata = without_module_messages(self._full_metadata, modules)
+        self.model = Model.from_dict(self.raw_metadata, experimental=self.config.experimental_reads)
+        self._index()
+        _LOGGER.info("A heating module answers at the room unit address of %s: only what it has is read", modules)
 
     async def start(self, *, wait_for_slaves: bool = False) -> None:
         """Query ebusd info, load definitions for present circuits, and probe write capability."""
@@ -225,6 +259,7 @@ class WeishauptEngine:
 
     async def _load_definitions(self) -> None:
         """Take the write definitions ebusd loaded for the present circuits, then probe the checksum if unknown."""
+        await self._take_modules()
         loaded: dict[str, list[Any]] = {}
         for circuit in self.present_circuits:
             try:
@@ -328,6 +363,8 @@ class WeishauptEngine:
             "health": self.health(),
             "circuits": list(self.present_circuits),
             "circuits_waiting": list(self.waiting_circuits),
+            # circuits where a heating module answers at the room unit's address: the few messages it has only
+            "module_circuits": list(self.module_circuits),
             "manager_status": self.manager_status,
             # the hypotheses of the definitions (4.0.0 and later): read and published marked experimental only when
             # on; `listed`: those ebusd holds (granted NOT_YET_CONFIRMED) on the devices of this bus

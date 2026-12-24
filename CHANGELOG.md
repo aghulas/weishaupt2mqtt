@@ -4,7 +4,18 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
-## 0.6.1 (2026-12-23)
+## 0.6.2 (2026-12-24)
+
+The bridge for the definitions 4.5.0. The add-on that bundles both is 0.12.0. Writes and their guards do not change.
+
+- **Heating circuit 4 (`fs4`, a room unit's address `1c`), read only**, is read, published and described like the
+  other circuits, on `weishaupt/fs4/…`.
+- **A heating module answering at `1c`** has eleven of its messages only. The bridge now takes this from what ebusd
+  lists: it reads, publishes and describes no other message of `fs4`, publishes no week program for it (0.6.1 would
+  have published empty ones), and names the circuit in the new key `module_circuits` of `bridge/info`.
+- **Definitions 4.5.0**: `CollectorPower` of a WRSol 2.40 (software 2422) is published without the experimental reads;
+  the hypothesis `CollectorPowerRaw` is gone.
+
 
 The bridge for the definitions 4.2.0. The add-on that bundles both is 0.9.0. Topics, writes and their guards do not
 change.

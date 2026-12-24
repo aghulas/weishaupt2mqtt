@@ -86,6 +86,7 @@ Published at startup and whenever any field changes (looked at after each readin
   },
   "circuits": ["bc1", "bc2", "ka", "em1", "em2", "em3", "fs1", "fs2", "fs3"],
   "circuits_waiting": [],
+  "module_circuits": [],
   "manager_status": false,
   "experimental_reads": {"enabled": false, "hypotheses": 23, "listed": 0},
   "install_level_missing": false,
@@ -136,6 +137,10 @@ Published at startup and whenever any field changes (looked at after each readin
   (it answers their reads `ERR: element not found` until its scan of the device succeeds). They are
   not read; each minute the bridge asks ebusd again, and a circuit that becomes readable moves to
   `circuits` and is read in full at once (live values, settings, programs, fault memory).
+- `module_circuits` (from 0.6.2): circuits of `circuits` where a heating module answers at the room
+  unit's address (definitions 4.5.0: `fs4`, at `1c`). Such a circuit has a few messages only: the
+  others are not in `bridge/metadata`, the descriptor or the state, and it has no program topic. A
+  room unit there gives `[]`, and every message of the circuit.
 - `manager_status` (from 0.4.0): `true` where a system manager and a boiler automat with a status
   of its own (WTC-OB, WTC-A 12.00 / 03.15) are both present and ebusd lists the manager's status
   `ka/Status` (definitions 3.2.0 and later): the bridge reads `ka/Status` and not the automat's
