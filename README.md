@@ -634,10 +634,10 @@ automat's names, so its operating phases would be published under the wrong name
 - **Integration:** versions before 1.5.0 cannot create their entry with the bridge alone.
 - **Room unit 2, two copies of each circuit setting, absent sensors, the vendor's service tool:**
   the limits of the definitions apply as their release notice gives them.
-- `docs/automation-school-holidays.yaml` is an untested sketch: it sends the holiday dates to
-  `/set`, where the bridge refuses them (`installer_topic_required`) with the definitions 3.x, where they are
-  installer-level; from 4.0.0 they are user writes, and room unit 2 reads them from room unit 1 (write them on
-  `fs1`).
+- `docs/automation-school-holidays.yaml` (holiday periods from a Home Assistant calendar) was tried with Home
+  Assistant 2026.12 on a simulated bus only. It needs the definitions 4.0.0 or later. The example published before
+  2026-12-25 must not be used: it stops with an error after switching the writes on, and leaves them on; it also
+  leaves out the years, without which a room unit can go into frost protection at once.
 - **Other Weishaupt hardware & topic compatibility:** only eBUS WTC / WCM controllers are in
   scope. Newer WTC-B systems (`WEM-SG` / `CanApiJson`), Biblock / WWP heat pumps (Modbus TCP),
   and older Siemens-regulated WTG boilers (BSB) do not use this eBUS protocol. The bridge uses its

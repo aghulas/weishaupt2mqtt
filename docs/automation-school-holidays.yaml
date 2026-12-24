@@ -1,24 +1,39 @@
-# Example Home Assistant automation: sync upcoming closure events from a
-# `local_calendar` entity to Weishaupt room-unit native Holiday mode via MQTT
-# (`weishaupt2mqtt`).
+# Example Home Assistant automation: program the native Holiday mode of the Weishaupt room units
+# from a calendar of closures, over MQTT (`weishaupt2mqtt`).
 #
 # Why native Holiday mode?
-# - The controller itself enters setback/antifreeze at start_time and resumes
-#   normal heating automatically at end_time, even if Home Assistant or Wi-Fi
-#   is offline during the closure.
-# - Only 4 register writes per closure period (minimal EEPROM wear).
+# - The controller itself lowers the heating at the start and resumes it at the end, even if
+#   Home Assistant or the network is offline during the closure.
+# - Only a few register writes per closure, and none when the dates are already there.
 #
-# Prerequisites:
-# - `weishaupt2mqtt` running with `writes_enabled: true` (or toggled on briefly
-#   by the automation via `weishaupt/bridge/config/set`).
-# - Adjust `calendar.closures` and the target circuits (`fs1`, `fs2`, `fs3`)
-#   to match your installation.
+# Needs the definitions 4.0.0 or later (bridge 0.5.0, add-on 0.7.0): before, the holiday dates are
+# installer-level and `/set` refuses them. Tried with Home Assistant 2026.12 and the bridge 0.6.2 on
+# a simulated bus, not on a heating system: check the dates on a room unit after the first run.
+#
+# Adjust to your installation:
+# - `calendar.closures` (five places): a calendar of all-day events, one event per closure;
+# - `date_units`: the room units that keep holiday dates of their own;
+# - `level_units`: those that read the dates of another one, usually `fs2` (from `fs1`). The bridge
+#   refuses dates there (`shared_with`): only the temperature level is written;
+# - `level`: `Antifreeze` or `Setback`.
+#
+# How it writes. A period is day, month AND year. Without the years, the room unit keeps those of the
+# last holiday, and can go into frost protection at once. So, step by step, each one read back first:
+#   1. check     read the present values; nothing is written if they are right already;
+#   2. clear     start year 0 = no period;
+#   3. prepare   level, start day and month, end day, month and year;
+#   4. activate  the start year, last, only on a unit where all the rest was read back right.
+# Stopped anywhere before 4, a unit is left without a period: the building stays heated.
+#
+# Know before use:
+# - it replaces any other holiday period of these units, one entered by hand included;
+# - it switches the bridge's writes on, and off again at the end unless they were on before. If Home
+#   Assistant stops in the middle, they stay on: check `weishaupt/bridge/info`.
 
-alias: "Weishaupt — Sync native Holiday mode from closure calendar (MQTT)"
-description: >
-  Programs the room-unit Holiday start/end dates over MQTT whenever a new
-  multi-day closure approaches (24 h before start), ending the day before
-  reopening so morning pre-heating runs normally.
+alias: "Weishaupt — Holiday mode from the closure calendar (MQTT)"
+description: >-
+  Programs the holiday period of the room units when a closure starts within two days, until the day
+  before reopening. Sends a notification if the units do not hold the period at the end.
 mode: single
 
 triggers:
@@ -29,63 +44,181 @@ triggers:
     attribute: start_time
 
 conditions:
+  # A closure of at least one day that starts today, tomorrow or the day after
   - condition: template
-    value_template: >
+    value_template: >-
       {% set start = state_attr('calendar.closures', 'start_time') %}
       {% set end = state_attr('calendar.closures', 'end_time') %}
       {% if not start or not end %}
         false
       {% else %}
-        {% set s = as_datetime(start) %}
-        {% set e = as_datetime(end) %}
-        {% set days_until = (s.date() - now().date()).days %}
-        {# Trigger when a closure starts within the next 2 days and lasts >= 1 day #}
-        {{ 0 <= days_until <= 2 and (e.date() - s.date()).days >= 1 }}
+        {% set first = as_datetime(start).date() %}
+        {{ 0 <= (first - now().date()).days <= 2 and (as_datetime(end).date() - first).days >= 1 }}
       {% endif %}
 
 actions:
   - variables:
-      start_dt: "{{ as_datetime(state_attr('calendar.closures', 'start_time')) }}"
-      # For all-day events, HA end_time is midnight of the reopening day;
-      # Weishaupt HolidayEnd is inclusive, so subtract 1 day.
-      end_dt: "{{ as_datetime(state_attr('calendar.closures', 'end_time')) - timedelta(days=1) }}"
-      circuits:
-        - fs1
-        - fs2
-        - fs3
+      date_units: [fs1, fs3]
+      level_units: [fs2]
+      level: Antifreeze
+      run_id: "{{ 'holiday-' ~ now().strftime('%Y%m%dT%H%M%S') }}"
+      # What each unit must hold in the end. The end of an all-day event is the day of reopening;
+      # the last day of the holiday is the day before.
+      wanted: >-
+        {% set s = as_datetime(state_attr('calendar.closures', 'start_time')) %}
+        {% set e = as_datetime(state_attr('calendar.closures', 'end_time')) - timedelta(days=1) %}
+        {% set period = dict(HolidayTempLevel=level,
+             HolidayStartDay=s.day, HolidayStartMonth=s.month, HolidayStartYear=s.year % 100,
+             HolidayEndDay=e.day, HolidayEndMonth=e.month, HolidayEndYear=e.year % 100) %}
+        {% set ns = namespace(w={}) %}
+        {% for u in date_units %}{% set ns.w = dict(ns.w, **{u: period}) %}{% endfor %}
+        {% for u in level_units %}{% set ns.w = dict(ns.w, **{u: dict(HolidayTempLevel=level)}) %}{% endfor %}
+        {{ ns.w }}
+      to_read: >-
+        {% set ns = namespace(l=[]) %}
+        {% for u in wanted %}{% for n in wanted[u] %}{% set ns.l = ns.l + [u ~ '/' ~ n] %}{% endfor %}{% endfor %}
+        {{ ns.l }}
+      seen: {}
+      reply: {}
+      done: []
+      was_on: true
+      problem: ""
 
-  # 1. Enable Level-1 user writes on weishaupt2mqtt
-  - action: mqtt.publish
-    data:
-      topic: weishaupt/bridge/config/set
-      qos: 1
-      payload: '{"writes_enabled": true}'
+  # Were the writes on already? (retained topic; without an answer they are left as they are)
+  - wait_for_trigger:
+      - trigger: mqtt
+        topic: weishaupt/bridge/info
+    timeout: "00:00:10"
+    continue_on_timeout: true
+  - if: "{{ wait.trigger is none }}"
+    then:
+      - variables:
+          problem: "no answer of the bridge"
+    else:
+      - variables:
+          was_on: "{{ wait.trigger.payload_json.writes.enabled }}"
 
-  - delay: "00:00:02"
-
-  # 2. Program Holiday start/end dates on each room unit (Level 1 comfort registers)
   - repeat:
-      for_each: "{{ circuits }}"
+      for_each: [check, clear, prepare, activate]
       sequence:
-        - action: mqtt.publish
-          data:
-            topic: "weishaupt/{{ repeat.item }}/set"
-            qos: 1
-            payload: >
-              {{
-                {
-                  "HolidayStartDay": start_dt.day,
-                  "HolidayStartMonth": start_dt.month,
-                  "HolidayEndDay": end_dt.day,
-                  "HolidayEndMonth": end_dt.month,
-                  "HolidayTempLevel": "Antifreeze"
-                } | to_json
-              }}
-        - delay: "00:00:05"
+        # Nothing more to do, or the last read failed: skip the remaining steps
+        - if: "{{ problem == '' and (repeat.item == 'check' or done | length < wanted | length) }}"
+          then:
+            - variables:
+                step: "{{ repeat.item }}"
+            - if: "{{ step == 'clear' and not was_on }}"
+              then:
+                - action: mqtt.publish
+                  data:
+                    topic: weishaupt/bridge/config/set
+                    qos: 1
+                    payload: '{"writes_enabled": true}'
+            # The bridge refuses two writes of one register within 10 s (start year: 0, then the year)
+            - if: "{{ step == 'activate' }}"
+              then:
+                - delay: "00:00:11"
 
-  # 3. Turn Level-1 writes back off immediately after programming
-  - action: mqtt.publish
-    data:
-      topic: weishaupt/bridge/config/set
-      qos: 1
-      payload: '{"writes_enabled": false}'
+            - repeat:
+                for_each: "{{ wanted.keys() | list }}"
+                sequence:
+                  - variables:
+                      # Day and month in the order that never forms a date like 31 February
+                      command: >-
+                        {% set u = repeat.item %}
+                        {% set w = wanted[u] %}
+                        {% set has_dates = 'HolidayStartYear' in w %}
+                        {% if u in done or step == 'check' %}
+                          {{ {} }}
+                        {% elif step == 'clear' %}
+                          {{ dict(HolidayStartYear=0) if has_dates else {} }}
+                        {% elif step == 'prepare' and not has_dates %}
+                          {{ w }}
+                        {% elif step == 'prepare' and seen[u].HolidayStartYear == 0 %}
+                          {% set ns = namespace(c=dict(HolidayTempLevel=w.HolidayTempLevel)) %}
+                          {% for k in ['HolidayStart', 'HolidayEnd'] %}
+                            {% set parts = ['Month', 'Day'] if w[k ~ 'Day'] > seen[u][k ~ 'Day'] else ['Day', 'Month'] %}
+                            {% for p in parts %}{% set ns.c = dict(ns.c, **{k ~ p: w[k ~ p]}) %}{% endfor %}
+                          {% endfor %}
+                          {{ dict(ns.c, HolidayEndYear=w.HolidayEndYear) }}
+                        {% elif step == 'activate' and has_dates
+                                and dict(seen[u], HolidayStartYear=w.HolidayStartYear) == w %}
+                          {{ dict(HolidayStartYear=w.HolidayStartYear) }}
+                        {% else %}
+                          {{ {} }}
+                        {% endif %}
+                  - if: "{{ command | length > 0 }}"
+                    then:
+                      - action: mqtt.publish
+                        data:
+                          topic: "weishaupt/{{ repeat.item }}/set"
+                          qos: 1
+                          payload: "{{ command | to_json }}"
+
+            # Read the settings from the devices. The bridge takes its commands in turn: the answer
+            # comes once the writes above are over.
+            - parallel:
+                - sequence:
+                    - wait_for_trigger:
+                        - trigger: mqtt
+                          topic: weishaupt/bridge/result
+                          payload: "{{ run_id ~ '-' ~ step }}"
+                          value_template: "{{ value_json.correlation_id }}"
+                      timeout: "00:03:00"
+                      continue_on_timeout: true
+                    - variables:
+                        reply: "{{ (wait.trigger or {}).get('payload_json', {}) }}"
+                - sequence:
+                    - delay: "00:00:01"
+                    - action: mqtt.publish
+                      data:
+                        topic: weishaupt/bridge/config/set
+                        qos: 1
+                        payload: "{{ dict(refresh=to_read, correlation_id=run_id ~ '-' ~ step) | to_json }}"
+            - if: "{{ reply.get('status') != 'ok' or reply.get('not_refreshed', []) | length > 0 }}"
+              then:
+                - variables:
+                    problem: "settings not read ({{ step }})"
+              else:
+                - delay: "00:00:01"
+                - repeat:
+                    for_each: "{{ wanted.keys() | list }}"
+                    sequence:
+                      - wait_for_trigger:
+                          - trigger: mqtt
+                            topic: "{{ 'weishaupt/' ~ repeat.item ~ '/state' }}"
+                        timeout: "00:00:10"
+                        continue_on_timeout: true
+                      - variables:
+                          seen: >-
+                            {% set p = (wait.trigger or {}).get('payload_json', {}) %}
+                            {% set ns = namespace(v={}) %}
+                            {% for n in wanted[repeat.item] %}{% set ns.v = dict(ns.v, **{n: p.get(n, -1)}) %}{% endfor %}
+                            {{ dict(seen, **{repeat.item: ns.v}) }}
+                - variables:
+                    done: >-
+                      {% set ns = namespace(l=[]) %}
+                      {% for u in wanted if seen[u] == wanted[u] %}{% set ns.l = ns.l + [u] %}{% endfor %}
+                      {{ ns.l }}
+
+  - if: "{{ not was_on }}"
+    then:
+      - action: mqtt.publish
+        data:
+          topic: weishaupt/bridge/config/set
+          qos: 1
+          payload: '{"writes_enabled": false}'
+
+  - if: "{{ problem != '' or done | length < wanted | length }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          notification_id: weishaupt_holiday
+          title: "Weishaupt: holiday period not complete"
+          message: >-
+            Not as wanted: {{ wanted.keys() | reject('in', done) | join(', ') }}.
+            {{ problem }} Wanted: {{ wanted }}. Last read: {{ seen }}.
+            Check the room units; the reasons are on weishaupt/bridge/journal.
+    else:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: weishaupt_holiday
