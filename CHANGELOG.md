@@ -18,6 +18,11 @@ The bridge for the definitions 4.7.0. Writes and their guards do not change: not
   `ka/Boiler4Status`, `ka/Boiler4Power`) are described only where a boiler answers at `38` or `78`.
 - **Regulation descriptor**: a WTC-OB or a WTC-A at the places 2 to 5 is the regulation `boiler_<n>`; several of them
   would have shared one identifier. The cascade follows the flow and return temperatures of every boiler that answers.
+- **Definitions 4.7.0**: published without the experimental reads: the mixer opening and closing of the heating modules
+  2 and 3 (`em2`, `em3`), the short-cycle lock P34 of the boilers 1 and 2, solar recovery and circulation during the
+  legionella protection. Hypotheses again, as no device confirmed them there: `ManufacturerSettings1` and
+  `ManufacturerSettings2` of `bc3` and `bc4`, `DHWSwitchDiff` and `LegionellaStartTime` of `fs4`; their topics are no
+  longer refreshed unless `experimental_reads` is on.
 
 ## 0.6.2 (2026-12-24)
 
