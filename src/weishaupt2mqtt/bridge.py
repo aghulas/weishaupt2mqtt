@@ -26,6 +26,8 @@ class MqttBridge:
         self.pub: MqttPublisher = _Bounded(publisher, config.mqtt_max_payload)
         self.base = config.base_topic.strip("/")
         self.tick = 0  # reading passes done on this connection
+        self._heard_at: float | None = None  # when what ebusd heard was last taken (`_poll_heard`)
+        self._hearing = False  # `_poll_heard` is at work
         self._report_task: asyncio.Task[None] | None = None  # the installation report being read (`report`)
         # circuits ebusd became able to read since the start, still to be read in full (settings, programs, faults)
         self._first_read: list[str] = []
@@ -158,6 +160,19 @@ class MqttBridge:
         for circuit in changed:
             await self.publish_circuit_state(circuit)
 
+    async def _poll_heard(self) -> None:
+        """Take what ebusd heard on the bus (the passive messages), from its memory: nothing is sent to the bus."""
+        self._hearing = True
+        try:
+            await self._poll_states("passive")
+        finally:
+            self._hearing = False
+            self._heard_at = self.engine._monotonic()
+
+    def _heard_due(self) -> bool:
+        return (not self._hearing and self._heard_at is not None
+                and self.engine._monotonic() - self._heard_at >= self.config.poll_passive_interval)
+
     async def _refresh_devices(self) -> None:
         engine = self.engine
         checksum, listed = engine.checksum_capability, list(engine.hypotheses_listed)
@@ -228,9 +243,17 @@ class MqttBridge:
             # a noisy bus, the hourly one several minutes: a circuit ebusd becomes able to read meanwhile is taken
             # within a minute, as between passes, and read in full at once. What it costs is ebusd's own answers
             # (`info`, `find`), nothing on the bus. Only from this pass, not from a command run meanwhile.
+            #
+            # What ebusd hears is taken at its own interval too. Just after a restart ebusd has heard nothing yet: taken
+            # only at the start of a pass, the broadcast values (`em2/HcMode`: pump, mixer, heating) were missing until
+            # the end of the first one, and Home Assistant showed those of before the restart.
             nonlocal looking
-            if (looking or not engine.waiting_circuits or not engine.devices_due()
-                    or asyncio.current_task() is not reader):
+            if asyncio.current_task() is not reader:
+                return
+            if self._heard_due():  # also while a circuit taken late is read in full, which is long too
+                await step("passive", self._poll_heard)
+            # not from inside `_poll_heard`: a device found there would be read in full before it goes on
+            if looking or self._hearing or not engine.waiting_circuits or not engine.devices_due():
                 return
             looking = True
             try:
@@ -244,7 +267,8 @@ class MqttBridge:
         try:
             if self._due(config.poll_cyclic_interval) or not engine.ebusd_reachable:
                 await step("devices", self._refresh_devices, always=True)
-            await step("passive", lambda: self._poll_states("passive"))
+            await step("passive", self._poll_heard)
+            await look_again()  # not done during the step before
             if self._due(config.poll_cyclic_interval):
                 await step("cyclic", lambda: self._poll_states("cyclic"))
             if self._due(config.poll_program_interval):

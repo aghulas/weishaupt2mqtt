@@ -484,6 +484,10 @@ are aggregated under `/program/<program_id>`, and raw fault slots, which are agg
 - Multi-field message → nested JSON object keyed by field name (excluding `skip: true` and `IGN`
   fields).
 - Memory reads (`50 00`) with `firstbyte != 0` are discarded and never overwrite valid values.
+- From 0.6.4, values a device sends while it starts are held back, the last good ones staying, until the first
+  reading after three minutes: a status without operating phase, and the live values of a room unit that had an
+  outside temperature and answers none, or whose read of it fails, until it has answered one in two passes in a row.
+  A `refresh` of them meanwhile is answered `read_failed`.
 - Includes `"_updated"` (ISO-8601 timestamp of the last update).
 - From 0.5.0, with the experimental reads on, `"_experimental"`: the names of the values of the
   circuit whose meaning is a hypothesis (`status: "hypothesis"` in the metadata). Not established:

@@ -4,6 +4,24 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.6.4 (2026-12-25)
+
+Values only: writes and their guards do not change, nor what is asked on the bus.
+
+- **A boiler that starts**: its first status telegram carries no operating phase and temperatures it has not measured
+  (100 °C flow, 124 °C outside). It is no longer published; the last good status stays until the next telegram.
+- **A room unit that loses its outside temperature for a moment** answers setpoints worked out without it (45 °C for
+  12.9 °C). Its live values are not published until it has answered one in two passes in a row, those of before
+  stay; the same when the read of the outside temperature fails.
+- In both cases until the first reading after three minutes: a device that goes on answering so is shown as it
+  answers. A `refresh` of such a value meanwhile is answered `read_failed`.
+- **After a restart, the broadcast values** (`HcMode` of the heating modules: heating, pump, mixer; the status of the
+  boilers) are published within `poll_passive_interval` (and one read) of ebusd hearing them. They were missing until
+  the end of the first reading pass, several minutes, while Home Assistant showed those of before the restart. They
+  also stay up to date during the hourly pass of the settings.
+- **Values read just before ebusd stops answering** are published once it answers again, no longer only when they
+  change once more.
+
 ## 0.6.3 (2026-12-25)
 
 The bridge for the definitions 4.7.0. Writes and their guards do not change: nothing is written to a new circuit.

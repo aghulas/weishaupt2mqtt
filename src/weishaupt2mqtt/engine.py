@@ -62,6 +62,9 @@ CLOCK_KEY = "broadcast/Datetime"
 CLOCK_REGISTER = "fe:0700"  # key of the clock broadcast in the write guard
 CLOCK_QUIET = 1.0  # seconds before second 00 during which the reading loop sends nothing to ebusd
 REPORT_GAP = report_core.DEFAULT_GAP  # seconds between two requests of the installation report
+# Seconds for which the values of a device that is starting are held back (`WeishauptEngine._starting`)
+SETTLE = 180.0
+NO_OUTSIDE = -100.0  # what a room unit answers for the outside temperature while it has none
 STALL_AFTER = 300.0  # seconds without any reading activity after which the reading loop counts as stalled
 
 
@@ -122,6 +125,12 @@ class WeishauptEngine:
         self.install_hidden: list[str] = []
         self.hypotheses_listed: list[str] = []
 
+        self._starting_since: dict[str, float] = {}  # what `_starting` holds back, and since when
+        self._outside_seen: set[str] = set()  # the room units that have answered an outside temperature
+        self._outside_back: set[str] = set()  # of those held back, the ones that answered one again in the last pass
+        # circuits whose state changed in a pass ebusd's loss cut short: named by the next pass that reads them
+        self._unreported: set[str] = set()
+
         # Latest decoded state per circuit / program / faults
         self.states: dict[str, dict[str, Any]] = {}
         self.programs_state: dict[str, dict[str, dict[str, Any]]] = {}
@@ -161,6 +170,7 @@ class WeishauptEngine:
         self._messages_by_circuit: dict[str, list[Message]] = {}
         for msg in self.model.messages.values():
             self._messages_by_circuit.setdefault(msg.circuit, []).append(msg)
+        self._room_units = {c.circuit for d in self.model.devices.values() if d.type == "room" for c in d.circuits}
         self._groups_by_circuit: dict[str, dict[str, Any]] = {}
         for group in self.model.groups.values():
             if group.family in ("program", "dhw_program", "circ_program"):
@@ -505,6 +515,64 @@ class WeishauptEngine:
                     continue
             raise
 
+    def _starting(self, what: str, sign: bool) -> bool:
+        """Whether values are held back: `sign` says that the device answers as it does while it starts. The last good
+        values stay meanwhile. After `SETTLE` seconds the values are taken as they are: a device that goes on
+        answering so is not starting, and what it sends is shown."""
+        if not sign:
+            self._starting_since.pop(what, None)
+            return False
+        now = self._monotonic()
+        if what not in self._starting_since:
+            self._starting_since[what] = now
+            _LOGGER.info("%s: first values of a device that starts, held back for up to %.0f s", what, SETTLE)
+        return now - self._starting_since[what] < SETTLE
+
+    @staticmethod
+    def _status_without_phase(msg: Message, decoded: Any) -> bool:
+        """The first status a boiler sends after it is switched on: no operating phase, and 100 °C, 124 °C for
+        temperatures it has not measured (automat 11.04, 2026-12-25, one telegram, the next one 30 s later good)."""
+        return (msg.passive and isinstance(decoded, dict) and "operatingphase" in decoded
+                and decoded["operatingphase"] is None)
+
+    @staticmethod
+    def _outside_known(value: Any) -> bool:
+        return isinstance(value, (int, float)) and value > NO_OUTSIDE
+
+    def _unit_held(self, circuit: str, read: dict[str, Any]) -> bool:
+        """Whether the live values a pass `read` of a room unit are held back. A unit that had an outside temperature
+        and answers none works out its setpoints without it (45 °C for 12.9 °C, WCM-FS 27.26, 2026-12-25, over within a
+        minute). One that never had any is not concerned."""
+        if not read:  # nothing answered: whatever it does when it comes back counts from then
+            self._starting_since.pop(circuit, None)
+            self._outside_back.discard(circuit)
+            return False
+        if self._outside_known(read.get("OutsideTemp")):
+            self._outside_seen.add(circuit)
+            # the setpoints are read before the outside temperature: they may date from before it came back, so the
+            # values are taken from the second good pass on. The hold counts from its start until values are taken: a
+            # unit that answers it every other time is not held for ever.
+            if (circuit in self._starting_since and circuit not in self._outside_back
+                    and self._starting(circuit, True)):
+                self._outside_back.add(circuit)
+                return True
+            self._starting_since.pop(circuit, None)
+            self._outside_back.discard(circuit)
+            return False
+        # no outside temperature, or its read failed: the setpoints of this pass cannot be told right from wrong
+        self._outside_back.discard(circuit)
+        return self._starting(circuit, circuit in self._outside_seen)
+
+    def _refresh_held(self, msg: Message, decoded: Any) -> bool:
+        """The same for one value read on demand (`_refresh_messages`)."""
+        if self._status_without_phase(msg, decoded):
+            return self._starting(msg.key, True)
+        if msg.circuit not in self._room_units or msg.reading_class != "cyclic":
+            return False
+        lost = (msg.name == "OutsideTemp" and msg.circuit in self._outside_seen
+                and not self._outside_known(decoded))
+        return (lost or msg.circuit in self._starting_since) and self._starting(msg.circuit, True)
+
     async def poll_messages(self, poll_classes: tuple[str, ...], circuits: list[str] | None = None) -> list[str]:
         """Poll messages matching `poll_classes` across present circuits (or `circuits` of them). Returns changed
         circuits."""
@@ -512,13 +580,16 @@ class WeishauptEngine:
         superseded = self.model.superseded(self.present_circuits, self.manager_status)  # left empty here: not read
         for circuit in self._of_present(circuits):
             circuit_state = self.states.setdefault(circuit, {})
-            circuit_changed = False
+            circuit_changed = circuit in self._unreported
+            # the live values of a room unit are taken together, once its outside temperature is read (`_unit_held`)
+            unit: dict[str, Any] | None = {} if circuit in self._room_units else None
             for msg in self._messages_by_circuit.get(circuit, ()):
                 if msg.key in superseded:
                     # read before the device that takes it over was there (ebusd had not loaded its file yet): the
                     # value stops here, it must not stay beside the message that replaces it
                     if circuit_state.pop(msg.name, None) is not None:
                         circuit_changed = True
+                        self._unreported.add(circuit)
                     continue
                 if msg.kind == "program_slot" or msg.family == "fault_history":
                     continue
@@ -538,11 +609,21 @@ class WeishauptEngine:
                 if msg.reading_class == "on_demand":
                     await asyncio.sleep(0.05)
                 valid, decoded = decode_message(msg, raw)
-                if not valid:
+                if not valid or self._starting(msg.key, self._status_without_phase(msg, decoded)):
+                    continue
+                if unit is not None and msg.reading_class == "cyclic":
+                    unit[msg.name] = decoded
                     continue
                 if circuit_state.get(msg.name) != decoded:
                     circuit_state[msg.name] = decoded
                     circuit_changed = True
+                    self._unreported.add(circuit)
+            if unit is not None and "cyclic" in poll_classes and not self._unit_held(circuit, unit):
+                for name, decoded in unit.items():
+                    if circuit_state.get(name) != decoded:
+                        circuit_state[name] = decoded
+                        circuit_changed = True
+                        self._unreported.add(circuit)
             if circuit_changed:
                 # the values of hypotheses (experimental reads): named, so that a client can mark them
                 experimental = sorted(name for name in circuit_state
@@ -553,6 +634,7 @@ class WeishauptEngine:
                     circuit_state.pop("_experimental", None)
                 circuit_state["_updated"] = _now_iso()
                 changed.append(circuit)
+        self._unreported.difference_update(changed)
         return changed
 
     async def _poll_single_program(self, circuit: str, prog_id: str, group: Any) -> bool:
@@ -1077,7 +1159,10 @@ class WeishauptEngine:
                 not_refreshed.append({"item": item, "reason": "read_failed", "detail": str(err)})
                 continue
             valid, decoded = decode_message(msg, raw)
-            if valid:
+            if valid and self._refresh_held(msg, decoded):
+                not_refreshed.append({"item": item, "reason": "read_failed",
+                                      "detail": "the device is starting: its first values are not taken"})
+            elif valid:
                 self.states.setdefault(circuit, {})[msg_name] = decoded
                 self.states[circuit]["_updated"] = _now_iso()
                 refreshed.append(f"{circuit}/{msg_name}")
