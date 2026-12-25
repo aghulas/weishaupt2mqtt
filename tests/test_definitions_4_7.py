@@ -32,8 +32,8 @@ from weishaupt2mqtt.model import MODULE_ANSWERS, NEEDS_DEVICE_AT, Model, accepts
 
 METADATA_47 = Path(__file__).resolve().parent / "data" / "metadata-4.7.0.json"
 RAW_47 = json.loads(METADATA_47.read_text(encoding="utf-8"))
-SHA256 = "6b4c5f9c05d02c0cc35656a41f75f5a58789a9fd5cead480c01e3e83f20aa563"
-COMMIT = "01d93e7"
+SHA256 = "aff9e11ff97cd3832493ec25d529c430c78cfb22bd86925822d425c424f2aea0"
+COMMIT = "8714ee8"
 ROOMS = {"fs5": "3c", "fs6": "7c", "fs7": "fc", "fs8": "24"}
 NEW_CIRCUITS = {"bc5", *ROOMS, *(f"{a}_{n}" for a in ("ga12", "ga315", "ob") for n in range(2, 6))}
 # a WTC-GB, a WTC-OB, a WTC-A and the fifth boiler, a room unit at 3c, a heating module at 7c

@@ -4,7 +4,7 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
-## 0.6.3 (unreleased)
+## 0.6.3 (2026-12-25)
 
 The bridge for the definitions 4.7.0. Writes and their guards do not change: nothing is written to a new circuit.
 
@@ -23,6 +23,8 @@ The bridge for the definitions 4.7.0. Writes and their guards do not change: not
   legionella protection. Hypotheses again, as no device confirmed them there: `ManufacturerSettings1` and
   `ManufacturerSettings2` of `bc3` and `bc4`, `DHWSwitchDiff` and `LegionellaStartTime` of `fs4`; their topics are no
   longer refreshed unless `experimental_reads` is on.
+  `SummerWinterChangeOverTemp` set to off is published as `-40.0`, its value for off; its range for writing is the same.
+- **Dockerfile**: the definitions 4.7.0 (it kept 3.9.0 so far).
 
 ## 0.6.2 (2026-12-24)
 

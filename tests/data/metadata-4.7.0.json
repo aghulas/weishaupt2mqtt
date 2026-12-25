@@ -2,11 +2,11 @@
  "schema": 1,
  "definitions": {
   "version": "4.7.0",
-  "commit": "01d93e7",
+  "commit": "8714ee8",
   "messages": 3421,
   "csv_lines": 3787,
   "loaded_by_ebusd": 3858,
-  "sidecar_sha256": "ff288549b54f8264208d91b37f4481608e85a01ccad20554071ce046e9507fc8"
+  "sidecar_sha256": "7a4ce14440bc0ce7a5d917e4067d9d28460846c166fcee6c60fefc1160eb93e9"
  },
  "languages": [
   "en",
@@ -159193,7 +159193,6 @@
     "oil-series-vendor-table",
     "ha-discovery-pressure-names"
    ],
-   "renamed_from": "ob/SystemPressureMin",
    "fields": [
     {
      "name": "value",
@@ -175513,12 +175512,12 @@
     "it": "Commutazione estate / inverno"
    },
    "description": {
-    "en": "outside temperature of the summer / winter changeover",
-    "fr": "température extérieure de commutation été/hiver",
-    "de": "Außentemperatur der Sommer/Winter Umschaltung",
-    "nl": "buitentemperatuur van de zomer/winter-omschakeling",
-    "pl": "temperatura zewnętrzna przełączania lato / zima",
-    "it": "temperatura esterna della commutazione estate / inverno"
+    "en": "outside temperature of the summer / winter changeover; -40.0 = off",
+    "fr": "température extérieure de commutation été/hiver ; -40.0 = arrêt",
+    "de": "Außentemperatur der Sommer/Winter Umschaltung; -40.0 = aus",
+    "nl": "buitentemperatuur van de zomer/winter-omschakeling; -40.0 = uit",
+    "pl": "temperatura zewnętrzna przełączania lato / zima; -40.0 = wył.",
+    "it": "temperatura esterna della commutazione estate / inverno; -40.0 = spento"
    },
    "read": true,
    "passive": false,
@@ -175527,17 +175526,15 @@
    "evidence": [
     "settings-writes",
     "room-units-reads",
-    "wtc60-sw1200-third-party-log"
+    "wtc60-sw1200-third-party-log",
+    "changeover-off"
    ],
    "fields": [
     {
      "name": "value",
-     "type": "UIN",
+     "type": "SIN",
      "divisor": 10,
      "unit": "°C",
-     "min": 8,
-     "max": 30,
-     "step": 0.5,
      "description": {
       "en": "temperature",
       "fr": "température",
@@ -175545,7 +175542,8 @@
       "nl": "temperatuur",
       "pl": "temperatura",
       "it": "temperatura"
-     }
+     },
+     "off": -40.0
     }
    ]
   },
@@ -194878,12 +194876,12 @@
     "it": "Commutazione estate / inverno"
    },
    "description": {
-    "en": "outside temperature of the summer / winter changeover",
-    "fr": "température extérieure de commutation été/hiver",
-    "de": "Außentemperatur der Sommer/Winter Umschaltung",
-    "nl": "buitentemperatuur van de zomer/winter-omschakeling",
-    "pl": "temperatura zewnętrzna przełączania lato / zima",
-    "it": "temperatura esterna della commutazione estate / inverno"
+    "en": "outside temperature of the summer / winter changeover; -40.0 = off",
+    "fr": "température extérieure de commutation été/hiver ; -40.0 = arrêt",
+    "de": "Außentemperatur der Sommer/Winter Umschaltung; -40.0 = aus",
+    "nl": "buitentemperatuur van de zomer/winter-omschakeling; -40.0 = uit",
+    "pl": "temperatura zewnętrzna przełączania lato / zima; -40.0 = wył.",
+    "it": "temperatura esterna della commutazione estate / inverno; -40.0 = spento"
    },
    "read": true,
    "passive": false,
@@ -194892,17 +194890,15 @@
    "evidence": [
     "settings-writes",
     "room-units-reads",
-    "wtc60-sw1200-third-party-log"
+    "wtc60-sw1200-third-party-log",
+    "changeover-off"
    ],
    "fields": [
     {
      "name": "value",
-     "type": "UIN",
+     "type": "SIN",
      "divisor": 10,
      "unit": "°C",
-     "min": 8,
-     "max": 30,
-     "step": 0.5,
      "description": {
       "en": "temperature",
       "fr": "température",
@@ -194910,7 +194906,8 @@
       "nl": "temperatuur",
       "pl": "temperatura",
       "it": "temperatura"
-     }
+     },
+     "off": -40.0
     }
    ]
   },
@@ -214530,12 +214527,12 @@
     "it": "Commutazione estate / inverno"
    },
    "description": {
-    "en": "outside temperature of the summer / winter changeover",
-    "fr": "température extérieure de commutation été/hiver",
-    "de": "Außentemperatur der Sommer/Winter Umschaltung",
-    "nl": "buitentemperatuur van de zomer/winter-omschakeling",
-    "pl": "temperatura zewnętrzna przełączania lato / zima",
-    "it": "temperatura esterna della commutazione estate / inverno"
+    "en": "outside temperature of the summer / winter changeover; -40.0 = off",
+    "fr": "température extérieure de commutation été/hiver ; -40.0 = arrêt",
+    "de": "Außentemperatur der Sommer/Winter Umschaltung; -40.0 = aus",
+    "nl": "buitentemperatuur van de zomer/winter-omschakeling; -40.0 = uit",
+    "pl": "temperatura zewnętrzna przełączania lato / zima; -40.0 = wył.",
+    "it": "temperatura esterna della commutazione estate / inverno; -40.0 = spento"
    },
    "read": true,
    "passive": false,
@@ -214544,6 +214541,7 @@
    "evidence": [
     "settings-writes",
     "room-units-reads",
+    "changeover-off",
     "vendor-codes"
    ],
    "write": {
@@ -214563,7 +214561,7 @@
    "fields": [
     {
      "name": "value",
-     "type": "UIN",
+     "type": "SIN",
      "divisor": 10,
      "unit": "°C",
      "min": 8,
@@ -214576,7 +214574,8 @@
       "nl": "temperatuur",
       "pl": "temperatura",
       "it": "temperatura"
-     }
+     },
+     "off": -40.0
     }
    ]
   },
@@ -235141,19 +235140,20 @@
     "it": "Commutazione estate / inverno"
    },
    "description": {
-    "en": "outside temperature of the summer / winter changeover; hypothesis, not established",
-    "fr": "température extérieure de commutation été/hiver ; hypothèse, non établie",
-    "de": "Außentemperatur der Sommer/Winter Umschaltung; Hypothese, nicht belegt",
-    "nl": "buitentemperatuur van de zomer/winter-omschakeling; hypothese, niet vastgesteld",
-    "pl": "temperatura zewnętrzna przełączania lato / zima; hipoteza, nieustalona",
-    "it": "temperatura esterna della commutazione estate / inverno; ipotesi, non accertata"
+    "en": "outside temperature of the summer / winter changeover; -40.0 = off; hypothesis, not established",
+    "fr": "température extérieure de commutation été/hiver ; -40.0 = arrêt ; hypothèse, non établie",
+    "de": "Außentemperatur der Sommer/Winter Umschaltung; -40.0 = aus; Hypothese, nicht belegt",
+    "nl": "buitentemperatuur van de zomer/winter-omschakeling; -40.0 = uit; hypothese, niet vastgesteld",
+    "pl": "temperatura zewnętrzna przełączania lato / zima; -40.0 = wył.; hipoteza, nieustalona",
+    "it": "temperatura esterna della commutazione estate / inverno; -40.0 = spento; ipotesi, non accertata"
    },
    "read": true,
    "passive": false,
    "poll": "on_demand",
    "poll_basis": "default",
    "evidence": [
-    "remote-control-registers"
+    "remote-control-registers",
+    "changeover-off"
    ],
    "status": "hypothesis",
    "level": "NOT_YET_CONFIRMED",
@@ -235209,12 +235209,9 @@
    "fields": [
     {
      "name": "value",
-     "type": "UIN",
+     "type": "SIN",
      "divisor": 10,
      "unit": "°C",
-     "min": 8,
-     "max": 30,
-     "step": 0.5,
      "description": {
       "en": "temperature",
       "fr": "température",
@@ -235222,7 +235219,8 @@
       "nl": "temperatuur",
       "pl": "temperatura",
       "it": "temperatura"
-     }
+     },
+     "off": -40.0
     }
    ]
   },
@@ -309540,7 +309538,6 @@
     "oil-series-vendor-table",
     "ha-discovery-pressure-names"
    ],
-   "renamed_from": "ob/SystemPressureMin",
    "fields": [
     {
      "name": "value",
@@ -325860,12 +325857,12 @@
     "it": "Commutazione estate / inverno"
    },
    "description": {
-    "en": "outside temperature of the summer / winter changeover",
-    "fr": "température extérieure de commutation été/hiver",
-    "de": "Außentemperatur der Sommer/Winter Umschaltung",
-    "nl": "buitentemperatuur van de zomer/winter-omschakeling",
-    "pl": "temperatura zewnętrzna przełączania lato / zima",
-    "it": "temperatura esterna della commutazione estate / inverno"
+    "en": "outside temperature of the summer / winter changeover; -40.0 = off",
+    "fr": "température extérieure de commutation été/hiver ; -40.0 = arrêt",
+    "de": "Außentemperatur der Sommer/Winter Umschaltung; -40.0 = aus",
+    "nl": "buitentemperatuur van de zomer/winter-omschakeling; -40.0 = uit",
+    "pl": "temperatura zewnętrzna przełączania lato / zima; -40.0 = wył.",
+    "it": "temperatura esterna della commutazione estate / inverno; -40.0 = spento"
    },
    "read": true,
    "passive": false,
@@ -325874,17 +325871,15 @@
    "evidence": [
     "settings-writes",
     "room-units-reads",
-    "wtc60-sw1200-third-party-log"
+    "wtc60-sw1200-third-party-log",
+    "changeover-off"
    ],
    "fields": [
     {
      "name": "value",
-     "type": "UIN",
+     "type": "SIN",
      "divisor": 10,
      "unit": "°C",
-     "min": 8,
-     "max": 30,
-     "step": 0.5,
      "description": {
       "en": "temperature",
       "fr": "température",
@@ -325892,7 +325887,8 @@
       "nl": "temperatuur",
       "pl": "temperatura",
       "it": "temperatura"
-     }
+     },
+     "off": -40.0
     }
    ]
   },
@@ -345421,12 +345417,12 @@
     "it": "Commutazione estate / inverno"
    },
    "description": {
-    "en": "outside temperature of the summer / winter changeover",
-    "fr": "température extérieure de commutation été/hiver",
-    "de": "Außentemperatur der Sommer/Winter Umschaltung",
-    "nl": "buitentemperatuur van de zomer/winter-omschakeling",
-    "pl": "temperatura zewnętrzna przełączania lato / zima",
-    "it": "temperatura esterna della commutazione estate / inverno"
+    "en": "outside temperature of the summer / winter changeover; -40.0 = off",
+    "fr": "température extérieure de commutation été/hiver ; -40.0 = arrêt",
+    "de": "Außentemperatur der Sommer/Winter Umschaltung; -40.0 = aus",
+    "nl": "buitentemperatuur van de zomer/winter-omschakeling; -40.0 = uit",
+    "pl": "temperatura zewnętrzna przełączania lato / zima; -40.0 = wył.",
+    "it": "temperatura esterna della commutazione estate / inverno; -40.0 = spento"
    },
    "read": true,
    "passive": false,
@@ -345435,6 +345431,7 @@
    "evidence": [
     "settings-writes",
     "heating-modules-reads",
+    "changeover-off",
     "vendor-codes"
    ],
    "write": {
@@ -345454,7 +345451,7 @@
    "fields": [
     {
      "name": "value",
-     "type": "UIN",
+     "type": "SIN",
      "divisor": 10,
      "unit": "°C",
      "min": 8,
@@ -345467,7 +345464,8 @@
       "nl": "temperatuur",
       "pl": "temperatura",
       "it": "temperatura"
-     }
+     },
+     "off": -40.0
     }
    ]
   },
@@ -355765,12 +355763,12 @@
     "it": "Commutazione estate / inverno"
    },
    "description": {
-    "en": "outside temperature of the summer / winter changeover",
-    "fr": "température extérieure de commutation été/hiver",
-    "de": "Außentemperatur der Sommer/Winter Umschaltung",
-    "nl": "buitentemperatuur van de zomer/winter-omschakeling",
-    "pl": "temperatura zewnętrzna przełączania lato / zima",
-    "it": "temperatura esterna della commutazione estate / inverno"
+    "en": "outside temperature of the summer / winter changeover; -40.0 = off",
+    "fr": "température extérieure de commutation été/hiver ; -40.0 = arrêt",
+    "de": "Außentemperatur der Sommer/Winter Umschaltung; -40.0 = aus",
+    "nl": "buitentemperatuur van de zomer/winter-omschakeling; -40.0 = uit",
+    "pl": "temperatura zewnętrzna przełączania lato / zima; -40.0 = wył.",
+    "it": "temperatura esterna della commutazione estate / inverno; -40.0 = spento"
    },
    "read": true,
    "passive": false,
@@ -355779,6 +355777,7 @@
    "evidence": [
     "settings-writes",
     "heating-modules-reads",
+    "changeover-off",
     "vendor-codes"
    ],
    "write": {
@@ -355798,7 +355797,7 @@
    "fields": [
     {
      "name": "value",
-     "type": "UIN",
+     "type": "SIN",
      "divisor": 10,
      "unit": "°C",
      "min": 8,
@@ -355811,7 +355810,8 @@
       "nl": "temperatuur",
       "pl": "temperatura",
       "it": "temperatura"
-     }
+     },
+     "off": -40.0
     }
    ]
   },
@@ -358090,12 +358090,12 @@
     "it": "Commutazione estate / inverno"
    },
    "description": {
-    "en": "outside temperature of the summer / winter changeover",
-    "fr": "température extérieure de commutation été/hiver",
-    "de": "Außentemperatur der Sommer/Winter Umschaltung",
-    "nl": "buitentemperatuur van de zomer/winter-omschakeling",
-    "pl": "temperatura zewnętrzna przełączania lato / zima",
-    "it": "temperatura esterna della commutazione estate / inverno"
+    "en": "outside temperature of the summer / winter changeover; -40.0 = off",
+    "fr": "température extérieure de commutation été/hiver ; -40.0 = arrêt",
+    "de": "Außentemperatur der Sommer/Winter Umschaltung; -40.0 = aus",
+    "nl": "buitentemperatuur van de zomer/winter-omschakeling; -40.0 = uit",
+    "pl": "temperatura zewnętrzna przełączania lato / zima; -40.0 = wył.",
+    "it": "temperatura esterna della commutazione estate / inverno; -40.0 = spento"
    },
    "read": true,
    "passive": false,
@@ -358104,6 +358104,7 @@
    "evidence": [
     "settings-writes",
     "heating-modules-reads",
+    "changeover-off",
     "vendor-codes"
    ],
    "write": {
@@ -358123,7 +358124,7 @@
    "fields": [
     {
      "name": "value",
-     "type": "UIN",
+     "type": "SIN",
      "divisor": 10,
      "unit": "°C",
      "min": 8,
@@ -358136,7 +358137,8 @@
       "nl": "temperatuur",
       "pl": "temperatura",
       "it": "temperatura"
-     }
+     },
+     "off": -40.0
     }
    ]
   },
@@ -360435,12 +360437,12 @@
     "it": "Commutazione estate / inverno"
    },
    "description": {
-    "en": "outside temperature of the summer / winter changeover",
-    "fr": "température extérieure de commutation été/hiver",
-    "de": "Außentemperatur der Sommer/Winter Umschaltung",
-    "nl": "buitentemperatuur van de zomer/winter-omschakeling",
-    "pl": "temperatura zewnętrzna przełączania lato / zima",
-    "it": "temperatura esterna della commutazione estate / inverno"
+    "en": "outside temperature of the summer / winter changeover; -40.0 = off",
+    "fr": "température extérieure de commutation été/hiver ; -40.0 = arrêt",
+    "de": "Außentemperatur der Sommer/Winter Umschaltung; -40.0 = aus",
+    "nl": "buitentemperatuur van de zomer/winter-omschakeling; -40.0 = uit",
+    "pl": "temperatura zewnętrzna przełączania lato / zima; -40.0 = wył.",
+    "it": "temperatura esterna della commutazione estate / inverno; -40.0 = spento"
    },
    "read": true,
    "passive": false,
@@ -360449,12 +360451,13 @@
    "evidence": [
     "settings-writes",
     "heating-modules-reads",
-    "larger-cascades"
+    "larger-cascades",
+    "changeover-off"
    ],
    "fields": [
     {
      "name": "value",
-     "type": "UIN",
+     "type": "SIN",
      "divisor": 10,
      "unit": "°C",
      "description": {
@@ -360464,7 +360467,8 @@
       "nl": "temperatuur",
       "pl": "temperatura",
       "it": "temperatura"
-     }
+     },
+     "off": -40.0
     }
    ]
   },
@@ -361897,12 +361901,12 @@
     "it": "Commutazione estate / inverno"
    },
    "description": {
-    "en": "outside temperature of the summer / winter changeover",
-    "fr": "température extérieure de commutation été/hiver",
-    "de": "Außentemperatur der Sommer/Winter Umschaltung",
-    "nl": "buitentemperatuur van de zomer/winter-omschakeling",
-    "pl": "temperatura zewnętrzna przełączania lato / zima",
-    "it": "temperatura esterna della commutazione estate / inverno"
+    "en": "outside temperature of the summer / winter changeover; -40.0 = off",
+    "fr": "température extérieure de commutation été/hiver ; -40.0 = arrêt",
+    "de": "Außentemperatur der Sommer/Winter Umschaltung; -40.0 = aus",
+    "nl": "buitentemperatuur van de zomer/winter-omschakeling; -40.0 = uit",
+    "pl": "temperatura zewnętrzna przełączania lato / zima; -40.0 = wył.",
+    "it": "temperatura esterna della commutazione estate / inverno; -40.0 = spento"
    },
    "read": true,
    "passive": false,
@@ -361911,12 +361915,13 @@
    "evidence": [
     "settings-writes",
     "heating-modules-reads",
-    "larger-cascades"
+    "larger-cascades",
+    "changeover-off"
    ],
    "fields": [
     {
      "name": "value",
-     "type": "UIN",
+     "type": "SIN",
      "divisor": 10,
      "unit": "°C",
      "description": {
@@ -361926,7 +361931,8 @@
       "nl": "temperatuur",
       "pl": "temperatura",
       "it": "temperatura"
-     }
+     },
+     "off": -40.0
     }
    ]
   },
@@ -363359,12 +363365,12 @@
     "it": "Commutazione estate / inverno"
    },
    "description": {
-    "en": "outside temperature of the summer / winter changeover",
-    "fr": "température extérieure de commutation été/hiver",
-    "de": "Außentemperatur der Sommer/Winter Umschaltung",
-    "nl": "buitentemperatuur van de zomer/winter-omschakeling",
-    "pl": "temperatura zewnętrzna przełączania lato / zima",
-    "it": "temperatura esterna della commutazione estate / inverno"
+    "en": "outside temperature of the summer / winter changeover; -40.0 = off",
+    "fr": "température extérieure de commutation été/hiver ; -40.0 = arrêt",
+    "de": "Außentemperatur der Sommer/Winter Umschaltung; -40.0 = aus",
+    "nl": "buitentemperatuur van de zomer/winter-omschakeling; -40.0 = uit",
+    "pl": "temperatura zewnętrzna przełączania lato / zima; -40.0 = wył.",
+    "it": "temperatura esterna della commutazione estate / inverno; -40.0 = spento"
    },
    "read": true,
    "passive": false,
@@ -363373,12 +363379,13 @@
    "evidence": [
     "settings-writes",
     "heating-modules-reads",
-    "larger-cascades"
+    "larger-cascades",
+    "changeover-off"
    ],
    "fields": [
     {
      "name": "value",
-     "type": "UIN",
+     "type": "SIN",
      "divisor": 10,
      "unit": "°C",
      "description": {
@@ -363388,7 +363395,8 @@
       "nl": "temperatuur",
       "pl": "temperatura",
       "it": "temperatura"
-     }
+     },
+     "off": -40.0
     }
    ]
   },
@@ -364821,12 +364829,12 @@
     "it": "Commutazione estate / inverno"
    },
    "description": {
-    "en": "outside temperature of the summer / winter changeover",
-    "fr": "température extérieure de commutation été/hiver",
-    "de": "Außentemperatur der Sommer/Winter Umschaltung",
-    "nl": "buitentemperatuur van de zomer/winter-omschakeling",
-    "pl": "temperatura zewnętrzna przełączania lato / zima",
-    "it": "temperatura esterna della commutazione estate / inverno"
+    "en": "outside temperature of the summer / winter changeover; -40.0 = off",
+    "fr": "température extérieure de commutation été/hiver ; -40.0 = arrêt",
+    "de": "Außentemperatur der Sommer/Winter Umschaltung; -40.0 = aus",
+    "nl": "buitentemperatuur van de zomer/winter-omschakeling; -40.0 = uit",
+    "pl": "temperatura zewnętrzna przełączania lato / zima; -40.0 = wył.",
+    "it": "temperatura esterna della commutazione estate / inverno; -40.0 = spento"
    },
    "read": true,
    "passive": false,
@@ -364835,12 +364843,13 @@
    "evidence": [
     "settings-writes",
     "heating-modules-reads",
-    "larger-cascades"
+    "larger-cascades",
+    "changeover-off"
    ],
    "fields": [
     {
      "name": "value",
-     "type": "UIN",
+     "type": "SIN",
      "divisor": 10,
      "unit": "°C",
      "description": {
@@ -364850,7 +364859,8 @@
       "nl": "temperatuur",
       "pl": "temperatura",
       "it": "temperatura"
-     }
+     },
+     "off": -40.0
     }
    ]
   },
@@ -366283,12 +366293,12 @@
     "it": "Commutazione estate / inverno"
    },
    "description": {
-    "en": "outside temperature of the summer / winter changeover",
-    "fr": "température extérieure de commutation été/hiver",
-    "de": "Außentemperatur der Sommer/Winter Umschaltung",
-    "nl": "buitentemperatuur van de zomer/winter-omschakeling",
-    "pl": "temperatura zewnętrzna przełączania lato / zima",
-    "it": "temperatura esterna della commutazione estate / inverno"
+    "en": "outside temperature of the summer / winter changeover; -40.0 = off",
+    "fr": "température extérieure de commutation été/hiver ; -40.0 = arrêt",
+    "de": "Außentemperatur der Sommer/Winter Umschaltung; -40.0 = aus",
+    "nl": "buitentemperatuur van de zomer/winter-omschakeling; -40.0 = uit",
+    "pl": "temperatura zewnętrzna przełączania lato / zima; -40.0 = wył.",
+    "it": "temperatura esterna della commutazione estate / inverno; -40.0 = spento"
    },
    "read": true,
    "passive": false,
@@ -366297,12 +366307,13 @@
    "evidence": [
     "settings-writes",
     "heating-modules-reads",
-    "larger-cascades"
+    "larger-cascades",
+    "changeover-off"
    ],
    "fields": [
     {
      "name": "value",
-     "type": "UIN",
+     "type": "SIN",
      "divisor": 10,
      "unit": "°C",
      "description": {
@@ -366312,7 +366323,8 @@
       "nl": "temperatuur",
       "pl": "temperatura",
       "it": "temperatura"
-     }
+     },
+     "off": -40.0
     }
    ]
   },
@@ -382370,12 +382382,12 @@
     "it": "Commutazione estate / inverno"
    },
    "description": {
-    "en": "outside temperature of the summer / winter changeover",
-    "fr": "température extérieure de commutation été/hiver",
-    "de": "Außentemperatur der Sommer/Winter Umschaltung",
-    "nl": "buitentemperatuur van de zomer/winter-omschakeling",
-    "pl": "temperatura zewnętrzna przełączania lato / zima",
-    "it": "temperatura esterna della commutazione estate / inverno"
+    "en": "outside temperature of the summer / winter changeover; -40.0 = off",
+    "fr": "température extérieure de commutation été/hiver ; -40.0 = arrêt",
+    "de": "Außentemperatur der Sommer/Winter Umschaltung; -40.0 = aus",
+    "nl": "buitentemperatuur van de zomer/winter-omschakeling; -40.0 = uit",
+    "pl": "temperatura zewnętrzna przełączania lato / zima; -40.0 = wył.",
+    "it": "temperatura esterna della commutazione estate / inverno; -40.0 = spento"
    },
    "read": true,
    "passive": false,
@@ -382384,6 +382396,7 @@
    "evidence": [
     "settings-writes",
     "room-units-reads",
+    "changeover-off",
     "vendor-codes"
    ],
    "write": {
@@ -382403,7 +382416,7 @@
    "fields": [
     {
      "name": "value",
-     "type": "UIN",
+     "type": "SIN",
      "divisor": 10,
      "unit": "°C",
      "min": 8,
@@ -382416,7 +382429,8 @@
       "nl": "temperatuur",
       "pl": "temperatura",
       "it": "temperatura"
-     }
+     },
+     "off": -40.0
     }
    ]
   },
@@ -387321,19 +387335,20 @@
     "it": "Commutazione estate / inverno"
    },
    "description": {
-    "en": "outside temperature of the summer / winter changeover; hypothesis, not established",
-    "fr": "température extérieure de commutation été/hiver ; hypothèse, non établie",
-    "de": "Außentemperatur der Sommer/Winter Umschaltung; Hypothese, nicht belegt",
-    "nl": "buitentemperatuur van de zomer/winter-omschakeling; hypothese, niet vastgesteld",
-    "pl": "temperatura zewnętrzna przełączania lato / zima; hipoteza, nieustalona",
-    "it": "temperatura esterna della commutazione estate / inverno; ipotesi, non accertata"
+    "en": "outside temperature of the summer / winter changeover; -40.0 = off; hypothesis, not established",
+    "fr": "température extérieure de commutation été/hiver ; -40.0 = arrêt ; hypothèse, non établie",
+    "de": "Außentemperatur der Sommer/Winter Umschaltung; -40.0 = aus; Hypothese, nicht belegt",
+    "nl": "buitentemperatuur van de zomer/winter-omschakeling; -40.0 = uit; hypothese, niet vastgesteld",
+    "pl": "temperatura zewnętrzna przełączania lato / zima; -40.0 = wył.; hipoteza, nieustalona",
+    "it": "temperatura esterna della commutazione estate / inverno; -40.0 = spento; ipotesi, non accertata"
    },
    "read": true,
    "passive": false,
    "poll": "on_demand",
    "poll_basis": "default",
    "evidence": [
-    "remote-control-registers"
+    "remote-control-registers",
+    "changeover-off"
    ],
    "status": "hypothesis",
    "level": "NOT_YET_CONFIRMED",
@@ -387389,12 +387404,9 @@
    "fields": [
     {
      "name": "value",
-     "type": "UIN",
+     "type": "SIN",
      "divisor": 10,
      "unit": "°C",
-     "min": 8,
-     "max": 30,
-     "step": 0.5,
      "description": {
       "en": "temperature",
       "fr": "température",
@@ -387402,7 +387414,8 @@
       "nl": "temperatuur",
       "pl": "temperatura",
       "it": "temperatura"
-     }
+     },
+     "off": -40.0
     }
    ]
   },
@@ -461720,7 +461733,6 @@
     "oil-series-vendor-table",
     "ha-discovery-pressure-names"
    ],
-   "renamed_from": "ob/SystemPressureMin",
    "fields": [
     {
      "name": "value",
@@ -478040,12 +478052,12 @@
     "it": "Commutazione estate / inverno"
    },
    "description": {
-    "en": "outside temperature of the summer / winter changeover",
-    "fr": "température extérieure de commutation été/hiver",
-    "de": "Außentemperatur der Sommer/Winter Umschaltung",
-    "nl": "buitentemperatuur van de zomer/winter-omschakeling",
-    "pl": "temperatura zewnętrzna przełączania lato / zima",
-    "it": "temperatura esterna della commutazione estate / inverno"
+    "en": "outside temperature of the summer / winter changeover; -40.0 = off",
+    "fr": "température extérieure de commutation été/hiver ; -40.0 = arrêt",
+    "de": "Außentemperatur der Sommer/Winter Umschaltung; -40.0 = aus",
+    "nl": "buitentemperatuur van de zomer/winter-omschakeling; -40.0 = uit",
+    "pl": "temperatura zewnętrzna przełączania lato / zima; -40.0 = wył.",
+    "it": "temperatura esterna della commutazione estate / inverno; -40.0 = spento"
    },
    "read": true,
    "passive": false,
@@ -478054,17 +478066,15 @@
    "evidence": [
     "settings-writes",
     "room-units-reads",
-    "wtc60-sw1200-third-party-log"
+    "wtc60-sw1200-third-party-log",
+    "changeover-off"
    ],
    "fields": [
     {
      "name": "value",
-     "type": "UIN",
+     "type": "SIN",
      "divisor": 10,
      "unit": "°C",
-     "min": 8,
-     "max": 30,
-     "step": 0.5,
      "description": {
       "en": "temperature",
       "fr": "température",
@@ -478072,7 +478082,8 @@
       "nl": "temperatuur",
       "pl": "temperatura",
       "it": "temperatura"
-     }
+     },
+     "off": -40.0
     }
    ]
   },
@@ -497384,12 +497395,12 @@
     "it": "Commutazione estate / inverno"
    },
    "description": {
-    "en": "outside temperature of the summer / winter changeover",
-    "fr": "température extérieure de commutation été/hiver",
-    "de": "Außentemperatur der Sommer/Winter Umschaltung",
-    "nl": "buitentemperatuur van de zomer/winter-omschakeling",
-    "pl": "temperatura zewnętrzna przełączania lato / zima",
-    "it": "temperatura esterna della commutazione estate / inverno"
+    "en": "outside temperature of the summer / winter changeover; -40.0 = off",
+    "fr": "température extérieure de commutation été/hiver ; -40.0 = arrêt",
+    "de": "Außentemperatur der Sommer/Winter Umschaltung; -40.0 = aus",
+    "nl": "buitentemperatuur van de zomer/winter-omschakeling; -40.0 = uit",
+    "pl": "temperatura zewnętrzna przełączania lato / zima; -40.0 = wył.",
+    "it": "temperatura esterna della commutazione estate / inverno; -40.0 = spento"
    },
    "read": true,
    "passive": false,
@@ -497398,6 +497409,7 @@
    "evidence": [
     "settings-writes",
     "room-units-reads",
+    "changeover-off",
     "vendor-codes"
    ],
    "write": {
@@ -497417,7 +497429,7 @@
    "fields": [
     {
      "name": "value",
-     "type": "UIN",
+     "type": "SIN",
      "divisor": 10,
      "unit": "°C",
      "min": 8,
@@ -497430,7 +497442,8 @@
       "nl": "temperatuur",
       "pl": "temperatura",
       "it": "temperatura"
-     }
+     },
+     "off": -40.0
     }
    ]
   },
@@ -570515,7 +570528,6 @@
     "oil-series-vendor-table",
     "ha-discovery-pressure-names"
    ],
-   "renamed_from": "ob/SystemPressureMin",
    "fields": [
     {
      "name": "value",
@@ -586835,12 +586847,12 @@
     "it": "Commutazione estate / inverno"
    },
    "description": {
-    "en": "outside temperature of the summer / winter changeover",
-    "fr": "température extérieure de commutation été/hiver",
-    "de": "Außentemperatur der Sommer/Winter Umschaltung",
-    "nl": "buitentemperatuur van de zomer/winter-omschakeling",
-    "pl": "temperatura zewnętrzna przełączania lato / zima",
-    "it": "temperatura esterna della commutazione estate / inverno"
+    "en": "outside temperature of the summer / winter changeover; -40.0 = off",
+    "fr": "température extérieure de commutation été/hiver ; -40.0 = arrêt",
+    "de": "Außentemperatur der Sommer/Winter Umschaltung; -40.0 = aus",
+    "nl": "buitentemperatuur van de zomer/winter-omschakeling; -40.0 = uit",
+    "pl": "temperatura zewnętrzna przełączania lato / zima; -40.0 = wył.",
+    "it": "temperatura esterna della commutazione estate / inverno; -40.0 = spento"
    },
    "read": true,
    "passive": false,
@@ -586849,17 +586861,15 @@
    "evidence": [
     "settings-writes",
     "room-units-reads",
-    "wtc60-sw1200-third-party-log"
+    "wtc60-sw1200-third-party-log",
+    "changeover-off"
    ],
    "fields": [
     {
      "name": "value",
-     "type": "UIN",
+     "type": "SIN",
      "divisor": 10,
      "unit": "°C",
-     "min": 8,
-     "max": 30,
-     "step": 0.5,
      "description": {
       "en": "temperature",
       "fr": "température",
@@ -586867,7 +586877,8 @@
       "nl": "temperatuur",
       "pl": "temperatura",
       "it": "temperatura"
-     }
+     },
+     "off": -40.0
     }
    ]
   },
