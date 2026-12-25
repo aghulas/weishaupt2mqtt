@@ -472,7 +472,7 @@ which point. A point is a parameter, or a field of a message of several values (
 | room unit *n* (`fs<n>`) | `heating_circuit_<n>`, `heating_circuit` | `RoomSetpointTemp` | `RoomNormalTemp` | `RoomTemp` | from its module when mapped: pump/open/close → `em<m>/HcMode#…` | `SupplyHCSetTemp`, `HeatDemandTemp`, `OutsideTemp` |
 | heating module *n* (`em<n>`) | `module_circuit_<n>`, `heating_circuit` | `SupplyHCSetTemp` | — | `SupplyHCTemp` | pump/open/close → `HcMode#pump`/`valveopening`/`valveclosing` | `HcMode` |
 | system manager (`em1`, its own circuit) | `manager_circuit`, `heating_circuit` | `em1/HcMode#supplyhcsettemp` | — | `em1/HcMode#supplyhctemp` | pump/open/close → `em1/HcMode#…` | `em1/HcMode` |
-| system manager (`ka`) | `cascade`, `cascade` | `HeatDemandTemp` | — | `DeCoupleTemp` | modulation → `ModulationStatus` | `Boiler<n>Status`, `Boiler<n>Power`, `ErrorStatus`, `OutsideTemp`, `bc<n>/SupplyTemp`, `bc<n>/ReturnTemp` of each gas boiler that answers (`bc1` to `bc4`), `Status` (definitions 3.0.0 and later) |
+| system manager (`ka`) | `cascade`, `cascade` | `HeatDemandTemp` | — | `DeCoupleTemp` | modulation → `ModulationStatus` | `Boiler<n>Status`, `Boiler<n>Power`, `ErrorStatus`, `OutsideTemp`, `SupplyTemp` and `ReturnTemp` of each boiler of the cascade that answers (`bc1` to `bc5`, `ob_2` to `ob_5`), `Status` (definitions 3.0.0 and later) |
 | system manager (`ka`) | `dhw`, `dhw` | `DHWSetValue` | `DHWSetpoint` | `DHWTemp` | pump → `Boiler<n>Status#dhwpump` (per boiler) | `Boiler<n>Status` |
 | boiler *n* (`bc<n>`) | `boiler_<n>`, `heat_generator` | `PowerDemand#heatdemandtemp` | — | `SupplyTemp` | modulation → `Operation#load` | `ReturnTemp`, `PowerDemand`, `Operation` |
 
@@ -507,6 +507,10 @@ which point. A point is a parameter, or a field of a message of several values (
   `heat_generator`, on the circuit that is there: measured value `/Status/supplytemp`, `Status` watched, no
   setpoint and no actuator until its `supplysettemp` and `load` are compared with a boiler's display. Nothing of
   it is written. No fault memory is read from these automats. `broadcast/KaStatus`, empty there, is no parameter.
+- **An automat of these two series at the place 2 to 5 of a cascade** (`ob_2`, `ga12_3`, definitions 4.7.0) is the
+  regulation `boiler_<n>` of its number, as a WTC-GB at that place. It has no status of its own: `ka/Boiler<n>Status`,
+  which the manager holds for the boilers 1 to 4, is watched; the measured value is `SupplyTemp` of a WTC-OB, the field
+  `supplytemp` of that status for a WTC-A. No setpoint and no actuator, as above. Nothing of it is written.
 - **A device of a type the bridge does not know** is described with its parameters and no regulation.
 - **Hot water is a loop of the manager**: the setpoint in force (`DHWSetValue`), the setpoint one changes
   (`DHWSetpoint`, user level), the sensor (`DHWTemp`), and the two programs the manager keeps on its own circuit

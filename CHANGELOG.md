@@ -4,6 +4,21 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.6.3 (unreleased)
+
+The bridge for the definitions 4.7.0. Writes and their guards do not change: nothing is written to a new circuit.
+
+- **New circuits, read only**: heating circuits 5 to 8 (`fs5` to `fs8`, at `3c`, `7c`, `fc` and `24`), a fifth boiler
+  (`bc5`, at `f8`), and the automats of the WTC-A and the WTC-OB at the places 2 to 5 of a cascade (`ga12_2` to
+  `ga12_5`, `ga315_2` to `ga315_5`, `ob_2` to `ob_5`). Each has its own topics, `weishaupt/<circuit>/…`.
+- **A heating module answering at the address of circuits 5 to 8** is told from a room unit as at `1c`: the bridge
+  reads and describes the eleven messages it has, publishes no week program for it, and names the circuit in
+  `module_circuits`.
+- **The third and the fourth boiler as the system manager reports them** (`ka/Boiler3Status`, `ka/Boiler3Power`,
+  `ka/Boiler4Status`, `ka/Boiler4Power`) are described only where a boiler answers at `38` or `78`.
+- **Regulation descriptor**: a WTC-OB or a WTC-A at the places 2 to 5 is the regulation `boiler_<n>`; several of them
+  would have shared one identifier. The cascade follows the flow and return temperatures of every boiler that answers.
+
 ## 0.6.2 (2026-12-24)
 
 The bridge for the definitions 4.5.0. The add-on that bundles both is 0.12.0. Writes and their guards do not change.

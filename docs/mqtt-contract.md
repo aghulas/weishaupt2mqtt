@@ -138,7 +138,8 @@ Published at startup and whenever any field changes (looked at after each readin
   not read; each minute the bridge asks ebusd again, and a circuit that becomes readable moves to
   `circuits` and is read in full at once (live values, settings, programs, fault memory).
 - `module_circuits` (from 0.6.2): circuits of `circuits` where a heating module answers at the room
-  unit's address (definitions 4.5.0: `fs4`, at `1c`). Such a circuit has a few messages only: the
+  unit's address (definitions 4.5.0: `fs4`, at `1c`; from 0.6.3 and the definitions 4.7.0 also `fs5` to `fs8`,
+  at `3c`, `7c`, `fc` and `24`). Such a circuit has a few messages only: the
   others are not in `bridge/metadata`, the descriptor or the state, and it has no program topic. A
   room unit there gives `[]`, and every message of the circuit.
 - `manager_status` (from 0.4.0): `true` where a system manager and a boiler automat with a status

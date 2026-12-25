@@ -492,12 +492,20 @@ def single_setting(message: Message) -> Field | None:
     return shown[0]
 
 
-# A heating module can answer at the room-unit address of its circuit (`1c`, circuit 4 of definitions 4.5.0). ebusd
-# then holds only these messages of the circuit's file: the others are under a condition on the scan answer, which
-# the metadata does not state. Circuit -> the names a module has.
-MODULE_ANSWERS: dict[str, frozenset[str]] = {"fs4": frozenset({
+# Messages ebusd holds only while its scan found an automat of the same make at another address (definitions 4.7.0): the
+# third and fourth boiler as the system manager reports them, the manager's demand to a boiler that can also run alone.
+# Without it they are neither described nor listed in the metadata published. Message -> that address.
+NEEDS_DEVICE_AT = {
+    **{f"ka/Boiler{n}{what}": address for n, address in ((3, "38"), (4, "78")) for what in ("Status", "Power")},
+    **{f"{circuit}/PowerDemand": "15" for circuit in ("ga12", "ga315", "ob")}}
+
+
+# A heating module can answer at the room-unit address of its circuit (`1c`, circuit 4 of definitions 4.5.0; `3c`,
+# `7c`, `fc` and `24`, circuits 5 to 8 of definitions 4.7.0). ebusd then holds only these messages of the circuit's
+# file: the others are under a condition on the scan answer, which the metadata does not state. Circuit -> the names a module has.
+MODULE_ANSWERS: dict[str, frozenset[str]] = dict.fromkeys((f"fs{n}" for n in range(4, 9)), frozenset({
     "PowerDemand", "SolarSetpointReduction", "SupplyHCSetTemp", "RoomSetpointTemp", "OperatingMode", "VersionMajor",
-    "RoomNormalTemp", "GradientCurve", "SummerWinterChangeOverTemp", "RoomSetbackTemp", "RoomFrostProtectionTemp"})}
+    "RoomNormalTemp", "GradientCurve", "SummerWinterChangeOverTemp", "RoomSetbackTemp", "RoomFrostProtectionTemp"}))
 
 
 def is_module(circuit: str, listed: Iterable[str]) -> bool:

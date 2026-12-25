@@ -33,6 +33,7 @@ from .guard import WriteGuard, WriteRefused
 from .model import (
     ACCEPTED_DEFINITIONS,
     MODULE_ANSWERS,
+    NEEDS_DEVICE_AT,
     Hypothesis,
     Message,
     Model,
@@ -397,7 +398,7 @@ class WeishauptEngine:
         paths to established values, at the ebusd level `service` the bridge is not given) is left out too: the bridge
         reads none of them. Every other part is the document's."""
         present = set(self.present_circuits)
-        unlisted = self.unlisted_hypotheses()
+        unlisted = self.unlisted_hypotheses() | self.without_their_device()
         messages: dict[str, Any] = {}
         for key, msg in self.raw_metadata.get("messages", {}).items():
             if msg.get("circuit") not in present or key in unlisted:
@@ -422,6 +423,11 @@ class WeishauptEngine:
         if not self.model.experimental:
             return set(self.model.hypotheses)
         return set(self.model.hypotheses) - set(self.hypotheses_listed)
+
+    def without_their_device(self) -> set[str]:
+        """The messages of `NEEDS_DEVICE_AT` ebusd does not hold here: nothing answers at the address they need."""
+        slaves = {a.address for a in self.info.addresses.values() if a.role == "slave"} if self.info else set()
+        return {key for key, address in NEEDS_DEVICE_AT.items() if address not in slaves}
 
     def _can_send(self, circuit: str) -> bool:
         """Whether a register write of this circuit can go out on this installation at all (`_telegram_for`): not
@@ -450,7 +456,7 @@ class WeishauptEngine:
             self.config,
             circuits=self.present_circuits,
             manager_status=self.manager_status,
-            left_out=self.unlisted_hypotheses(),
+            left_out=self.unlisted_hypotheses() | self.without_their_device(),
             specs=specs,
             programs=programs,
             max_per_hour=self.guard.max_per_hour,

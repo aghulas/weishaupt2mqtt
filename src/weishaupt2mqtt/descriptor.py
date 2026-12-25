@@ -139,9 +139,11 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
             actuators=(("modulation", "ka/ModulationStatus"),),  # the burner modulation the manager asks for (à valider)
             # `ka/Status`: the status the manager broadcasts (definitions 3.0.0 and later; before, `broadcast/KaStatus`)
             # `{b}`: each gas boiler of the metadata (type `boiler`: `bc1` to `bc4` from the definitions 3.3.0), in
-            # its order; a boiler that does not answer is left out with its values. The manager reports the status
-            # and the load of the first two only (`ka/Boiler1…`, `ka/Boiler2…`).
-            watch=("ka/Boiler1Status", "ka/Boiler1Power", "ka/Boiler2Status", "ka/Boiler2Power", "ka/ErrorStatus",
+            # its order, and each automat of another series at a further place (`ob_2`, definitions 4.7.0); a boiler that
+            # does not answer is left out with its values. The manager reports the status and the load of the first
+            # two (`ka/Boiler1…`, `ka/Boiler2…`), and of the third and the fourth from the definitions 4.7.0.
+            watch=("ka/Boiler1Status", "ka/Boiler1Power", "ka/Boiler2Status", "ka/Boiler2Power", "ka/Boiler3Status",
+                   "ka/Boiler3Power", "ka/Boiler4Status", "ka/Boiler4Power", "ka/ErrorStatus",
                    "ka/OutsideTemp", "{b}/SupplyTemp", "{b}/ReturnTemp", "ka/Status"),
             circuits=("ka",),
             menus=("process", "boilers", "cascade", "separator", "buffer"),
@@ -155,8 +157,8 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
             measured="ka/DHWTemp",  # sensor B3
             # The hot water pump is the field `dhwpump` of the status each boiler sends the manager (à valider:
             # that this bit is the cylinder loading pump).
-            actuators=(("pump", "ka/Boiler1Status#dhwpump"), ("pump", "ka/Boiler2Status#dhwpump")),
-            watch=("ka/Boiler1Status", "ka/Boiler2Status"),
+            actuators=tuple(("pump", f"ka/Boiler{n}Status#dhwpump") for n in range(1, 5)),
+            watch=tuple(f"ka/Boiler{n}Status" for n in range(1, 5)),
             circuits=("ka",),
             menus=("dhw",),
             names=("ka/DHWSetValue", "ka/DHWTemp"),
@@ -218,6 +220,14 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
         ),
     ),
 }
+# An automat of those two series at the place 2 to 5 of a cascade (definitions 4.7.0: `oil-boiler-2`, circuit `ob_2`) is
+# the boiler of that number. It has no status of its own: the manager reports it (`ka/Boiler<n>Status`). As for the
+# automat that runs alone, no setpoint and no actuator are taken until they are compared with a boiler's display.
+CASCADE_LOOPS: dict[str, Loop] = {
+    kind: replace(LOOPS[kind][0], id="boiler_{n}", label=LOOPS["boiler"][0].label,
+                  measured="{c}/SupplyTemp" if kind == "oil_boiler" else "ka/Boiler{n}Status#supplytemp",
+                  watch=("{c}/ReturnTemp", "{c}/PowerDemand", "ka/Boiler{n}Status"))
+    for kind in ("oil_boiler", "gas_boiler_a")}
 MEMBER_KINDS = ("live", "setting", "state")  # of a loop; counters and diagnostics belong to the device only
 
 
@@ -255,7 +265,10 @@ def loops_of(device: Device, modules: dict[str, str], present: set[str] | frozen
         return tuple(out)
 
     out = []
-    for loop in LOOPS.get(device.type, ()):
+    loops = LOOPS.get(device.type, ())
+    if number and device.type in CASCADE_LOOPS:
+        loops = (CASCADE_LOOPS[device.type],)
+    for loop in loops:
         watch = texts(per_boiler(loop.watch)) + (texts(loop.linked_watch) if words["m"] else ())
         actuators = roles(loop.actuators) + (roles(loop.linked_actuators) if words["m"] else ())
         out.append(replace(
@@ -269,10 +282,11 @@ def loops_of(device: Device, modules: dict[str, str], present: set[str] | frozen
 
 
 def boiler_circuits(model: Model) -> tuple[str, ...]:
-    """The circuits of the gas boilers of a cascade (devices of type `boiler`), in the order of the metadata: `bc1`
-    and `bc2`, and `bc3` and `bc4` from the definitions 3.3.0. Not the automats that run alone (`ob`, `ga12`,
-    `ga315`): no system manager follows them."""
-    return tuple(c.circuit for d in model.devices.values() if d.type == "boiler" for c in d.circuits)
+    """The circuits of the boilers of a cascade, in the order of the metadata: `bc1` and `bc2` (devices of type
+    `boiler`), `bc3` and `bc4` from the definitions 3.3.0, `bc5` and the automats of other series at the places 2 to 5
+    (`ob_2`, `ga12_2`) from 4.7.0. Not the automats that run alone (`ob`, `ga12`, `ga315`)."""
+    return tuple(c.circuit for d in model.devices.values()
+                 if d.type == "boiler" or d.type in CASCADE_LOOPS and re.search(r"\d+$", d.id) for c in d.circuits)
 
 
 def localized(label: dict[str, str], languages: tuple[str, ...]) -> dict[str, str]:
