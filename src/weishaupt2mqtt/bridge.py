@@ -220,14 +220,15 @@ class MqttBridge:
             await self.clean_retained(circuit)
 
     async def _poll_unread(self) -> None:
-        # What a full read had not reached when ebusd stopped answering, or could not read yet (nothing, as a rule): read
-        # now rather than at the next hourly pass, each circuit once ebusd holds its definitions again. Only what is
-        # missing, so that an ebusd that keeps going away is never asked for the same settings again and again.
+        # What a full read had not reached when ebusd stopped answering or the bus lost its signal, or could not read yet
+        # (nothing, as a rule): read now rather than at the next hourly pass, each circuit once ebusd holds its
+        # definitions again. Only what is missing, so that an ebusd that keeps going away is never asked for the same
+        # settings again and again.
         engine = self.engine
         circuits = await engine.unread_circuits()
         if not circuits:
             return
-        _LOGGER.info("Reading what ebusd's loss left unread: %s", circuits)
+        _LOGGER.info("Reading what a full read left unread: %s", circuits)
         try:
             for circuit in await engine.poll_messages(("on_demand",), circuits, unread=True):
                 await self.publish_circuit_state(circuit)
@@ -235,9 +236,12 @@ class MqttBridge:
                 await self.publish_program(circuit, program_id)
             for circuit in await engine.poll_faults(circuits, unread=True):
                 await self.publish_faults(circuit)
-        finally:
-            if engine.ebusd_reachable:  # done, or failed for another reason: not tried again before the hourly pass
+        except self.transport_errors:
+            raise
+        except Exception:
+            if engine.ebusd_reachable:  # failed for another reason: not tried again before the hourly pass
                 engine.unread = {key for key in engine.unread if key.split("/", 1)[0] not in circuits}
+            raise
 
     async def _sync_clock_periodic(self) -> None:
         entry = await self.engine.sync_clock(periodic=True)
@@ -301,7 +305,8 @@ class MqttBridge:
 
         engine.before_read = look_again
         try:
-            if self._due(config.poll_cyclic_interval) or not engine.ebusd_reachable or engine.boilers_due():
+            if self._due(config.poll_cyclic_interval) or not engine.ebusd_reachable or engine.signal_lost \
+                    or engine.boilers_due():
                 await step("devices", self._refresh_devices, always=True)
             await step("passive", self._poll_heard)
             await look_again()  # not done during the step before

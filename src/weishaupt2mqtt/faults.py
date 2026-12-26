@@ -52,17 +52,14 @@ def continuations(model: Model, group: Group) -> dict[str, list[Message]]:
     return out
 
 
-def history(model: Model, reading: Reading, group: Group, pointer: str | None) -> list[dict[str, Any]] | None:
-    """The entries of a fault memory, most recent first when the pointer was read; None while a slot is unread.
+def history(model: Model, reading: Reading, group: Group, pointer: str | None) -> list[dict[str, Any]]:
+    """The entries of a fault memory, most recent first when the pointer was read, without those of an unread slot.
     Each entry: slot, code (`F11`, `W12`), and the values the automat stored with it, those of the messages that
-    continue the entry included when they were read (an unread continuation leaves its values out, it does not
-    make the memory unread)."""
+    continue the entry included when they were read (an unread continuation leaves its values out)."""
     more = continuations(model, group)
     slots = []
     for key in group.members:
-        fields = _fields(model, reading, key)
-        if fields is None:
-            return None
+        fields = _fields(model, reading, key) or {}
         message = model.messages[key]
         value = number(fields.get("number"))
         entry: dict[str, Any] = {"slot": (message.position or {}).get("n")}
