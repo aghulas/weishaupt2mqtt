@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .model import Field, Message
-from .programs import _time
+from .programs import _time, slot_time
 
 
 def now_iso() -> str:
@@ -73,6 +73,8 @@ def decode_message(message: Message, raw_values: tuple[str, ...]) -> tuple[bool,
     if len(usable) == 1:
         f = usable[0]
         raw = raw_values[f.index] if f.index < len(raw_values) else ""
+        if message.name == "LegionellaStartTime":  # quarters of an hour since midnight: 0 is a time here too
+            raw = slot_time(raw.strip())
         return True, parse_scalar(f, raw)
 
     out: dict[str, Any] = {}

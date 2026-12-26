@@ -17,6 +17,8 @@ release. What a published version does differently from the contract is kept in
 - **A weekly program slot starting at 00:00** is read again. ebusd answers that time `-:-`, which the bridge took as
   unreadable: the range was missing from the published program, and a write of it could not be checked. A slot that
   starts and ends at the same time (`00:00-00:00`) has no length: it is left out of the program, as an unused one.
+- **A legionella start time of 00:00** (`LegionellaStartTime`) is published as `00:00`, no longer as `-:-`, which is how
+  ebusd answers it.
 
 ## 0.6.8 (2026-12-26)
 

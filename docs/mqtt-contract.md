@@ -551,6 +551,8 @@ are aggregated under `/program/<program_id>`, and raw fault slots, which are agg
 
   `absent` is checked first, then `absent_below`. With metadata that has no `absent_below`
   (before 3.0.2) such a value is published as the number.
+- `LegionellaStartTime` is a time as text (`"22:00"`). Up to 0.6.8 midnight was published as `"-:-"`, the answer of
+  ebusd; from 0.6.9 as `"00:00"`.
 - Multi-field message → nested JSON object keyed by field name (excluding `skip: true` and `IGN`
   fields).
 - Memory reads (`50 00`) with `firstbyte != 0` are discarded and never overwrite valid values.

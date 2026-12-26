@@ -104,7 +104,7 @@ def range_of_raw(raw: int) -> tuple[int, int] | None:
 
 def slot_time(text: str) -> str:
     """A time of a slot as ebusd answers it. TTQ keeps the byte 00 for "no value" and answers `-:-`; in a slot it
-    is an enabled midnight (a disabled one is 80)."""
+    is an enabled midnight (a disabled one is 80), and in `LegionellaStartTime` midnight as well."""
     return "00:00" if text == "-:-" else text
 
 

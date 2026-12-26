@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -15,7 +16,8 @@ from test_definitions_4_7_1 import METADATA_471, RAW_471
 from test_oil_boiler import _no_pause
 from weishaupt2mqtt.config import DEFAULT_METADATA_PATH, Config
 from weishaupt2mqtt.ebusd import EbusdError
-from weishaupt2mqtt.engine import WeishauptEngine
+from weishaupt2mqtt.engine import WeishauptEngine, decode_message
+from weishaupt2mqtt.model import Model
 
 
 class NoValue(unittest.IsolatedAsyncioTestCase):
@@ -55,6 +57,28 @@ class NoValue(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self._write("RoomSetbackTemp", 17.0), ("refused", "linked_unknown"))
         self.assertEqual(self.bus.writes, [])
         self.assertEqual(self.engine.guard.used_last_hour, 0)
+
+
+class LegionellaAtMidnight(unittest.IsolatedAsyncioTestCase):
+    """ebusd answers the byte 00 of a time `-:-`: midnight for the legionella start time, on each circuit that has it."""
+
+    async def test_it_is_published_as_a_time(self) -> None:
+        bus = FakeEbusdClient()
+        engine = WeishauptEngine(Config(), client=bus)  # type: ignore[arg-type]
+        await engine.start()
+        for answer, published in (("-:-", "00:00"), ("22:00", "22:00"), ("-", None)):
+            with self.subTest(answer=answer):
+                bus.values[("ka", "LegionellaStartTime")] = (answer,)
+                await engine.poll_messages(("on_demand",))
+                self.assertEqual(engine.states["ka"]["LegionellaStartTime"], published)
+
+    def test_no_other_time_is_changed(self) -> None:
+        messages = Model.load(METADATA_471).messages
+        self.assertEqual(decode_message(messages["fs1/LegionellaStartTime"], ("-:-",)), (True, "00:00"))
+        slot = decode_message(messages["fs1/HCProgram1Mon1"], ("-:-", "Enabled", "-:-", "Enabled"))[1]
+        self.assertEqual((slot["totime"], slot["fromtime"]), ("-:-", "-:-"))
+        other = replace(messages["fs1/LegionellaStartTime"], name="OtherTime")
+        self.assertEqual(decode_message(other, ("-:-",)), (True, "-:-"))
 
 
 class RefusedFirstByte(unittest.IsolatedAsyncioTestCase):
