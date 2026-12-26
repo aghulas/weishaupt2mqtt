@@ -526,7 +526,7 @@ class TestWeishaupt2Mqtt(unittest.IsolatedAsyncioTestCase):
         await bridge.publish_startup()
         good = engine.poll_programs
 
-        async def broken() -> list[tuple[str, str]]:
+        async def broken(circuits: list[str], unread: bool = False) -> list[tuple[str, str]]:
             raise AttributeError("no such thing")
 
         engine.poll_programs = broken  # type: ignore[method-assign]

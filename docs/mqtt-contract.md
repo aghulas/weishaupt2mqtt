@@ -144,6 +144,18 @@ Published at startup and whenever any field changes (looked at after each readin
   From 0.6.7 a circuit counts as held once ebusd lists a read line of it: `ka` waits for the file of the system manager.
   Its status broadcast alone, which ebusd holds from `broadcast.csv` as soon as the first device is loaded, made
   0.6.6 take it too early, with its settings missing and read only.
+- A full read cut short (from 0.6.7): when ebusd restarts or stops answering during a full read (the first one after a
+  start, that of a circuit just found, the hourly one of the settings, programs and fault memories), the bridge goes on
+  with what it had not read once ebusd answers again. The live values and what was published before stay meanwhile.
+  - Each circuit is read once ebusd holds its definitions again, looked at after each reading pass
+    (`poll_passive_interval`): after a restart of ebusd, when its scan has loaded the file of the device. An hourly
+    pass that comes before that, also after a restart the bridge did not notice, leaves the circuit for then.
+  - A value ebusd answered for is not asked for again; only the program or fault memory at which ebusd stopped is read
+    from its start again. An ebusd that keeps going away is thus never asked for everything again.
+  - A setting, program or fault memory at which ebusd stops answering three times is left out until the next hourly
+    pass, with a line in the log, and the rest is read.
+  - Up to 0.6.6 the settings, programs and fault memories not read yet were missing, or as old as before, until the
+    next hourly pass, and an hourly pass before ebusd had loaded its files again published the weekly programs as empty.
 - `boilers_without_definitions` (from 0.6.5): the boiler addresses (`08`, `18`, `38`, `78`, `f8`, in lower-case hex,
   sorted) that ebusd lists as slaves and holds no circuit of the definitions for, such as `["18"]`: another make, or
   an automat software the definitions have no file of. The bridge reads nothing there. A fault number of the system

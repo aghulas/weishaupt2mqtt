@@ -8,6 +8,7 @@ from typing import Any, Protocol
 
 from . import descriptor, metadata_parts
 from .config import Config
+from .ebusd import EbusdConnectionError
 from .engine import WeishauptEngine, _now_iso as _now
 
 _LOGGER = logging.getLogger(__name__)
@@ -176,14 +177,14 @@ class MqttBridge:
     async def _refresh_devices(self) -> None:
         engine = self.engine
         checksum, listed = engine.checksum_capability, list(engine.hypotheses_listed)
-        uncovered = engine.boilers_without_definitions
+        uncovered, reachable = engine.boilers_without_definitions, engine.ebusd_reachable
         new = await engine.refresh_devices()
         if new or engine.checksum_capability != checksum or engine.hypotheses_listed != listed:
             await self.publish_bridge_info()
             await self.publish_metadata()
             await self.publish_descriptor()
         self._first_read += [circuit for circuit in new if circuit not in self._first_read]
-        if engine.boilers_without_definitions != uncovered:
+        if engine.boilers_without_definitions != uncovered or engine.ebusd_reachable != reachable:
             await self.publish_health()  # now: a pass can be long
 
     async def _poll_programs(self, circuits: list[str] | None = None) -> None:
@@ -208,12 +209,35 @@ class MqttBridge:
         # A circuit ebusd became able to read (its scan succeeded late): read it in full now rather than at the
         # next hourly pass of the settings. What the pass already read comes from ebusd's cache.
         circuits, self._first_read = self._first_read, []
+        self.engine.begin_full_read(circuits)
+        # one ebusd has lost again meanwhile (it restarted) stays in `unread` (`_poll_unread`)
+        circuits = [circuit for circuit in await self.engine.unread_circuits() if circuit in circuits]
         await self._poll_states("cyclic", "on_demand", circuits=circuits)
         await self._poll_programs(circuits)
         await self._poll_faults(circuits)
         # a device there now can make a broadcast message of an earlier run's state superseded
         for circuit in list(self._retained):
             await self.clean_retained(circuit)
+
+    async def _poll_unread(self) -> None:
+        # What a full read had not reached when ebusd stopped answering, or could not read yet (nothing, as a rule): read
+        # now rather than at the next hourly pass, each circuit once ebusd holds its definitions again. Only what is
+        # missing, so that an ebusd that keeps going away is never asked for the same settings again and again.
+        engine = self.engine
+        circuits = await engine.unread_circuits()
+        if not circuits:
+            return
+        _LOGGER.info("Reading what ebusd's loss left unread: %s", circuits)
+        try:
+            for circuit in await engine.poll_messages(("on_demand",), circuits, unread=True):
+                await self.publish_circuit_state(circuit)
+            for circuit, program_id in await engine.poll_programs(circuits, unread=True):
+                await self.publish_program(circuit, program_id)
+            for circuit in await engine.poll_faults(circuits, unread=True):
+                await self.publish_faults(circuit)
+        finally:
+            if engine.ebusd_reachable:  # done, or failed for another reason: not tried again before the hourly pass
+                engine.unread = {key for key in engine.unread if key.split("/", 1)[0] not in circuits}
 
     async def _sync_clock_periodic(self) -> None:
         entry = await self.engine.sync_clock(periodic=True)
@@ -236,7 +260,10 @@ class MqttBridge:
                 raise
             except Exception as err:  # noqa: BLE001 - the reading loop must outlive any failure of a pass
                 _LOGGER.exception("Reading pass %d, step %s failed", self.tick, name)
-                errors.append(f"{name}: {type(err).__name__}: {err}")
+                # An ebusd that went away is `ebusd_unreachable` until it answers again. Kept as an error of the pass, it
+                # would hold the bridge offline to the end of the next one, minutes long when it reads what was left.
+                if engine.ebusd_reachable or not isinstance(err, EbusdConnectionError):
+                    errors.append(f"{name}: {type(err).__name__}: {err}")
 
         reader = asyncio.current_task()
         looking = False  # `look_again` is at work: its own reads only look for the boilers held back
@@ -280,15 +307,21 @@ class MqttBridge:
             await look_again()  # not done during the step before
             if self._due(config.poll_cyclic_interval):
                 await step("cyclic", lambda: self._poll_states("cyclic"))
-            if self._due(config.poll_program_interval):
-                await step("settings", lambda: self._poll_states("on_demand"))
-                await step("programs", self._poll_programs)
-                if self._due(config.poll_faults_interval) and engine.ebusd_reachable:
-                    self._first_read = []  # every present circuit has just been read in full
-            if self._due(config.poll_faults_interval):
-                await step("faults", self._poll_faults)
+            settings, memories = self._due(config.poll_program_interval), self._due(config.poll_faults_interval)
+            engine.begin_full_read(settings=settings, faults=memories)
+            # Only of the circuits ebusd can read now. It may have restarted, also unnoticed in the pause before this
+            # pass, and hold no definitions of the others until it has scanned them: they stay in `unread`.
+            circuits = await engine.unread_circuits() if (settings or memories) and engine.ebusd_reachable else []
+            if settings:
+                await step("settings", lambda: self._poll_states("on_demand", circuits=circuits))
+                await step("programs", lambda: self._poll_programs(circuits))
+                if memories and engine.ebusd_reachable:
+                    self._first_read = []  # every present circuit has just been read in full, or is in `unread`
+            if memories:
+                await step("faults", lambda: self._poll_faults(circuits))
             if self._first_read:
                 await step("first read", self._poll_first_read)
+            await step("unread", self._poll_unread)
             if engine.clock_due():
                 await step("clock", self._sync_clock_periodic)
         finally:

@@ -238,6 +238,8 @@ class EbusdClient:
                 while b"\n\n" not in buf:
                     chunk = await asyncio.wait_for(reader.read(65536), self.timeout)
                     if not chunk:
+                        if text.startswith("read "):  # ebusd went away while it read: an empty answer is no value
+                            raise ConnectionResetError("connection closed before the end of the answer")
                         break
                     buf += chunk
             except (OSError, TimeoutError) as err:
