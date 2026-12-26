@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import unittest
 from collections import Counter
+from typing import Any
 
 import test_ebusd_restart as restart
+from test_bridge import FakePublisher
+from weishaupt2mqtt.bridge import MqttBridge
+from weishaupt2mqtt.config import Config
 from weishaupt2mqtt.ebusd import EbusdError, EbusdInfo, EbusdNoSignal, EbusdNotFound
-from weishaupt2mqtt.engine import REFUSALS_AT_MOST
+from weishaupt2mqtt.engine import REFUSALS_AT_MOST, WeishauptEngine
 
 FAULTS = "weishaupt/bc1/faults"
 SLOT = "bc1/FaultHistorySlot"
@@ -225,7 +230,7 @@ class ARestartNotNoticed(LossCase):
 
     async def test_in_the_middle_of_the_settings(self) -> None:
         settings = [m.key for m in CutShort().full.messages.values()
-                    if m.circuit == "bc1" and restart.WeishauptEngine._is_setting(m)]
+                    if m.circuit == "bc1" and WeishauptEngine._is_setting(m)]
         await self._restarted_at(settings[1], ("15",))
 
     async def test_in_the_middle_of_the_fault_memory(self) -> None:
@@ -281,6 +286,109 @@ class ARestartNotNoticed(LossCase):
             bus.recorded[key] = bus.recorded[bus.full.groups["fs1/heating1"].members[2]]  # an unused slot
         await self._hourly(bus, bridge)
         self.assertEqual(pub.last("weishaupt/fs1/program/heating1")["days"], {str(day): [] for day in range(1, 8)})
+
+
+class ConnectionLost(Exception):
+    """What the MQTT client raises when its connection is gone."""
+
+
+class Broker(FakePublisher):
+    """Keeps the retained messages. The connection fails at the publication of a topic with `failing` in it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.retained: dict[str, Any] = {}
+        self.failing: str | None = None
+
+    async def publish(self, topic: str, payload: str, *, retain: bool = False, qos: int = 1) -> None:
+        if self.failing is not None and self.failing in topic:
+            raise ConnectionLost
+        await super().publish(topic, payload, retain=retain, qos=qos)
+        if retain:
+            self.retained[topic] = payload
+
+    def of_devices(self) -> dict[str, Any]:
+        return {topic: {k: v for k, v in json.loads(payload).items() if k != "_updated"}
+                for topic, payload in self.retained.items() if payload and "/bridge/" not in topic}
+
+
+class TheMqttConnectionLost(LossCase):
+    async def _connected(self, engine: WeishauptEngine, broker: Broker) -> MqttBridge:
+        """A new connection, as `run_forever` makes one: another bridge, the same engine."""
+        bridge = MqttBridge(engine.config, engine, broker)
+        bridge.transport_errors = (ConnectionLost,)
+        await bridge.publish_startup()
+        return bridge
+
+    async def _start(self) -> tuple[CutShort, WeishauptEngine, Broker, MqttBridge]:
+        bus = CutShort()
+        engine = WeishauptEngine(Config(metadata_path=restart.METADATA_47), client=bus)  # type: ignore[arg-type]
+        engine._monotonic = lambda: bus.now
+        await engine.start()
+        broker = Broker()
+        return bus, engine, broker, await self._connected(engine, broker)
+
+    async def test_while_a_change_is_published(self) -> None:
+        bus, _, broker, bridge = await self._start()
+        await self._passes(bus, bridge, 1)
+        whole = broker.of_devices()
+        for failing in ("/state", "fs1/state", "/program/", "fs1/program/heating3", "/faults"):
+            with self.subTest(failing=failing):
+                bus, engine, broker, bridge = await self._start()
+                broker.failing = failing
+                with self.assertRaises(ConnectionLost):
+                    await self._passes(bus, bridge, 1)
+                broker.failing = None
+                bridge = await self._connected(engine, broker)
+                await self._passes(bus, bridge, 2)
+                self.assertEqual(broker.of_devices(), whole)
+
+    async def test_a_changed_setting(self) -> None:
+        bus, engine, broker, bridge = await self._start()
+        await self._passes(bus, bridge, 1)
+        bus.cache.clear()
+        bus.recorded["fs1/RoomNormalTemp"] = ("23.5",)
+        broker.failing = "fs1/state"
+        with self.assertRaises(ConnectionLost):
+            await self._hourly(bus, bridge)
+        broker.failing = None
+        await self._connected(engine, broker)
+        self.assertEqual(broker.of_devices()["weishaupt/fs1/state"]["RoomNormalTemp"], 23.5)
+
+    async def test_while_it_is_read_again(self) -> None:
+        """In what a loss of ebusd had left unread."""
+        bus, engine, broker, bridge = await self._start()
+        await self._passes(bus, bridge, 1)
+        whole, reads = broker.of_devices(), len(bus.on_bus)
+        bus, engine, broker, bridge = await self._start()
+        bus.cut_after = reads // 2
+        await self._passes(bus, bridge, 1)
+        bus.restart(*restart.FILES)
+        broker.failing = "/program/"
+        with self.assertRaises(ConnectionLost):
+            await self._passes(bus, bridge, 2)
+        self.assertTrue(engine.unread)
+        broker.failing = None
+        await self._passes(bus, await self._connected(engine, broker), 3)
+        self.assertEqual(broker.of_devices(), whole)
+
+    async def test_a_broker_that_kept_nothing(self) -> None:
+        """Also what was handed to a connection already dead, which the client only notices later. ebusd is away: what
+        was read is published all the same."""
+        bus, engine, broker, bridge = await self._start()
+        await self._passes(bus, bridge, 1)
+        whole = broker.of_devices()
+        broker.retained.clear()
+        bus.down = True
+        await self._connected(engine, broker)
+        self.assertEqual(broker.of_devices(), whole)
+
+    async def test_the_start_publishes_no_value(self) -> None:
+        _, engine, broker, _ = await self._start()
+        self.assertEqual(broker.of_devices(), {})
+        engine.states["fs1"] = {"RoomNormalTemp": 21.0}  # a first reading cut short
+        await self._connected(engine, broker)
+        self.assertEqual(broker.of_devices(), {})
 
 
 if __name__ == "__main__":

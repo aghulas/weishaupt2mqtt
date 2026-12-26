@@ -66,6 +66,21 @@ class MqttBridge:
         await self.publish_health()
         await self.publish_metadata()
         await self.publish_descriptor()
+        await self._publish_read()
+
+    async def _publish_read(self) -> None:
+        """What the engine has read on an earlier connection (nothing at the start of the bridge). A state, program or
+        fault memory is published when it changes: one that changed while the connection failed, sent or not, would not
+        reach the broker before its next change, and a broker that restarted may have lost the retained ones."""
+        engine = self.engine
+        for circuit, state in list(engine.states.items()):
+            if "_updated" in state:  # else its first reading was cut short: published once it is read
+                await self.publish_circuit_state(circuit)
+        for circuit, programs in list(engine.programs_state.items()):
+            for program_id in list(programs):
+                await self.publish_program(circuit, program_id)
+        for circuit in list(engine.faults_state):
+            await self.publish_faults(circuit)
 
     def _fits(self, topic: str, payload: str) -> bool:
         """Whether `payload` is within `mqtt_max_payload`. A broker closes the connection of a client that sends a
