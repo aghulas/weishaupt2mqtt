@@ -198,7 +198,8 @@ Published at startup and whenever any field changes (looked at after each readin
 - `module_circuits` (from 0.6.2): circuits of `circuits` where a heating module answers at the room
   unit's address (definitions 4.5.0: `fs4`, at `1c`; from 0.6.3 and the definitions 4.7.0 also `fs5` to `fs8`,
   at `3c`, `7c`, `fc` and `24`). Such a circuit has a few messages only: the
-  others are not in `bridge/metadata`, the descriptor or the state, and it has no program topic. A
+  others are not in `bridge/metadata`, the descriptor or the state, and it has no program topic: from 0.6.9 the retained
+  ones of a room unit that was there before are cleared (an empty retained message), and its values leave the state. A
   room unit there gives `[]`, and every message of the circuit.
 - `manager_status` (from 0.4.0): `true` where a system manager and a boiler automat with a status
   of its own (WTC-OB, WTC-A 12.00 / 03.15) are both present and ebusd lists the manager's status

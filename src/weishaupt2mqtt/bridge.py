@@ -39,6 +39,7 @@ class MqttBridge:
         self._descriptor: str | None = None  # last `bridge/descriptor` published ("" when it was cleared)
         self._metadata: str | None = None  # last `bridge/metadata` published (the index of the parts)
         self._parts: dict[str, str] = {}  # the parts `bridge/metadata/<circuit>/<n>` published on this connection
+        self._cleared: set[tuple[str, str]] = set()  # weekly programs cleared (`_clear_module_programs`)
         self._stated: set[str] = set()  # circuits whose `<circuit>/state` was published on this connection
         # `<circuit>/state` retained by the broker from an earlier run, while this connection has not published it
         self._retained: dict[str, dict[str, Any]] = {}
@@ -63,10 +64,20 @@ class MqttBridge:
         self._parts = {}
         self._stated = set()
         self._retained = {}
+        self._cleared = set()
         await self.publish_health()
         await self.publish_metadata()
         await self.publish_descriptor()
+        await self._clear_module_programs()
         await self._publish_read()
+
+    async def _clear_module_programs(self) -> None:
+        """Clear the retained weekly programs of a room unit where a heating module answers now, also those of an earlier
+        run: once per connection, and again when a room unit was back meanwhile."""
+        gone = set(self.engine.programs_of_modules())
+        for circuit, program_id in sorted(gone - self._cleared):
+            await self.pub.publish(self.topic(f"{circuit}/program/{program_id}"), "", retain=True, qos=1)
+        self._cleared = gone
 
     async def _publish_read(self) -> None:
         """What the engine has read on an earlier connection (nothing at the start of the bridge). A state, program or
@@ -200,6 +211,7 @@ class MqttBridge:
             await self.publish_bridge_info()
             await self.publish_metadata()
             await self.publish_descriptor()
+            await self._clear_module_programs()
         self._first_read += [circuit for circuit in new if circuit not in self._first_read]
         if engine.boilers_without_definitions != uncovered or engine.ebusd_reachable != reachable:
             await self.publish_health()  # now: a pass can be long

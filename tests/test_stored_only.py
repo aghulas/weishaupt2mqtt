@@ -2,6 +2,7 @@
 installation only beside a system manager. The program topic and the descriptor say the same. No bus, no broker."""
 from __future__ import annotations
 
+import json
 import unittest
 from unittest import mock
 
@@ -115,6 +116,67 @@ class StoredOnly(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((engine.module_circuits, engine.programs_state.get("fs4")), (["fs4"], None))
         self._check(pub, True)
         self.assertIn("fs2/RoomNormalTemp", engine.specs)
+
+    def _retained(self, pub: FakePublisher) -> tuple[set[str], set[str]]:
+        """Of `fs4`: the weekly programs the broker holds, and the names of the state a module has not."""
+        programs = {t for t in pub.retained if t.startswith("weishaupt/fs4/program/")}
+        state = json.loads(pub.retained["weishaupt/fs4/state"])
+        return programs, {n for n in state if not n.startswith("_")} - MODULE_ANSWERS["fs4"]
+
+    async def test_what_the_room_unit_had_leaves_the_broker(self) -> None:
+        """Found between two passes, in the middle of a week, or in the middle of the live values."""
+        for during in (None, "HCProgram1Wed1", "OutsideTemp"):
+            with self.subTest(during=during):
+                bus = Ebusd48(RAW_48, {**ALONE, "1c": "1c.w.fs4"}, INSTALL)
+                pub, bridge = await self._bridge(bus)
+                engine = bridge.engine
+                self.assertTrue(all(self._retained(pub)))
+                held, read = bus._held, bus.read
+
+                def replaced() -> None:
+                    bus.read = read  # type: ignore[method-assign]
+                    bus._held = lambda c, name: held(c, name) and (  # type: ignore[method-assign]
+                        c != "fs4" or name in MODULE_ANSWERS["fs4"])
+                    bus.files["75"] = bus.files_here["75"] = "75.w.fs2"
+                    bus.circuits.add("fs2")
+
+                async def reading(circuit: str, name: str, max_age: int = 60) -> tuple[str, ...]:
+                    answer = await read(circuit, name, max_age)
+                    if (circuit, name) == ("fs4", during):
+                        replaced()
+                        await bridge._refresh_devices()  # as the pass does before its next read
+                    return answer
+
+                if during is None:
+                    replaced()
+                else:
+                    bus.read = reading  # type: ignore[method-assign]
+                    engine.begin_full_read(["fs4"])
+                    if during.startswith("HC"):
+                        engine.programs_state["fs4"]["heating1"]["days"] = {}  # so that the week read is another one
+                for _ in range(6):
+                    self.now += 15
+                    await bridge.poll_pass()
+                self.assertIs(bus.read, read)
+                self.assertEqual(engine.module_circuits, ["fs4"])
+                self.assertEqual(self._retained(pub), (set(), set()))
+                self.assertNotIn("fs4", engine.programs_state)
+                self.assertIn("RoomNormalTemp", pub.last("weishaupt/fs4/state"))
+
+    async def test_the_programs_an_earlier_run_left_are_cleared(self) -> None:
+        bus = Ebusd48(RAW_48, {**ALONE, "1c": "1c.w.fs4"}, INSTALL)
+        pub, bridge = await self._bridge(bus)
+        left = dict(pub.retained)
+        held = bus._held
+        bus._held = lambda c, name: held(c, name) and (  # type: ignore[method-assign]
+            c != "fs4" or name in MODULE_ANSWERS["fs4"])
+        engine = WeishauptEngine(bridge.config, client=bus)  # type: ignore[arg-type]
+        await engine.start()
+        pub = FakePublisher()
+        pub.retained = left
+        await MqttBridge(bridge.config, engine, pub).publish_startup()
+        self.assertEqual(self._retained(pub)[0], set())
+        self.assertIn("weishaupt/fs1/program/heating1", pub.retained)
 
 
 if __name__ == "__main__":

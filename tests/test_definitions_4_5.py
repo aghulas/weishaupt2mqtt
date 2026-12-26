@@ -94,7 +94,9 @@ class Definitions45(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({k for k in descriptor["parameters"] if k.startswith("fs4/")} - MODULE, set())
         self.assertFalse([p for p in descriptor["programs"] if p["id"].startswith("fs4/")])
         self.assertEqual(await engine.poll_programs(["fs4"]), [])
-        self.assertFalse([topic for topic, *_ in pub.messages if topic.startswith(f"{BASE}/fs4/program/")])
+        # only the clearing of what a room unit there may have left (0.6.9)
+        self.assertFalse([topic for topic, payload, _ in pub.messages
+                          if topic.startswith(f"{BASE}/fs4/program/") and payload])
         # the room units of the other circuits are as before
         self.assertIn("fs1/RoomTemp", engine.model.messages)
 

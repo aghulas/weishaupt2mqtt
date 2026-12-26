@@ -68,6 +68,7 @@ _LOGGER = logging.getLogger(__name__)
 # software 02.16 is a type of its own from 4.8.0, `gas_boiler_a_early`, circuit `ga216`).
 BOILER_TYPES = frozenset({"boiler", "oil_boiler", "gas_boiler_a", "gas_boiler_a_early"})
 BOILER_CIRCUITS = frozenset({"bc1", "bc2", "ob", "ga12", "ga315"})
+PROGRAM_FAMILIES = ("program", "dhw_program", "circ_program")  # of the groups that are weekly programs
 MANAGER_CIRCUIT = "ka"  # the system manager
 MANAGER_MAKER = "Kromschroeder"  # as ebusd names it in the scan of the device
 CLOCK_KEY = "broadcast/Datetime"
@@ -256,7 +257,7 @@ class WeishauptEngine:
         self._room_units = {c.circuit for d in self.model.devices.values() if d.type == "room" for c in d.circuits}
         self._groups_by_circuit: dict[str, dict[str, Any]] = {}
         for group in self.model.groups.values():
-            if group.family in ("program", "dhw_program", "circ_program"):
+            if group.family in PROGRAM_FAMILIES:
                 self._groups_by_circuit.setdefault(group.circuit, {})[group.id] = group
 
     async def _take_modules(self) -> None:
@@ -283,10 +284,22 @@ class WeishauptEngine:
         self._index()
         self.unread = {key for key in self.unread
                        if key in self.model.messages or key in self.model.groups or key.endswith("/faults")}
-        for circuit in modules:  # the weekly programs of the room unit that was there: the module has none
+        for circuit in modules:  # what the room unit that was there had, and the module has not
             for prog_id in self.programs_state.pop(circuit, {}):
                 self._unreported.discard(f"{circuit}/{prog_id}")
+            state = self.states.get(circuit, {})
+            gone = [name for name in state if not name.startswith("_") and f"{circuit}/{name}" not in self.model.messages]
+            for name in gone:
+                del state[name]
+            if gone:
+                self._unreported.add(circuit)
         _LOGGER.info("A heating module answers at the room unit address of %s: only what it has is read", modules)
+
+    def programs_of_modules(self) -> list[tuple[str, str]]:
+        """`(circuit, program)` of the weekly programs a room unit has where a heating module answers now: their topics may
+        still be retained."""
+        return [(group["circuit"], group["id"]) for group in self._full_metadata.get("groups") or ()
+                if group["circuit"] in self.module_circuits and group["family"] in PROGRAM_FAMILIES]
 
     async def start(self, *, wait_for_slaves: bool = False) -> None:
         """Query ebusd info, load definitions for present circuits, and probe write capability."""
@@ -923,6 +936,8 @@ class WeishauptEngine:
                     self._unreported.add(circuit)
             if unit is not None and "cyclic" in poll_classes and not self._unit_held(circuit, unit):
                 for name, decoded in unit.items():
+                    if f"{circuit}/{name}" not in self.model.messages:  # a module was found meanwhile in its place
+                        continue
                     if name not in circuit_state or circuit_state[name] != decoded:
                         circuit_state[name] = decoded
                         circuit_changed = True
@@ -1007,6 +1022,8 @@ class WeishauptEngine:
             # never had one), so that a bus timeout is not published as a schedule change
             return False
         if not held:  # nor is a program ebusd has no line of
+            return False
+        if prog_id not in self._groups_by_circuit.get(circuit, {}):  # a module was found meanwhile in place of the unit
             return False
         payload = {
             "circuit": circuit,
