@@ -8,7 +8,7 @@ release. What a published version does differently from the contract is kept in
 
 - **A device that no longer sends is named.** What the devices send by themselves (boiler status, heat demand, exchange with
   the heating modules) stayed published with its last values, however old, when a device went silent. `<circuit>/state` now
-  has `_silent`: the messages not received for more than 15 minutes, with the time of the last one. The load of a boiler,
+  has `_silent`: the messages not received for more than 15 minutes, with the time the bridge last saw one. The load of a boiler,
   sent only while heat is asked of it, is named with the status of that boiler. The values stay as
   they were; no name and no type changes. One more command to ebusd per pass, answered from its memory: nothing more on
   the bus.

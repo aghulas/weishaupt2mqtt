@@ -560,12 +560,13 @@ are aggregated under `/program/<program_id>`, and raw fault slots, which are agg
   A `refresh` of them meanwhile is answered `read_failed`.
 - Includes `"_updated"` (ISO-8601 timestamp of the last update).
 - From 0.6.9 `"_silent"`, on a circuit with messages the devices send by themselves (passive): the names of those not
-  received for more than 15 minutes, each with the time the bridge last saw one arrive (at the earliest the start of the
-  bridge). `{}` while all of them come. Their last values stay published: a client shows them as old. The devices send
-  them every 10 to 30 s. A boiler sends its load (`Boiler1Power` and so on) only while heat is asked of it: it is named
-  with the status of that boiler, never alone. The cause does not matter: a device switched off, or a bus without a
-  signal. After a restart of the bridge the 15 minutes start again. `broadcast/Datetime`, read once an hour, is not
-  concerned. Absent when ebusd does not give the time of receipt, and before 0.6.9: nothing is known then.
+  received for more than 15 minutes, each with the time the bridge last saw one arrive. That is at the earliest the start
+  of the bridge, or its first reading after a period without MQTT or without ebusd in which the device still sent one:
+  the message itself may be older, and the 15 minutes start again then. `{}` while all of them come. Their last values
+  stay published: a client shows them as old. The devices send them every 10 to 30 s. A boiler sends its load
+  (`Boiler1Power` and so on) only while heat is asked of it: it is named with the status of that boiler, never alone.
+  The cause does not matter: a device switched off, or a bus without a signal. `broadcast/Datetime`, read once an hour,
+  is not concerned. Absent when ebusd does not give the time of receipt, and before 0.6.9: nothing is known then.
 - From 0.6.9 `"_phase_fault"`: `{"Boiler1Status": 36}`, the messages whose operating phase is at the moment the number of a
   warning or a fault. A boiler puts it in place of the phase, with a bit that is the field `error` on a WTC-GB and is
   not published on a WTC-A (`Status` of `ga12` and `ga315`). Without that bit a number of 11 or more is a phase without a
