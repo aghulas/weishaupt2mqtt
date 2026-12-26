@@ -14,7 +14,11 @@ of a boiler, and when a device goes silent. The guards of the writes do not chan
     error before, and the value was missing or stayed the last one. A setting without a value is not written.
   - A holiday day or month that is not set is published as `0`. It cannot be written as `0`.
   - The gas boiler WTC-A with software 02.16 is read, as `ga216`: its user settings. Read only, like every boiler: the bridge
-    refuses any write to it, whatever the definitions or ebusd allow.
+    refuses any write to it, whatever the definitions or ebusd allow. **In Home Assistant**, update the integration
+    `ha-weishaupt` with the bridge if you have this boiler: 2.15.0 does not know it. It shows no device for it, and
+    beside another boiler (a WTC-GB, for example) it gives a fault number of the system manager or of a room unit the
+    meaning it has for the other boiler. That can be wrong: the numbers of this boiler differ. An integration with the
+    definitions 4.8.0 shows the number without a meaning.
   - WTC-A 03.15 and 12.00: `UserSettings` is published without the experimental reads (summer/winter changeover and room
     setpoints; the hot-water setpoint on 03.15, the flow setpoints on 12.00). On 03.15 the actual fan speed and the signal
     to the heating pump are too. Read only.

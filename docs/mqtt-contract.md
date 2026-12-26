@@ -235,6 +235,8 @@ nor describes those messages, and ebusd is not granted that level. They are neve
 The definitions 4.7.1 add the key `boiler_code_lists` to the fault numbers of the system manager and the room units: per
 type of boiler, the list of `vendor_code_lists` the number is read in. The bridge passes it on as it is; a client applies
 it to the boilers of `circuits` and to `boilers_without_definitions` (companion contract, "The list by type of boiler").
+A client that carries a metadata file of its own can find in `circuits` one its file does not have (`ga216` with a file
+before 4.8.0): it may be a boiler, and the client gives the number no meaning then.
 
 **In parts, from 0.5.1.** A broker closes the connection of a client that sends a packet over its
 limit (Mosquitto logs `oversize packet`). The document of the circuits present grew to 1.8 MB with
