@@ -4,7 +4,10 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where earlier versions differ from this contract".
 
-## Next (not released)
+## 0.6.9 (not released)
+
+The bridge for the definitions 4.8.0, and corrections of what it publishes after a failed read or write, after a new fault
+of a boiler, and when a device goes silent. The guards of the writes do not change.
 
 - **Definitions 4.8.0**, in the image too. Every allowed value is written with the same bytes as before.
   - A setting with a range that holds no value (a flow limit of a room unit, for example) is `null`. ebusd refused it as an
@@ -29,6 +32,19 @@ release. What a published version does differently from the contract is kept in
   although the device may have taken the new one. The bridge now reads the device again in the next passes, a few times at
   most, and publishes what it holds. It never sends the write again. For a weekly program the answer `error` also says how
   many slots were written (`slots_written`) and which one failed (`failed_slot`).
+- **A device that no longer sends is named.** What the devices send by themselves (boiler status, heat demand, exchange with
+  the heating modules) stayed published with its last values, however old, when a device went silent. `<circuit>/state` now
+  has `_silent`: the messages not received for more than 15 minutes, with the time the bridge last saw one. The load of a boiler,
+  sent only while heat is asked of it, is named with the status of that boiler. The values stay as
+  they were; no name and no type changes. One more command to ebusd per pass, answered from its memory: nothing more on
+  the bus.
+- **The number of a warning or a fault that a boiler sends in place of its operating phase** is named in `_phase_fault` of
+  `<circuit>/state`, also on the WTC-A, whose status had nothing else published that says so.
+- **A weekly program slot starting at 00:00** is read again. ebusd answers that time `-:-`, which the bridge took as
+  unreadable: the range was missing from the published program, and a write of it could not be checked. A slot that
+  starts and ends at the same time (`00:00-00:00`) has no length: it is left out of the program, as an unused one.
+- **A legionella start time of 00:00** (`LegionellaStartTime`) is published as `00:00`, no longer as `-:-`, which is how
+  ebusd answers it.
 - **`refresh` of a weekly program slot or of a fault memory entry** publishes the weekly program or the fault memory again.
   It put the raw slot into `<circuit>/state` instead. `refresh` of a value that a device sends by itself (the status of a
   boiler, for example) publishes what ebusd last heard, where it always failed.
@@ -47,19 +63,6 @@ release. What a published version does differently from the contract is kept in
 - **Texts corrected.** README: which settings are at the user level, the years of the holiday dates (writable from the
   definitions 3.9.0). Contract: the example of `ka/state`, the reason `program_limit` of a weekly program over the hourly
   limit, and what old versions did otherwise, no longer mixed with what is still so.
-- **A device that no longer sends is named.** What the devices send by themselves (boiler status, heat demand, exchange with
-  the heating modules) stayed published with its last values, however old, when a device went silent. `<circuit>/state` now
-  has `_silent`: the messages not received for more than 15 minutes, with the time the bridge last saw one. The load of a boiler,
-  sent only while heat is asked of it, is named with the status of that boiler. The values stay as
-  they were; no name and no type changes. One more command to ebusd per pass, answered from its memory: nothing more on
-  the bus.
-- **The number of a warning or a fault that a boiler sends in place of its operating phase** is named in `_phase_fault` of
-  `<circuit>/state`, also on the WTC-A, whose status had nothing else published that says so.
-- **A weekly program slot starting at 00:00** is read again. ebusd answers that time `-:-`, which the bridge took as
-  unreadable: the range was missing from the published program, and a write of it could not be checked. A slot that
-  starts and ends at the same time (`00:00-00:00`) has no length: it is left out of the program, as an unused one.
-- **A legionella start time of 00:00** (`LegionellaStartTime`) is published as `00:00`, no longer as `-:-`, which is how
-  ebusd answers it.
 
 ## 0.6.8 (2026-12-26)
 
