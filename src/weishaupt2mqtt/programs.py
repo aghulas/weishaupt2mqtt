@@ -7,8 +7,8 @@ checksum). Its two bytes, low first, are the end and the start of the slot: each
 (`evidence/room-units-programs.md` and `evidence/choice-date-program-writes.md` of the definitions).
 
 The text of a day is what the program sensors already show: `06:30-18:00, 19:00-21:00`, up to three ranges in
-quarters of an hour, `-` for none. A slot with only one of its two flags enabled is shown as unused, and is
-rewritten unused when its day is written.
+quarters of an hour, `-` for none. A slot with only one of its two flags enabled, or with an end equal to its start, is
+shown as unused, and is rewritten unused when its day is written.
 """
 from __future__ import annotations
 
@@ -94,9 +94,10 @@ def raws_of_day(ranges: list[tuple[int, int]]) -> list[int]:
 
 
 def range_of_raw(raw: int) -> tuple[int, int] | None:
-    """A slot as a range, None when unused (either flag disabled)."""
+    """A slot as a range, None when unused: either flag disabled, or an end equal to the start (`00 00`), a range of no
+    length, which `parse_day` refuses. An inverted range (22:00-00:00) is what the device holds, and is shown."""
     end, start = raw & 0xFF, raw >> 8
-    if end & 0x80 or start & 0x80:
+    if end & 0x80 or start & 0x80 or start == end:
         return None
     return (start, end)
 

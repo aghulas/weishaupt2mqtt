@@ -447,6 +447,22 @@ class TestWeishaupt2Mqtt(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((res["status"], res["slots_written"], res["slots_unchanged"]), ("unchanged", 0, 3))
         self.assertEqual(fake.writes, [])
 
+    async def test_program_slots_ending_at_the_byte_00(self) -> None:
+        # 00 00 is a slot of no length: not a range, and the day read can be sent back. 22:00 to 00 is what the device
+        # holds: shown as it is, not as 22:00-24:00 (byte 60), and refused when sent back
+        fake, pub, _, bridge = await self._make_bridge(writes_enabled=True)
+        fake.values[("fs1", "HCProgram1Mon2")] = ("-:-", "Enabled", "-:-", "Enabled")
+        fake.values[("fs1", "HCProgram1Tue1")] = ("-:-", "Enabled", "22:00", "Enabled")
+        fake.values[("fs1", "HCProgram1Wed1")] = ("24:00", "Enabled", "22:00", "Enabled")
+        await bridge.engine.poll_programs(["fs1"])
+        days = bridge.engine.programs_state["fs1"]["heating1"]["days"]
+        self.assertEqual([days[day] for day in "123"], [["06:30-18:00"], ["22:00-00:00"], ["22:00-24:00"]])
+        for day, status, reason in (("1", "ok", None), ("2", "refused", "bad_day_order")):
+            await bridge.handle_message("weishaupt/fs1/program/heating1/set", json.dumps({"days": {day: days[day]}}))
+            res = pub.last("weishaupt/fs1/result")
+            self.assertEqual((res["status"], res.get("reason")), (status, reason))
+        self.assertEqual(len(fake.writes), 1)  # the slot of no length, rewritten unused
+
     # ---- the write switches at start: the options decide, never kept across restarts ----------------------
 
     async def test_runtime_enable_does_not_survive_a_restart(self) -> None:

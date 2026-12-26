@@ -811,7 +811,9 @@ P34, `gastype` P11, `pumploadmax` % P43), `ga12/InstallerParameters3` (`loadmin`
 
 Weekly schedule aggregated from the 21 slot registers (3 slots × 7 days, `"1"` = Monday … `"7"` =
 Sunday). Each day is an ordered list of `"HH:MM-HH:MM"` intervals (quarter-hour steps; empty list
-means off all day).
+means off all day). An interval read from a device may have `start > end` (`"22:00-00:00"`): it is
+published as the device holds it, and refused when it is sent back on `/set`. A slot whose end is its
+start has no length and is left out (from 0.6.9). The end of the day is `24:00`.
 
 Example (`weishaupt/fs1/program/heating1`):
 
