@@ -425,7 +425,8 @@ Accepted keys (one or more per payload, optional `correlation_id`):
   (`writes_enabled`, `installer_writes_enabled`, `false` by default), whatever was sent here before.
 - `sync_clock` (`true`): broadcasts the date and time of the bridge's host at second `00` of the
   next minute, with the outside temperature of the clock master's last broadcast. Needs
-  `writes_enabled`, and counts as one write in the hourly budget. The result comes once the
+  `writes_enabled` only, without a confirmation, although the definitions class the clock as a *Heating
+  engineer level* setting, and counts as one write in the hourly budget. The result comes once the
   broadcast is out, up to a minute after the command; commands received meanwhile are handled
   after it. Nothing is sent, and the result is `refused`, when ebusd holds no broadcast of the
   clock master yet (`clock_unknown`), when ebusd's own address is not `31` (`source_not_own`),
@@ -556,8 +557,9 @@ Flat JSON object keyed by ebusd message name (excluding individual program slot 
 are aggregated under `/program/<program_id>`, and raw fault slots, which are aggregated under
 `/faults`):
 
-- Single-field message → scalar value (`number`, `string` for value lists, `boolean`, or `null`
-  when the sensor is absent / replacement value). Up to 0.6.4 the key was missing until a value had been read once
+- Single-field message → scalar value (`number`, `string` for value lists, or `null`
+  when the sensor is absent / replacement value). A value list is published by the ebusd name of the value
+  (`"BurnerInOperation"`), a state of one bit too (`"on"`, `"off"`): never as a boolean. Up to 0.6.4 the key was missing until a value had been read once
   since the bridge started.
 - `null` for a number the metadata marks as no value, on any field that carries the key:
   - `absent`: the value equals it, the number a device sends when the sensor is not fitted
@@ -571,7 +573,7 @@ are aggregated under `/program/<program_id>`, and raw fault slots, which are agg
   (before 3.0.2) such a value is published as the number.
 - `LegionellaStartTime` is a time as text (`"22:00"`). Up to 0.6.8 midnight was published as `"-:-"`, the answer of
   ebusd; from 0.6.9 as `"00:00"`.
-- Multi-field message → nested JSON object keyed by field name (excluding `skip: true` and `IGN`
+- Multi-field message → nested JSON object keyed by the field names of the definitions (excluding `skip: true` and `IGN`
   fields).
 - Memory reads (`50 00`) with `firstbyte != 0` are discarded and never overwrite valid values. From 0.6.9 the device is
   asked once more at once: ebusd would hold the discarded answer for an hour.
@@ -580,6 +582,10 @@ are aggregated under `/program/<program_id>`, and raw fault slots, which are agg
   outside temperature and answers none, or whose read of it fails, until it has answered one in two passes in a row.
   A `refresh` of them meanwhile is answered `read_failed`.
 - Includes `"_updated"` (ISO-8601 timestamp of the last update).
+- **How often it is read.** Live values: every 15 s for what ebusd hears, every 60 s for what it asks for. Settings and
+  counters: every hour. Weekly programs and the fault memory: from the devices once a day, the fault memory also
+  after a new fault (see its "Age"). A setting changed on a
+  controller itself therefore shows up to an hour later, two at worst; `refresh` reads it at once.
 - From 0.6.9 `"_silent"`, on a circuit with messages the devices send by themselves (passive): the names of those not
   received for more than 15 minutes, each with the time the bridge last saw one arrive. That is at the earliest the start
   of the bridge, or its first reading after a period without MQTT or without ebusd in which the device still sent one:
@@ -611,7 +617,7 @@ are aggregated under `/program/<program_id>`, and raw fault slots, which are agg
 - Keys and field names are those of the metadata the bridge reads. A message or a field a release
   renamed (`renamed_from`) is published under its name of now only.
 
-Example (`weishaupt/ka/state`):
+Example (`weishaupt/ka/state`, some of its values):
 
 ```json
 {
@@ -620,11 +626,11 @@ Example (`weishaupt/ka/state`):
   "DHWSetpoint": 55.0,
   "BlockingTime": 5,
   "Boiler1Status": {
-    "phase": "BurnerInOperation",
-    "flame": true,
+    "operatingphase": "BurnerInOperation",
+    "flame": "on",
+    "error": "off",
     "load": 42,
-    "supplytemp": 61.5,
-    "error": 0
+    "supplytemp": 61.5
   },
   "_updated": "2026-11-24T16:30:05+01:00"
 }
@@ -1006,6 +1012,9 @@ cascade and legionella parameters) **with**
 }
 ```
 
+- `SwitchOnRuntime` of the room units is in minutes from the definitions 2.0.0 (0 to 240, step 15), in `state`, `result` and
+  the command: `45` sets register value 3. Up to 1.6.0 it was the raw number, 0 to 10: a client reads `step` and `max` from
+  the metadata or the `confirmation_required` result.
 - If `installer_writes_enabled` is `false`, nothing is sent (`status: "refused",
   reason: "installer_writes_disabled"`).
 - If `"confirm": true` is omitted, nothing is sent and `result` returns
@@ -1056,7 +1065,8 @@ left untouched.
 2. Read the current slots of the listed days from the device (`read -f`).
 3. Compute the minimal diff (only slots whose raw bytes actually change).
 4. Check upfront that the number of changed slots fits in the remaining hourly write budget; if
-   not, write **nothing** and return `status: "refused", reason: "rate_limit"`.
+   not, write **nothing** and return `status: "refused", reason: "program_limit"` (`rate_limit` when a
+   single slot was to be written).
 5. Write each changed slot, read back, republish `<circuit>/program/<program_id>`, and publish
    `<circuit>/result` (with `slots_written`, `slots_unchanged`) and `bridge/journal`. The first slot that
    is not confirmed ends it: `not_taken`, or `error` when ebusd or the bus failed, with `failed_slot`, the
@@ -1065,7 +1075,7 @@ left untouched.
 
 ### Result: `weishaupt/<circuit>/result` (non-retained)
 
-Published for every command received on `/set` or `/program/<program_id>/set`:
+Published for every command received on `/set`, `/installer/set` or `/program/<program_id>/set`:
 
 ```json
 {
@@ -1090,9 +1100,16 @@ Standard `status` values:
 | `ok` | Written on the bus and verified by read-back |
 | `unchanged` | Device already held the requested value; nothing sent |
 | `confirmation_required` | Regulation setting sent without `"confirm": true`; nothing sent |
-| `refused` | Blocked by a guard before any bus write (`writes_disabled`, `installer_writes_disabled`, `installer_topic_required`, `wrong_level_topic`, `read_only`, `shared_with`, `out_of_range`, `linked_bound`, `invalid_step`, `rate_limit`, `stock_ebusd_not_allowed`, `invalid_payload`) |
+| `refused` | Blocked by a guard before any bus write (`writes_disabled`, `installer_writes_disabled`, `installer_topic_required`, `wrong_level_topic`, `read_only`, `shared_with`, `out_of_range`, `linked_bound`, `invalid_step`, `rate_limit`, `program_limit`, `stock_ebusd_not_allowed`, `invalid_payload`, and those below) |
 | `not_taken` | Sent and acknowledged on the bus, but read-back returned a different value |
 | `error` | Bus/ebusd error (no signal, timeout, connection lost): the write may have reached the device, see `bridge/journal`; or an error inside the bridge while it handled the command (`reason: "internal_error"`, logged by the bridge) |
+
+Other reasons of `refused`: `register_interval` (the same register written less than 10 s ago), `read_failed` (the setting
+or slot could not be read before the write), `linked_unknown`, `source_not_own`, `capability_unknown`, `not_writable`,
+`clock_unknown`, `clock_late`, and the `bad_day_…` family for a malformed day of a program. A message name the bridge does
+not know is refused as `read_only`.
+
+A payload that is not a JSON object gets a short result without `timestamp`, `circuit` or `target`.
 
 ---
 
@@ -1113,41 +1130,17 @@ Standard `status` values:
 
 ---
 
-## Where 0.1.4 differs from this contract
+## Where earlier versions differ from this contract
 
-Found by reading the code and by running it without a bus (2026-11-27). The text above is the
-intended interface; until one side is changed, clients should expect the following.
+What each version did otherwise, with the version that corrected it. The text above is the interface of the present one.
 
-- **`bridge/metadata`** is the whole metadata document, not filtered to the devices present, with
-  one field added to each message: `"mqtt_level"` (`user`, `installer` or `readonly`). The devices
-  present are `"circuits"` in `bridge/info`; there is no `present_circuits`. **From 0.4.2** its
-  `messages` and `groups` are those of the circuits present (`circuits` of `bridge/info`), as above,
-  in compact JSON, published again when a circuit appears; every other part (`devices`, `menus`…) is
-  the whole document's. The whole document of the definitions 3.3.0 is over 2 MB, the default
-  packet limit of a Mosquitto 2.1 broker, which closes the connection of a client that publishes
-  more.
-- **Clock.** The date and time broadcast is written from the *End user level* switch
-  (`writes_enabled`) and without a confirmation, although the definitions class it as a
-  *Heating engineer level* setting. This version's broadcast was tested without a bus only.
-- **`<circuit>/result`** is also published for `/installer/set`. A payload that is not a JSON
-  object gets a short result without `timestamp`, `circuit` or `target`.
-- **Refusal reasons** in use beyond the list above: `program_limit` (a program whose changed slots
-  do not fit the remaining hourly budget; `rate_limit` is the answer for a single setting),
-  `register_interval` (the same register written less than 10 s ago), `read_failed`,
-  `linked_unknown`, `source_not_own`, `capability_unknown`, `not_writable`, `clock_unknown`,
-  `clock_late`, and the `bad_day_…` family for a malformed day of a program. A message name the
-  bridge does not know is refused as `read_only`. `not_refreshed` of `refresh` uses
-  `invalid_payload`, `unknown_message` (a message name the metadata does not know: `refresh`
-  refuses nothing else, so `read_only` would mislead) and `read_failed`.
-- **Units of `SwitchOnRuntime` (definitions 2.0.0).** `fs1`/`fs2`/`fs3` `SwitchOnRuntime` is in
-  minutes (`UIN`, divisor `-15`, 0 to 240, step 15) in `state`, `result` (`before`, `after`, `min`,
-  `max`) and `/set`: `45` sets register value 3. With definitions up to 1.6.0 the same field was
-  the raw number (0 to 10), so a client must read `step`/`max` from the metadata or the
-  `confirmation_required` result rather than assume a range.
-- **Polling.** Live values: every 15 s for what ebusd hears, every 60 s for what it asks for.
-  Settings and counters: every hour. Programs and the fault memory: from the devices once a day.
-  A setting changed on a controller itself therefore shows up to an hour later; `refresh` reads
-  it at once.
+### Where 0.4.1 and before differ from this contract
+
+Corrected in 0.4.2.
+
+- **`bridge/metadata`** is the whole metadata document, not that of the circuits present. The document of the definitions
+  3.3.0 is over 2 MB, the default packet limit of a Mosquitto 2.1 broker, which closes the connection of a client that
+  publishes more.
 
 ### Where 0.4.0 and before differ from this contract
 
@@ -1202,22 +1195,11 @@ Found on the bus of the test installation (2026-12-03). Corrected in 0.1.12.
   pass, which reads every setting, program and fault memory (up to a quarter of an hour on a noisy
   bus), a circuit ebusd becomes able to read stays in `circuits_waiting` until the pass ends.
 
-### Where 0.1.9 differs from this contract
-
-Found while the regulation descriptor was extended to the boilers (2026-12-01), on a simulated bus.
-Not corrected in 0.1.9: the payload of a state topic would change.
-
-- **`<circuit>/state` of `ka`, `bc1`, `bc2`, `broadcast`:** the fields of a status are published
-  by the ebusd name of their value (`"flame": "on"`, `"operatingphase": "BurnerInOperation"`), not
-  as booleans, and by the field names of the definitions (`operatingphase`, not `phase`).
-- **Regulation descriptor and ordered fault history: run on a simulated bus only.** Nothing of
-  `bridge/descriptor`, of the order of `<circuit>/faults` or of its counts was checked on a real bus
-  in this version.
+### Where 0.1.5 and before differ from this contract
 
 Up to 0.1.5 (the versions 0.1.6 to 0.1.8 of the Home Assistant add-on carry the bridge 0.1.5 with
 later definitions): no `bridge/descriptor` and no option `room_unit_modules`; `<circuit>/faults`
-gave its history in slot order and `null` for every count (see that topic); the `state` difference
-above was the same.
+gave its history in slot order and `null` for every count (see that topic).
 
 Up to 0.1.3: `bridge/state` only followed the connection to the broker, `bridge/info` was not
 republished when `bus_signal` changed and had no `health`, `sync_clock` failed inside the bridge,

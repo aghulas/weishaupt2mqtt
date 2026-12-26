@@ -312,15 +312,17 @@ Nothing is written unless a command arrives on a `set` topic **and** the matchin
 
 | Level | Settings | Topic | Needs |
 |---|---|---|---|
-| 1, user | room normal and setback temperature, hot-water setpoint (15 settings), weekly programs | `weishaupt/<circuit>/set`, `weishaupt/<circuit>/program/<id>/set` | `writes_enabled` |
-| 2, installer | every other writable setting of the system manager, heating modules and room units (heating curve, flow limits, holiday dates, legionella, cascade…) | `weishaupt/<circuit>/installer/set` | `writes_enabled` and `installer_writes_enabled`, and `"confirm": true` in the payload |
+| 1, user | room temperatures (normal, setback, frost protection), slope, summer/winter changeover, holiday settings, hot-water setpoint of the room units (46 settings with the definitions 4.8.0), weekly programs | `weishaupt/<circuit>/set`, `weishaupt/<circuit>/program/<id>/set` | `writes_enabled` |
+| 2, installer | every other writable setting of the system manager, heating modules and room units (flow limits, control variation, legionella, cascade…: 41 settings) | `weishaupt/<circuit>/installer/set` | `writes_enabled` and `installer_writes_enabled`, and `"confirm": true` in the payload |
 | boilers | `bc1` to `bc5`, `ob`, `ga12`, `ga315`, `ga306`, `ga216`, and the automats at places 2 to 5 (`ob_2`, `ga12_3`…) | none | read only, always |
 
 The field `"mqtt_level"` of each message in `bridge/metadata` says `user`, `installer` or
-`readonly`. Six room-unit settings without an established range (`HolidayStartYear` and
-`HolidayEndYear` of `fs1`–`fs3`, named `HolidayStartThird` and `HolidayEndThird` up to the
-definitions 2.x) stay read only. `ControlVariation` of the room units was among them up to 2.x;
-from the definitions 3.0.0 it is a value list, written by name at the installer level:
+`readonly`. With definitions before 4.0.0 fewer settings are at the user level (room normal and setback
+temperature, hot-water setpoint). The years of the holiday dates (`HolidayStartYear`, `HolidayEndYear`)
+are writable from the definitions 3.9.0; before, they had no established range and were read only. The
+holiday dates of room unit 2 are those of room unit 1, and are written on `fs1`.
+`ControlVariation` of the room units is a value list from the definitions 3.0.0, written by name at the
+installer level:
 
 ```bash
 mosquitto_pub -h <broker-address> -q 1 -t weishaupt/fs1/installer/set -m '{"ControlVariation": "OutsideAndRoom", "confirm": true}'
@@ -631,7 +633,8 @@ automat's names, so its operating phases would be published under the wrong name
   Up to 0.1.5 the memory came in slot order and every count was `null`.
 - **Health follows ebusd's word.** `bridge/state` turns `offline` when ebusd says it has no
   signal, about a minute after ebusd noticed. A device that stops answering while the bus is up
-  does not change it: its values simply stop moving (`"_updated"`).
+  does not change it. From 0.6.9 `"_silent"` in `<circuit>/state` names the values a device sends by itself
+  and has not sent for more than 15 minutes; the values the bridge asks for simply stop moving (`"_updated"`).
 - **Settings are read once an hour** (every 5 minutes up to 0.1.3, by mistake): a change made on a
   controller shows late unless you ask for a `refresh`.
 - **USB adapters not tried on a bus.** The add-on 0.5.0 passes the serial devices to the

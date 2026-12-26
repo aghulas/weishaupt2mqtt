@@ -2,7 +2,7 @@
 
 Release history of the bridge `weishaupt2mqtt`. The text of a version is also the notice of its GitHub
 release. What a published version does differently from the contract is kept in
-[docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
+[docs/mqtt-contract.md](docs/mqtt-contract.md), "Where earlier versions differ from this contract".
 
 ## Next (not released)
 
@@ -44,6 +44,9 @@ release. What a published version does differently from the contract is kept in
   whose answer was wrong were missing, or as old as before, until the next hourly pass.
 - **The regulations of `bridge/descriptor` have Italian and Polish names** ("Circuito di riscaldamento 1", "Obieg grzewczy
   1"), with the words of the definitions. They were in English in these two languages.
+- **Texts corrected.** README: which settings are at the user level, the years of the holiday dates (writable from the
+  definitions 3.9.0). Contract: the example of `ka/state`, the reason `program_limit` of a weekly program over the hourly
+  limit, and what old versions did otherwise, no longer mixed with what is still so.
 - **A device that no longer sends is named.** What the devices send by themselves (boiler status, heat demand, exchange with
   the heating modules) stayed published with its last values, however old, when a device went silent. `<circuit>/state` now
   has `_silent`: the messages not received for more than 15 minutes, with the time the bridge last saw one. The load of a boiler,
