@@ -178,6 +178,8 @@ class WeishauptEngine:
         # ebusd lists `ka/Status` next to an automat with a status of its own (definitions 3.2.0 and later): the
         # manager's broadcast is decoded as the manager's status, the automat's stays empty (`Model.superseded`)
         self.manager_status = False
+        # maker of the device at the manager's address in the last scan of it, None before the first (`system_manager`)
+        self._maker_at_15: str | None = None
         self.own_address: str | None = None
         self.checksum_capability: str = "unknown"
         self.specs: dict[str, WriteSpec] = {}
@@ -337,6 +339,9 @@ class WeishauptEngine:
         """Add to `present_circuits` and `_new_circuits` the listed circuits ebusd can now read; update
         `waiting_circuits` and `boilers_without_definitions`."""
         assert self.info is not None
+        at_15 = self.info.slave(self.model.address_of(MANAGER_CIRCUIT) or "")
+        if at_15 is not None and at_15.scanned:
+            self._maker_at_15 = at_15.manufacturer or ""
         listed = discovery.listed_circuits(self.model, self.info)
         for circuit in listed:
             if circuit not in self.present_circuits and (
@@ -1045,13 +1050,13 @@ class WeishauptEngine:
     def system_manager(self) -> bool:
         """Whether a system manager is on the bus, its file loaded or not yet. Not whether something answers at its address,
         15: the solar controller WRSol does too. With a software the definitions have no file of, that one leaves every
-        circuit of the address waiting: once ebusd has scanned the device, its maker counts."""
+        circuit of the address waiting: once ebusd has scanned the device, its maker counts, also while ebusd scans it
+        again after a restart."""
         if MANAGER_CIRCUIT in self.present_circuits:
             return True
-        if MANAGER_CIRCUIT not in self.waiting_circuits or self.info is None:
+        if MANAGER_CIRCUIT not in self.waiting_circuits:
             return False
-        device = self.info.slave(self.model.address_of(MANAGER_CIRCUIT) or "")
-        return device is None or not device.scanned or device.manufacturer == MANAGER_MAKER
+        return self._maker_at_15 in (None, MANAGER_MAKER)
 
     def stored_only(self, group: Group) -> bool:
         """Whether a weekly program is kept by the device and not followed by the installation: the hot water and

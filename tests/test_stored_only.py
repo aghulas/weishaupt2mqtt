@@ -95,6 +95,21 @@ class StoredOnly(unittest.IsolatedAsyncioTestCase):
             await bridge.poll_pass()
         self.assertIn("ka", pub.last("weishaupt/bridge/info")["circuits_waiting"])
         self._check(pub, False)
+        # ebusd restarts, and has not scanned it again yet
+        scanned, solar, sent = solar, BusAddress("15", "slave"), len(pub.messages)
+        for device in (solar, scanned):
+            solar = device
+            for _ in range(5):
+                self.now += 15
+                await bridge.poll_pass()
+            self._check(pub, False)
+        self.assertNotIn("weishaupt/bridge/descriptor", {topic for topic, _, _ in pub.messages[sent:]})
+        # a system manager in its place counts from its scan on
+        solar = BusAddress("15", "slave", manufacturer="Kromschroeder", ident="W", software="1101", hardware="0201")
+        for _ in range(5):
+            self.now += 15
+            await bridge.poll_pass()
+        self._check(pub, True)
 
     async def test_a_heating_module_in_place_of_a_room_unit(self) -> None:
         """The programs of the unit go with it, and a device found later is taken as any other."""

@@ -384,7 +384,7 @@ slots are open. These are the hot water and circulation programs of a room unit 
 `stored_only: false` and belong to the room unit's heating circuit: such a unit can handle the hot water itself. From
 0.6.9 the descriptor and the program topic say the same, and both follow a system manager found later. A manager counts
 from when ebusd lists its address, 15. A solar controller WRSol answers there too: it does not count once ebusd has
-scanned it, also when the definitions have no file for its software and `ka` stays in `circuits_waiting`.
+scanned it once, also when the definitions have no file for its software and `ka` stays in `circuits_waiting`.
 Up to 0.6.8 the program topic always said `false`, and the descriptor `true` even without a manager.
 `stored_only` of the groups in `bridge/metadata` is that of the definitions, which do not make the
 difference. The heating programs of a room unit are those of its heating circuit; the hot water
