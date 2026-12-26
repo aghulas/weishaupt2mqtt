@@ -10,7 +10,8 @@ from unittest import mock
 
 from test_bridge import FakeEbusdClient, _wcrc_def
 from test_definitions_4_0 import INSTALL
-from test_definitions_4_7 import METADATA_47, RAW_47, Ebusd47
+from test_definitions_4_7 import Ebusd47
+from test_definitions_4_7_1 import METADATA_471, RAW_471
 from test_oil_boiler import _no_pause
 from weishaupt2mqtt.config import DEFAULT_METADATA_PATH, Config
 from weishaupt2mqtt.ebusd import EbusdError
@@ -58,10 +59,10 @@ class NoValue(unittest.IsolatedAsyncioTestCase):
 
 class RefusedFirstByte(unittest.IsolatedAsyncioTestCase):
     async def test_the_last_value_stays_until_the_next_pass_of_the_settings(self) -> None:
-        """ebusd keeps the answer it refused as long as a value: it is asked of the device again by the next pass of
-        the settings, an hour later, or at once by `refresh`."""
+        """ebusd keeps the answer it refused (range 0 to 0 of `firstbyte`) as long as a value: it
+        is asked of the device again by the next pass of the settings, an hour later, or at once by `refresh`."""
         key = ("ga315", "TotalCounters")
-        fields = [f["name"] for f in RAW_47["messages"]["/".join(key)]["fields"]]
+        fields = [f["name"] for f in RAW_471["messages"]["/".join(key)]["fields"]]
 
         class Refusing(Ebusd47):
             answer: tuple[str, ...] | None = ("0", *("7" for _ in fields[1:]))
@@ -75,9 +76,8 @@ class RefusedFirstByte(unittest.IsolatedAsyncioTestCase):
                     raise EbusdError(f"read -m {max_age} -c {circuit} {name}: argument value out of valid range")
                 return self.answer
 
-        bus = Refusing(RAW_47, {"08": "08.w.ga315.SW0315", "15": "15.w.ka"}, INSTALL)
-        engine = WeishauptEngine(Config(metadata_path=METADATA_47, experimental_reads=True),
-                                 client=bus)  # type: ignore[arg-type]
+        bus = Refusing(RAW_471, {"08": "08.w.ga315.SW0315", "15": "15.w.ka"}, INSTALL)
+        engine = WeishauptEngine(Config(metadata_path=METADATA_471), client=bus)  # type: ignore[arg-type]
         with mock.patch("weishaupt2mqtt.engine.asyncio.sleep", _no_pause):
             await engine.start()
             await engine.poll_messages(("on_demand",))
