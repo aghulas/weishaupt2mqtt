@@ -2,9 +2,11 @@
 (0.6.9). No bus, no broker."""
 from __future__ import annotations
 
+import asyncio
 import json
 import unittest
 from collections import Counter
+from collections.abc import Awaitable, Callable
 from unittest import mock
 
 from test_bridge import FakeEbusdClient, FakePublisher
@@ -15,7 +17,7 @@ from weishaupt2mqtt.ebusd import EbusdError
 from weishaupt2mqtt.engine import REFUSALS_AT_MOST, WeishauptEngine
 
 SETTING = ("fs1", "RoomNormalTemp")
-MON1, MON2 = ("fs1", "HCProgram1Mon1"), ("fs1", "HCProgram1Mon2")
+MON2, MON3 = ("fs1", "HCProgram1Mon2"), ("fs1", "HCProgram1Mon3")
 WEEK = "weishaupt/fs1/program/heating1"
 
 
@@ -28,9 +30,12 @@ class LosesTheAnswer(FakeEbusdClient):
         self.key, self.at_write, self.lost, self.sent = key, at_write, lost, False
         self.held: dict[tuple[str, str], tuple[str, ...]] = {}
         self.asked: Counter[tuple[str, str]] = Counter()
+        self.during: dict[tuple[str, str], Callable[[], Awaitable[None]]] = {}  # a command that comes at this read
 
     async def read(self, circuit: str, name: str, max_age: int = 60) -> tuple[str, ...]:
         key = (circuit, name)
+        if max_age and key in self.during:
+            await asyncio.ensure_future(self.during.pop(key)())
         if max_age and key in self.held:
             return self.held[key]
         if self.sent and key == self.key:
@@ -118,6 +123,37 @@ class NotConfirmed(unittest.IsolatedAsyncioTestCase):
                     await bridge.poll_pass()
                 self.assertEqual(pub.last(WEEK)["days"]["1"], ["06:00-12:00", "14:00-18:00"])
                 self.assertEqual((len(bus.writes), engine.unread), (2, set()))
+
+    async def test_a_weekly_program_written_while_the_loop_reads_it(self) -> None:
+        """The loop has read the first two slots of the week, and waits for the third one."""
+        for lost, status in ((0, "ok"), (1, "error")):
+            for at_write in (False, True) if lost else (False,):
+                with self.subTest(status=status, at_write=at_write):
+                    bus = LosesTheAnswer(MON2, at_write=at_write, lost=lost)
+                    pub, engine, bridge = await self._bridge(bus)
+                    bus.during[MON3] = lambda: bridge.handle_message(
+                        f"{WEEK}/set", json.dumps({"days": {"1": ["06:00-12:00", "14:00-18:00"]}}))
+                    engine.begin_full_read(["fs1"])
+                    for _ in range(3):
+                        await bridge.poll_pass()
+                    self.assertEqual((bus.during, pub.last("weishaupt/fs1/result")["status"]), ({}, status))
+                    self.assertEqual(pub.last(WEEK)["days"]["1"], ["06:00-12:00", "14:00-18:00"])
+                    self.assertEqual((len(bus.writes), engine.unread, engine._stale), (2, set(), set()))
+
+    async def test_a_setting_written_while_the_loop_reads_it(self) -> None:
+        """ebusd answers the loop from its memory, after the write whose answer was lost."""
+        for at_write in (False, True):
+            with self.subTest(at_write=at_write):
+                bus = LosesTheAnswer(SETTING, at_write=at_write, lost=1)
+                pub, engine, bridge = await self._bridge(bus)
+                bus.during[SETTING] = lambda: bridge.handle_message(
+                    "weishaupt/fs1/set", json.dumps({"RoomNormalTemp": 21.5}))
+                engine.begin_full_read(["fs1"])
+                for _ in range(3):
+                    await bridge.poll_pass()
+                self.assertEqual((bus.during, pub.last("weishaupt/fs1/result")["status"]), ({}, "error"))
+                self.assertEqual(pub.last("weishaupt/fs1/state")["RoomNormalTemp"], 21.5)
+                self.assertEqual((len(bus.writes), engine.unread, engine._stale), (1, set(), set()))
 
 
 if __name__ == "__main__":

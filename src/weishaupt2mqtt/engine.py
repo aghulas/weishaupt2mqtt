@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -181,6 +182,9 @@ class WeishauptEngine:
         # messages of which the device may hold another value than ebusd's memory: read from the device, whatever ebusd
         # holds, until it has answered (`_read_guarded`)
         self._stale: set[str] = set()
+        # setting or weekly program -> how often `_read_again` was asked for it: another number after a read than before
+        # says that a write came during the read
+        self._written: Counter[str] = Counter()
         self._fault_reads: dict[str, tuple[str, ...]] = {}  # last answer of each message of the fault memories
         # last value of the pointer and of the counters of the fault memories: another one says that there is a new fault
         self._fault_marks: dict[str, Any] = {}
@@ -598,6 +602,7 @@ class WeishauptEngine:
         there, and the bridge does not know what it holds now. Nothing is written again."""
         self.unread.add(key)
         self._stale.update(messages)
+        self._written[key] += 1
 
     def _lost_at(self, key: str) -> None:
         """ebusd stopped answering at this one of `unread`. Tried again and again, a read it never answers in time, or
@@ -662,11 +667,15 @@ class WeishauptEngine:
     async def _read_guarded(self, msg: Message, max_age: int | None) -> tuple[str, ...]:
         """A read of a full read for `msg` (`_with_fallbacks`). An answer whose first byte is not 0 (`guard` in the metadata)
         is no reading, and ebusd holds it as long as one: the device is asked once more, at once. EbusdInvalidValue when
-        it answers so again. A message of `_stale` is read from the device in any case."""
+        it answers so again. A message of `_stale` is read from the device in any case, also when a write not confirmed
+        makes it one during the read."""
         async def read(age: int | None) -> tuple[str, ...]:
+            written = self._written[msg.key]
             raw = await self._with_fallbacks(msg, lambda circuit, name: self._poll_read(circuit, name, age, full=True))
             if not decode_message(msg, raw)[0]:
                 raise EbusdInvalidValue(f"{msg.key}: the first byte of the answer is not 0")
+            if self._written[msg.key] != written:
+                return await read(None)
             self._stale.discard(msg.key)
             return raw
 
@@ -910,7 +919,10 @@ class WeishauptEngine:
     async def _poll_single_program(self, circuit: str, prog_id: str, group: Any) -> bool:
         """Read one weekly program across 7 days; return True if its state changed. An EbusdError when the week is not read
         whole and is to be read again soon, the last good one staying: the bus has no signal, ebusd restarted
-        (EbusdNotLoaded), or the bus failed to read a slot."""
+        (EbusdNotLoaded), or the bus failed to read a slot. A week written while it was read is read once more: its
+        first slots may be those of before the write."""
+        prog_key = f"{circuit}/{prog_id}"
+        written = self._written[prog_key]
         days_map: dict[str, list[str]] = {}
         shared_with: str | None = None
         incomplete = False  # a slot read failed in this pass: the week read is not the week of the device
@@ -930,7 +942,8 @@ class WeishauptEngine:
                 max_age = None if msg.key in self._stale else self.config.program_cache_age
                 try:
                     raw_fields = await self._poll_read(circuit, msg.name, max_age, full=True)
-                    self._stale.discard(msg.key)
+                    if self._written[prog_key] == written:
+                        self._stale.discard(msg.key)
                 except (EbusdConnectionError, EbusdNoSignal, EbusdNotLoaded):
                     raise
                 except EbusdNotFound:
@@ -954,6 +967,8 @@ class WeishauptEngine:
             ranges.sort()
             days_map[str(day)] = _ranges_to_list(ranges)
 
+        if self._written[prog_key] != written:
+            return await self._poll_single_program(circuit, prog_id, group)
         if failed is not None:
             raise failed
         if incomplete:
@@ -962,7 +977,6 @@ class WeishauptEngine:
             return False
         if not held:  # nor is a program ebusd has no line of
             return False
-        prog_key = f"{circuit}/{prog_id}"
         payload = {
             "circuit": circuit,
             "program": prog_id,

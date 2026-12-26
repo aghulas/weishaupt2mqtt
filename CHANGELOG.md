@@ -30,8 +30,12 @@ of a boiler, and when a device goes silent. The guards of the writes do not chan
 - **After a write that was not confirmed, the value of the device is shown.** When the bus failed just after a write, the
   answer was `error` and the former value stayed published, up to two hours for a setting and a day for a weekly program,
   although the device may have taken the new one. The bridge now reads the device again in the next passes, a few times at
-  most, and publishes what it holds. It never sends the write again. For a weekly program the answer `error` also says how
+  most, and publishes what it holds, also when the write came while it was reading that same value. It never sends the write
+  again. For a weekly program the answer `error` also says how
   many slots were written (`slots_written`) and which one failed (`failed_slot`).
+- **A weekly program written while the bridge reads it is published as written.** The bridge had read the first slots
+  before the write and the others after it: it could publish the former week over the new one, for up to a day. It now
+  reads that week once more. The device itself always held the right program.
 - **A device that no longer sends is named.** What the devices send by themselves (boiler status, heat demand, exchange with
   the heating modules) stayed published with its last values, however old, when a device went silent. `<circuit>/state` now
   has `_silent`: the messages not received for more than 15 minutes, with the time the bridge last saw one. The load of a boiler,
