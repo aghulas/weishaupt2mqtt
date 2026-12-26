@@ -24,6 +24,11 @@ release. What a published version does differently from the contract is kept in
   memory is the latest, but took the entry itself from the memory of ebusd, for up to a day: an old fault could stand first
   in `history`. When the pointer or a fault counter changed, and once after the bridge starts, the entries are now asked of
   the boiler.
+- **After a write that was not confirmed, the value of the device is shown.** When the bus failed just after a write, the
+  answer was `error` and the former value stayed published, up to two hours for a setting and a day for a weekly program,
+  although the device may have taken the new one. The bridge now reads the device again in the next passes, a few times at
+  most, and publishes what it holds. It never sends the write again. For a weekly program the answer `error` also says how
+  many slots were written (`slots_written`) and which one failed (`failed_slot`).
 - **A setting or weekly program is no longer missing for an hour after one failed read.** On a noisy bus, a read that failed
   during the first pass was tried again only by the next hourly pass. It is now tried again within the next reading passes,
   up to three times in all.

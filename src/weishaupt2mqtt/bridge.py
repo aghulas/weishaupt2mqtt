@@ -236,7 +236,8 @@ class MqttBridge:
 
     async def _poll_unread(self) -> None:
         # What a full read had not reached when ebusd stopped answering or the bus lost its signal, or could not read (nothing,
-        # as a rule): read now rather than at the next hourly pass, each circuit once ebusd holds its definitions again.
+        # as a rule), and what a write not confirmed may have changed: read now rather than at the next hourly pass, each
+        # circuit once ebusd holds its definitions again.
         # Only what is missing, so that an ebusd that keeps going away is never asked for the same settings again and again.
         engine = self.engine
         circuits = await engine.unread_circuits()
@@ -573,9 +574,10 @@ class MqttBridge:
         )
         await self._publish_command_result(circuit, res)
         if res.get("status") == "ok" or res.get("slots_written", 0) > 0:
-            changed = await self.engine.poll_programs([circuit])
-            for c, pid in changed:
-                await self.publish_program(c, pid)
+            if res["status"] != "error":  # ebusd or the bus has just failed: the next pass reads it
+                changed = await self.engine.poll_programs([circuit])
+                for c, pid in changed:
+                    await self.publish_program(c, pid)
             await self.publish_bridge_info()
 
     async def _dispatch(self, topic: str, raw_payload: str | bytes) -> None:

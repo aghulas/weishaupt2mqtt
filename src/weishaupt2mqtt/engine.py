@@ -589,6 +589,12 @@ class WeishauptEngine:
             _LOGGER.debug("%s not read %d times in a row: left to the next hourly pass", key, REFUSALS_AT_MOST)
             self._answered(key)
 
+    def _read_again(self, key: str, *messages: str) -> None:
+        """Read this setting or weekly program again in the next pass, `messages` of it from the device: something was sent
+        there, and the bridge does not know what it holds now. Nothing is written again."""
+        self.unread.add(key)
+        self._stale.update(messages)
+
     def _lost_at(self, key: str) -> None:
         """ebusd stopped answering at this one of `unread`. Tried again and again, a read it never answers in time, or
         that makes it stop, would end every pass and keep the rest from being read: given up until the next full one."""
@@ -913,8 +919,10 @@ class WeishauptEngine:
                     shared_with = msg.shared_with.rsplit("/", 1)[0] + "/" + prog_id
                 if msg.write and getattr(msg.write, "stored_only", False):
                     stored_only = True
+                max_age = None if msg.key in self._stale else self.config.program_cache_age
                 try:
-                    raw_fields = await self._poll_read(circuit, msg.name, self.config.program_cache_age, full=True)
+                    raw_fields = await self._poll_read(circuit, msg.name, max_age, full=True)
+                    self._stale.discard(msg.key)
                 except (EbusdConnectionError, EbusdNoSignal, EbusdNotLoaded):
                     raise
                 except EbusdNotFound:
@@ -1276,28 +1284,34 @@ class WeishauptEngine:
                 is_installer=spec.installer,
                 linked=linked_used,
             )
-            await self.client.write_register(circuit, telegram, spec.ebusd_source)
-            self.guard.record(spec.register_id)
-
+            confirmed = False
             try:
-                after_vals = await self.client.read_from_bus(circuit, name)
-                after_raw = spec.raw_of_values(after_vals)
-            except EbusdError as err:
-                return {
-                    **base,
-                    "source": spec.source,
-                    "status": "error",
-                    "reason": f"read_back_failed: {err}",
-                    "before": before_display,
-                }
+                await self.client.write_register(circuit, telegram, spec.ebusd_source)
+                self.guard.record(spec.register_id)
 
-            after_display = self._display_value(spec, after_raw) if after_raw is not None else None
-            if after_raw == requested_raw:
-                self.states.setdefault(circuit, {})[name] = after_display
-                self.states[circuit]["_updated"] = _now_iso()
-                status = "ok"
-            else:
-                status = "not_taken"
+                try:
+                    after_vals = await self.client.read_from_bus(circuit, name)
+                    after_raw = spec.raw_of_values(after_vals)
+                except EbusdError as err:
+                    return {
+                        **base,
+                        "source": spec.source,
+                        "status": "error",
+                        "reason": f"read_back_failed: {err}",
+                        "before": before_display,
+                    }
+
+                after_display = self._display_value(spec, after_raw) if after_raw is not None else None
+                if after_raw == requested_raw:
+                    self.states.setdefault(circuit, {})[name] = after_display
+                    self.states[circuit]["_updated"] = _now_iso()
+                    status = "ok"
+                    confirmed = True
+                else:
+                    status = "not_taken"
+            finally:  # also when the command is cut short: the MQTT connection was lost meanwhile
+                if not confirmed:
+                    self._read_again(spec.key, spec.key)
             return {
                 **base,
                 "source": spec.source,
@@ -1393,20 +1407,36 @@ class WeishauptEngine:
                 self.guard.check_register(slot_spec.register_id, float(target_raw), 0.0, 65535.0, is_installer=False)
 
             written = 0
-            for slot_spec, target_raw in to_write:
-                telegram = self._telegram_for(slot_spec, float(target_raw))
-                await self.client.write_register(circuit, telegram, slot_spec.ebusd_source)
-                self.guard.record(slot_spec.register_id)
-                after_vals = await self.client.read_from_bus(circuit, slot_spec.name)
-                if slot_spec.raw_of_values(after_vals) != target_raw:
-                    return {
-                        **base,
-                        "status": "not_taken",
-                        "slots_written": written,
-                        "slots_unchanged": unchanged_count,
-                        "failed_slot": slot_spec.name,
-                    }
-                written += 1
+            unsure: str | None = None  # the slot sent and not confirmed
+            try:
+                for slot_spec, target_raw in to_write:
+                    telegram = self._telegram_for(slot_spec, float(target_raw))
+                    unsure = slot_spec.key
+                    await self.client.write_register(circuit, telegram, slot_spec.ebusd_source)
+                    self.guard.record(slot_spec.register_id)
+                    after_vals = await self.client.read_from_bus(circuit, slot_spec.name)
+                    if slot_spec.raw_of_values(after_vals) != target_raw:
+                        return {
+                            **base,
+                            "status": "not_taken",
+                            "slots_written": written,
+                            "slots_unchanged": unchanged_count,
+                            "failed_slot": slot_spec.name,
+                        }
+                    unsure = None
+                    written += 1
+            except EbusdError as err:
+                return {
+                    **base,
+                    "status": "error",
+                    "reason": "ebusd_error",
+                    "detail": str(err),
+                    "slots_written": written,
+                    "slots_unchanged": unchanged_count,
+                    "failed_slot": slot_spec.name,
+                }
+            finally:  # the week is not what is published: read in the next pass, if not before (`_handle_program_cmd`)
+                self._read_again(prog_key, *((unsure,) if unsure else ()))
 
             return {
                 **base,

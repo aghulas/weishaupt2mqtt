@@ -522,10 +522,13 @@ bridge's host (absent when it cannot be told: the last broadcast held was the br
 old one). A refused or failed one carries `reason` and `detail` instead of `late`.
 
 An entry is sent once: one that the bridge cannot send because its MQTT connection fails is lost, as is the `result` of the
-command. The value written is in `<circuit>/state` after the reconnection when the bridge had read it back before. When the
-connection failed between the write and its read-back, the state shows the value of before until a later hourly pass takes
-the setting from the device again, up to two hours later (a slot of a weekly program: up to a day); `refresh` reads a
-setting at once.
+command. The value written is in `<circuit>/state` after the reconnection when the bridge had read it back before.
+
+**A write sent and not confirmed** (result `error` or `not_taken`, or the MQTT connection lost before the read-back): the
+device may hold the new value or the former one. From 0.6.9 the bridge asks the device again in the next reading passes,
+three times at most, then once an hour, and publishes what it holds in `<circuit>/state` or
+`<circuit>/program/<program_id>`. It never sends the write again. Up to 0.6.8 the topic showed the value of before, up to
+two hours for a setting and a day for a weekly program.
 
 ---
 
@@ -1042,7 +1045,10 @@ left untouched.
 4. Check upfront that the number of changed slots fits in the remaining hourly write budget; if
    not, write **nothing** and return `status: "refused", reason: "rate_limit"`.
 5. Write each changed slot, read back, republish `<circuit>/program/<program_id>`, and publish
-   `<circuit>/result` (with `slots_written`, `slots_unchanged`) and `bridge/journal`.
+   `<circuit>/result` (with `slots_written`, `slots_unchanged`) and `bridge/journal`. The first slot that
+   is not confirmed ends it: `not_taken`, or `error` when ebusd or the bus failed, with `failed_slot`, the
+   message of that slot, and the counts of the slots written before it (with `error` from 0.6.9). The
+   slots after it are not written.
 
 ### Result: `weishaupt/<circuit>/result` (non-retained)
 
@@ -1073,7 +1079,7 @@ Standard `status` values:
 | `confirmation_required` | Regulation setting sent without `"confirm": true`; nothing sent |
 | `refused` | Blocked by a guard before any bus write (`writes_disabled`, `installer_writes_disabled`, `installer_topic_required`, `wrong_level_topic`, `read_only`, `shared_with`, `out_of_range`, `linked_bound`, `invalid_step`, `rate_limit`, `stock_ebusd_not_allowed`, `invalid_payload`) |
 | `not_taken` | Sent and acknowledged on the bus, but read-back returned a different value |
-| `error` | Bus/ebusd error (no signal, timeout, connection lost), or an error inside the bridge while it handled the command (`reason: "internal_error"`, logged by the bridge) |
+| `error` | Bus/ebusd error (no signal, timeout, connection lost): the write may have reached the device, see `bridge/journal`; or an error inside the bridge while it handled the command (`reason: "internal_error"`, logged by the bridge) |
 
 ---
 
