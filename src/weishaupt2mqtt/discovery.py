@@ -40,9 +40,10 @@ def listed_circuits(model: Model, info: EbusdInfo) -> list[str]:
 
 async def circuit_readable(client: EbusdClient, circuit: str) -> bool:
     """Whether ebusd holds read definitions of the circuit (`find -f -c`, nothing sent to the bus). ebusd compares a
-    part of the name: asked for `ga12`, it also lists `ga12_2`, another boiler's."""
+    part of the name: asked for `ga12`, it also lists `ga12_2`, another boiler's. A passive line alone does not count:
+    ebusd holds that of `ka/Status` (`broadcast.csv`, loaded with the first device) before the file of the manager."""
     try:
-        return any(d.circuit.lower() == circuit for d in await client.definitions(circuit))
+        return any(d.circuit.lower() == circuit and d.is_read for d in await client.definitions(circuit))
     except EbusdConnectionError:
         raise
     except EbusdError as err:

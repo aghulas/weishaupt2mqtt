@@ -125,6 +125,9 @@ Published at startup and whenever any field changes (looked at after each readin
   the write line of installer settings (4.0.0 and later) and ebusd lists none of them while it lists
   other write lines: it was not granted the level (`--accesslevel=install`), and those settings stay
   read only. The add-on's own ebusd is granted it; an external one needs the option. Logged once.
+  Judged on the circuits of `circuits`, thus once ebusd has loaded their files. Up to 0.6.6 it could be `true`, and the
+  log advise the option, for a bridge started in the few seconds between the files of the first device and of the
+  system manager, although ebusd was granted the level.
 - `bus_signal`: ebusd answers and says it has a signal on the bus.
 - `run_time_checksum`: whether ebusd computes the run-time checksum of a register write (`present`),
   compares it as written (`absent`), or `unknown`. Found without sending anything to the bus, from
@@ -138,6 +141,9 @@ Published at startup and whenever any field changes (looked at after each readin
   (it answers their reads `ERR: element not found` until its scan of the device succeeds). They are
   not read; each minute the bridge asks ebusd again, and a circuit that becomes readable moves to
   `circuits` and is read in full at once (live values, settings, programs, fault memory).
+  From 0.6.7 a circuit counts as held once ebusd lists a read line of it: `ka` waits for the file of the system manager.
+  Its status broadcast alone, which ebusd holds from `broadcast.csv` as soon as the first device is loaded, made
+  0.6.6 take it too early, with its settings missing and read only.
 - `boilers_without_definitions` (from 0.6.5): the boiler addresses (`08`, `18`, `38`, `78`, `f8`, in lower-case hex,
   sorted) that ebusd lists as slaves and holds no circuit of the definitions for, such as `["18"]`: another make, or
   an automat software the definitions have no file of. The bridge reads nothing there. A fault number of the system
