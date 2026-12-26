@@ -810,6 +810,23 @@ P34, `gastype` P11, `pumploadmax` % P43), `ga12/InstallerParameters3` (`loadmin`
 **Operating mode 20**: `OperatingMode` of the room units and heating modules may read
 `BoilerStandby` (20).
 
+#### With the definitions 4.8.0
+
+- **A setting with a range that holds no value** (room temperatures, flow limits, hot-water setpoint, settings of the
+  system manager…) is `null`, as the registers without a range are from 4.7.1. Before, ebusd refused the answer and the
+  value was missing or stayed the last one. Such a setting is not written (`read_failed`).
+- **`HolidayStartDay`, `HolidayStartMonth`, `HolidayEndDay`, `HolidayEndMonth`** are `0` when the date is not set (`off` of
+  the field in the metadata). `0` is never written: a command is refused `out_of_range`.
+- **The WTC-A with software 02.16** has its own circuit, `ga216` at 08 (device `gas-boiler-a-early`, type
+  `gas_boiler_a_early`): `ga216/state` with `UserSettings`, read only. Its status broadcast stays `broadcast/KaStatus`. It
+  has no regulation in the descriptor, and no `ga216/faults`.
+- **More of the WTC-A is public**, read only: `UserSettings` of `ga12` and `ga315`; `AutomatFanSpeed`, `AutomatPumpSignal`
+  and `AutomatPumpSignalRange` of `ga315` to `ga315_5`; `AutomatLoad` of `ga315_2` to `ga315_5`. On `ga315` itself the load is
+  in `Status`, and `AutomatLoad` is no longer published with the experimental reads. `UserSettings` and `AutomatFanSpeed`
+  have fewer fields than they had as experimental reads.
+- **ebusd and the metadata must be of the same release**: 54 settings change their number type, and those are read only
+  (`read_only`) while the two differ.
+
 ### `weishaupt/<circuit>/program/<program_id>` (retained)
 
 Weekly schedule aggregated from the 21 slot registers (3 slots × 7 days, `"1"` = Monday … `"7"` =

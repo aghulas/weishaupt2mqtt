@@ -6,6 +6,19 @@ release. What a published version does differently from the contract is kept in
 
 ## Next (not released)
 
+- **Definitions 4.8.0**, in the image too. Every allowed value is written with the same bytes as before.
+  - A setting with a range that holds no value (a flow limit of a room unit, for example) is `null`. ebusd refused it as an
+    error before, and the value was missing or stayed the last one. A setting without a value is not written.
+  - A holiday day or month that is not set is published as `0`. It cannot be written as `0`.
+  - The gas boiler WTC-A with software 02.16 is read, as `ga216`: its user settings. Read only.
+  - WTC-A 03.15 and 12.00: `UserSettings` is published without the experimental reads (summer/winter changeover and room
+    setpoints; the hot-water setpoint on 03.15, the flow setpoints on 12.00). On 03.15 the actual fan speed and the signal
+    to the heating pump are too. Read only.
+  - With the experimental reads on, three things change on a WTC-A: `ga315/AutomatLoad` is no longer published (the load is
+    in `ga315/Status`), and `UserSettings` and `AutomatFanSpeed` have fewer fields: what was not confirmed is gone.
+- **With an external ebusd**, update its definitions together with the metadata of the bridge: 54 settings change their
+  number type with 4.8.0 (setpoints, flow limits, holiday dates, most settings of the system manager) and are read only
+  while the two differ.
 - **A device that no longer sends is named.** What the devices send by themselves (boiler status, heat demand, exchange with
   the heating modules) stayed published with its last values, however old, when a device went silent. `<circuit>/state` now
   has `_silent`: the messages not received for more than 15 minutes, with the time the bridge last saw one. The load of a boiler,
