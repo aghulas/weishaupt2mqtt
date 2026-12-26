@@ -27,6 +27,12 @@ change: every allowed value is written with the same bytes.
   - WTC-A 03.15 (`ga315`): `AutomatFlueGasTemp`, `AutomatIonisation` and `TotalCounters` (burner starts, burner hours,
     operating hours) are published without the experimental reads. An answer with wrong counters is refused by ebusd,
     and the last good counters stay.
+  - WTC-A 03.15 at the places 2 to 5 of a cascade (`ga315_2` to `ga315_5`): the same three, and `AutomatSupplyTemp`,
+    `AutomatDHWTemp` and `AutomatOutsideTemp`, are published without the experimental reads.
+  - With the experimental reads on, two things change in what was published. `AutomatSupplyTemp`, `AutomatDHWTemp` and
+    `AutomatOutsideTemp` are gone from `ga315/state`: without a system manager `ga315/Status` has them; beside one,
+    the flow temperature of the boiler is no longer published. `DHWSetpointEnable` of the room units is the raw number,
+    no longer `off` or `on`.
   - `bridge/metadata` carries the fault codes of the WTC-A (`wtc-a-faults`) and, on the fault numbers of the system
     manager and the room units, the list to use per type of boiler (`boiler_code_lists`).
 - **With an external ebusd**, update its definitions together with the metadata of the bridge: 19 settings change their
