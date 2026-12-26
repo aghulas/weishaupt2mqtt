@@ -1050,7 +1050,9 @@ cascade and legionella parameters) **with**
 2. **Pre-read (`read -f`)**: read the target setting and any linked-bound siblings (`write.below` /
    `write.above`). Reject if out of narrowed bounds. If `current == requested`, publish
    `status: "unchanged"` without writing.
-3. **Rate limit**: check the hourly write budget (EEPROM wear protection).
+3. **Rate limit**: check the hourly write budget (EEPROM wear protection) and the 10 s pause per register. From 0.6.9 a
+   write that ended in `error` counts too, as the device may have taken it; only one ebusd did not send is not counted.
+   Up to 0.6.8 it was not counted, and a client that repeated a failing command had no limit.
 4. **Write**: send `write [-s ff] -c <circuit> -h <bytes>` to internal `ebusd` (do not connect
    the vendor service tool while writes are enabled).
 5. **Read-back (`read -f`)**: verify the device now holds the requested value. Update

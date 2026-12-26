@@ -89,6 +89,9 @@ LOSSES_AT_MOST = 3  # times ebusd may stop answering at the same setting, progra
 # times in a row a setting or weekly program the bus fails to read is asked for before the next hourly pass, and a fault
 # memory with an entry not answered before it is taken without it
 REFUSALS_AT_MOST = 3
+# errors of a write that say for sure that nothing went out. `no signal` does not: ebusd tries again by itself, and may
+# have sent the first time
+_NOT_SENT = (EbusdNotFound, EbusdInvalidArgument, CommandRefused, EbusdLate)
 # errors that are an answer, not a failure of the bus: asking again at once changes nothing
 _ANSWERS = (EbusdNoData, EbusdNotFound, EbusdInvalidArgument, EbusdInvalidValue, CommandRefused)
 STALL_AFTER = 300.0  # seconds without any reading activity after which the reading loop counts as stalled
@@ -1290,6 +1293,19 @@ class WeishauptEngine:
             linked_used = True
         return before_raw, before_display, low_bound, high_bound, linked_used
 
+    async def _counted(self, register_id: str, write: Awaitable[str]) -> None:
+        """Await a write and count it for the guard (hourly limit, pause per register), also one that failed or was cut
+        short: the device may have taken it. Only one that surely was not sent (`_NOT_SENT`) does not count."""
+        sent = True
+        try:
+            await write
+        except _NOT_SENT:
+            sent = False
+            raise
+        finally:
+            if sent:
+                self.guard.record(register_id)
+
     async def write_setting(
         self,
         circuit: str,
@@ -1343,8 +1359,8 @@ class WeishauptEngine:
             )
             confirmed = False
             try:
-                await self.client.write_register(circuit, telegram, spec.ebusd_source)
-                self.guard.record(spec.register_id)
+                await self._counted(spec.register_id,
+                                    self.client.write_register(circuit, telegram, spec.ebusd_source))
 
                 try:
                     after_vals = await self.client.read_from_bus(circuit, name)
@@ -1469,8 +1485,8 @@ class WeishauptEngine:
                 for slot_spec, target_raw in to_write:
                     telegram = self._telegram_for(slot_spec, float(target_raw))
                     unsure = slot_spec.key
-                    await self.client.write_register(circuit, telegram, slot_spec.ebusd_source)
-                    self.guard.record(slot_spec.register_id)
+                    await self._counted(slot_spec.register_id,
+                                        self.client.write_register(circuit, telegram, slot_spec.ebusd_source))
                     after_vals = await self.client.read_from_bus(circuit, slot_spec.name)
                     if slot_spec.raw_of_values(after_vals) != target_raw:
                         return {
@@ -1712,8 +1728,8 @@ class WeishauptEngine:
                 wait = (target - self._now()).total_seconds()
                 if wait > 0:
                     await self._sleep(wait)
-                await self.client.write_broadcast(telegram, lambda: self._now() <= deadline)
-                self.guard.record(CLOCK_REGISTER)
+                await self._counted(CLOCK_REGISTER,
+                                    self.client.write_broadcast(telegram, lambda: self._now() <= deadline))
                 entry["late"] = round((self._now() - target).total_seconds(), 3)
             finally:
                 self._bus_free.set()

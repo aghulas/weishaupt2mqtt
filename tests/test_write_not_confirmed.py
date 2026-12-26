@@ -13,7 +13,7 @@ from test_bridge import FakeEbusdClient, FakePublisher
 from test_oil_boiler import _no_pause
 from weishaupt2mqtt.bridge import MqttBridge
 from weishaupt2mqtt.config import Config
-from weishaupt2mqtt.ebusd import EbusdError
+from weishaupt2mqtt.ebusd import EbusdError, EbusdNoSignal, EbusdNotFound
 from weishaupt2mqtt.engine import REFUSALS_AT_MOST, WeishauptEngine
 
 SETTING = ("fs1", "RoomNormalTemp")
@@ -154,6 +154,67 @@ class NotConfirmed(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((bus.during, pub.last("weishaupt/fs1/result")["status"]), ({}, "error"))
                 self.assertEqual(pub.last("weishaupt/fs1/state")["RoomNormalTemp"], 21.5)
                 self.assertEqual((len(bus.writes), engine.unread, engine._stale), (1, set(), set()))
+
+
+class Counted(unittest.IsolatedAsyncioTestCase):
+    """The limits of the writes hold for a write that failed: the device may have taken it."""
+
+    async def _failing(self, error: BaseException) -> tuple[FakeEbusdClient, WeishauptEngine, Callable[[], None]]:
+        bus = FakeEbusdClient()
+        engine = WeishauptEngine(Config(writes_enabled=True, max_writes_per_hour=3), client=bus)  # type: ignore[arg-type]
+        await engine.start()
+        now = [1000.0]
+        engine.guard._clock = lambda: now[0]
+
+        async def fails(circuit: str, telegram: str, source: str | None) -> str:
+            bus.writes.append((circuit, telegram, source))
+            raise error
+
+        bus.write_register = fails  # type: ignore[method-assign]
+
+        def later() -> None:
+            now[0] += 11.0
+
+        return bus, engine, later
+
+    async def _set(self, engine: WeishauptEngine, name: str = "RoomNormalTemp", value: float = 21.5) -> str:
+        return (await engine.write_setting("fs1", name, value, topic_level="user"))["reason"]
+
+    async def test_a_setting(self) -> None:
+        for error in (EbusdError("write: read timeout"), EbusdNoSignal("no signal")):
+            with self.subTest(error=error):
+                bus, engine, later = await self._failing(error)
+                self.assertEqual(await self._set(engine), "ebusd_error")
+                self.assertEqual(await self._set(engine), "register_interval")
+                self.assertEqual(await self._set(engine, "RoomSetbackTemp", 17.0), "ebusd_error")
+                later()
+                self.assertEqual(await self._set(engine), "ebusd_error")
+                later()
+                self.assertEqual(await self._set(engine), "rate_limit")
+                self.assertEqual((len(bus.writes), engine.guard.used_last_hour), (3, 3))
+
+    async def test_a_weekly_program(self) -> None:
+        bus, engine, later = await self._failing(EbusdError("write: read timeout"))
+        reasons = []
+        for _ in range(5):
+            result = await engine.write_program("fs1", "heating1", {"1": ["06:00-12:00"]})
+            reasons.append(result["reason"])
+            if len(reasons) > 1:
+                later()
+        self.assertEqual(reasons, ["ebusd_error", "register_interval", "ebusd_error", "ebusd_error", "rate_limit"])
+        self.assertEqual(len(bus.writes), 3)
+
+    async def test_a_command_cut_short(self) -> None:
+        bus, engine, _ = await self._failing(asyncio.CancelledError())
+        with self.assertRaises(asyncio.CancelledError):
+            await self._set(engine)
+        self.assertEqual((len(bus.writes), engine.guard.used_last_hour), (1, 1))
+
+    async def test_not_one_ebusd_did_not_send(self) -> None:
+        _, engine, _ = await self._failing(EbusdNotFound("element not found"))
+        for _ in range(5):
+            self.assertEqual(await self._set(engine), "ebusd_error")
+        self.assertEqual(engine.guard.used_last_hour, 0)
 
 
 if __name__ == "__main__":

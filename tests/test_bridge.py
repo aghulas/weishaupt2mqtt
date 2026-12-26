@@ -15,6 +15,7 @@ from weishaupt2mqtt.ebusd import (
     BusAddress,
     Definition,
     EbusdConnectionError,
+    EbusdError,
     EbusdInfo,
     EbusdLate,
     EbusdNoData,
@@ -817,6 +818,18 @@ class TestWeishaupt2Mqtt(unittest.IsolatedAsyncioTestCase):
         await bridge.handle_message("weishaupt/bridge/config/set", json.dumps({"sync_clock": True}))
         self.assertEqual(pub.last("weishaupt/bridge/result")["reason"], "clock_late")
         self.assertEqual(engine.guard.used_last_hour, 0)
+
+    async def test_sync_clock_that_failed_consumes_write_budget(self) -> None:
+        """It may have gone out."""
+        fake, pub, engine, bridge, _ = await self._clock_bridge(datetime(2026, 11, 27, 10, 14, 50))
+
+        async def fails(telegram: str, in_time: Any) -> str:
+            raise EbusdError("write: SYN received")
+
+        fake.write_broadcast = fails  # type: ignore[method-assign]
+        await bridge.handle_message("weishaupt/bridge/config/set", json.dumps({"sync_clock": True}))
+        self.assertEqual(pub.last("weishaupt/bridge/result")["reason"], "ebusd_error")
+        self.assertEqual(engine.guard.used_last_hour, 1)
 
     def test_from_sources_rejects_non_positive_intervals(self) -> None:
         from unittest.mock import patch
