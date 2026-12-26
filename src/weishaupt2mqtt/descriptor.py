@@ -558,9 +558,9 @@ def _published(message: Message) -> bool:
 
 
 def _program(model: Model, group: Group, programs: dict[str, Program], config: Config, base: str,
-             regulation: str | None, described: set[str]) -> dict[str, Any]:
+             regulation: str | None, described: set[str], stored_only: bool) -> dict[str, Any]:
     """`described`: the circuits the document describes. A program kept by a device that is not there is
-    read-only all the same, and names no other program."""
+    read-only all the same, and names no other program. `stored_only`: the installation does not follow it."""
     shared = model.shared_group(group)
     if shared is not None and shared.circuit not in described:
         shared = None
@@ -577,7 +577,7 @@ def _program(model: Model, group: Group, programs: dict[str, Program], config: C
         "label": dict(group.label),
         "format": PROGRAM_FORMAT,
         "shared_with": shared.key if shared else None,
-        "stored_only": group.stored_only,
+        "stored_only": stored_only,
         "constraints": {"step_minutes": PROGRAM_STEP_MINUTES, "max_intervals_per_day": SLOTS},
         "read": read,
         "write_state": state,
@@ -640,13 +640,14 @@ def _fault_block_for(
 
 def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuits: Iterable[str],
           specs: dict[str, WriteSpec], programs: dict[str, Program], max_per_hour: int,
-          manager_status: bool = False, left_out: Iterable[str] = ()) -> dict[str, Any]:
+          system_manager: bool, manager_status: bool = False, left_out: Iterable[str] = ()) -> dict[str, Any]:
     """The descriptor of the running bridge. `circuits`: those present on the bus (a device, and a regulation, is
     described only when its circuit answers); `specs` and `programs`: what the bridge accepts to write;
     `max_per_hour`: the hourly write limit in force; `manager_status`: ebusd lists the manager's status next to an
     automat with a status of its own (`Model.superseded`). `raw_metadata` gives what `Model` does not keep (checksum,
     review status, menu sources, manual codes). Nothing of the moment goes in: not the write switches, not the
-    writes left within the hour. `left_out`: keys of messages not described (the hypotheses ebusd does not list)."""
+    writes left within the hour. `left_out`: keys of messages not described (the hypotheses ebusd does not list).
+    `system_manager`: whether one is on the bus. Without, no program of a room unit is stored only."""
     base = config.base_topic.strip("/")
     present = set(circuits)
     definitions = raw_metadata.get("definitions", {})
@@ -701,9 +702,11 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
                 continue
             # a program the device stores without following it is listed, and is not a program of a loop; nor is
             # one whose loop is not described, none of its values being read
-            loop = None if group.stored_only else next(
+            stored_only = group.stored_only and system_manager
+            loop = None if stored_only else next(
                 (o for o in own if group.circuit in o.programs and members[o.id]), None)
-            program_list.append(_program(model, group, programs, config, base, loop.id if loop else None, present))
+            program_list.append(_program(model, group, programs, config, base, loop.id if loop else None, present,
+                                         stored_only))
             if loop is not None:
                 followed[loop.id].append(group.key)
         loops += [(device, loop, members[loop.id], followed[loop.id]) for loop in own]

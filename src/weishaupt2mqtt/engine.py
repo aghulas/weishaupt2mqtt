@@ -41,6 +41,7 @@ from .model import (
     ACCEPTED_DEFINITIONS,
     MODULE_ANSWERS,
     NEEDS_DEVICE_AT,
+    Group,
     Hypothesis,
     Message,
     Model,
@@ -66,6 +67,7 @@ _LOGGER = logging.getLogger(__name__)
 # software 02.16 is a type of its own from 4.8.0, `gas_boiler_a_early`, circuit `ga216`).
 BOILER_TYPES = frozenset({"boiler", "oil_boiler", "gas_boiler_a", "gas_boiler_a_early"})
 BOILER_CIRCUITS = frozenset({"bc1", "bc2", "ob", "ga12", "ga315"})
+MANAGER_CIRCUIT = "ka"  # the system manager
 CLOCK_KEY = "broadcast/Datetime"
 CLOCK_REGISTER = "fe:0700"  # key of the clock broadcast in the write guard
 CLOCK_QUIET = 1.0  # seconds before second 00 during which the reading loop sends nothing to ebusd
@@ -397,6 +399,7 @@ class WeishauptEngine:
         self.signal_lost = False  # `info` says whether there is one now
         try:
             await self._take_circuits()
+            self._correct_stored_only()
             new_circuits = list(self._new_circuits)
             if new_circuits:
                 await self._load_definitions()
@@ -553,6 +556,7 @@ class WeishauptEngine:
             specs=specs,
             programs=programs,
             max_per_hour=self.guard.max_per_hour,
+            system_manager=self.system_manager,
         )
 
     def _of_present(self, circuits: list[str] | None) -> list[str]:
@@ -909,7 +913,6 @@ class WeishauptEngine:
         (EbusdNotLoaded), or the bus failed to read a slot."""
         days_map: dict[str, list[str]] = {}
         shared_with: str | None = None
-        stored_only = False
         incomplete = False  # a slot read failed in this pass: the week read is not the week of the device
         failed: EbusdError | None = None  # it failed on the bus
         held = False  # ebusd holds a line of the program
@@ -924,8 +927,6 @@ class WeishauptEngine:
                     continue
                 if msg.shared_with:
                     shared_with = msg.shared_with.rsplit("/", 1)[0] + "/" + prog_id
-                if msg.write and getattr(msg.write, "stored_only", False):
-                    stored_only = True
                 max_age = None if msg.key in self._stale else self.config.program_cache_age
                 try:
                     raw_fields = await self._poll_read(circuit, msg.name, max_age, full=True)
@@ -967,7 +968,7 @@ class WeishauptEngine:
             "program": prog_id,
             "writable": prog_key in self.programs and shared_with is None,
             "shared_with": shared_with,
-            "stored_only": stored_only,
+            "stored_only": self.stored_only(group),
             "days": days_map,
         }
         prev = self.programs_state.setdefault(circuit, {}).get(prog_id)
@@ -977,6 +978,28 @@ class WeishauptEngine:
         payload["_updated"] = _now_iso()
         self.programs_state[circuit][prog_id] = payload
         return True
+
+    @property
+    def system_manager(self) -> bool:
+        """Whether a system manager is on the bus, its file loaded or not yet. Not whether something answers at its address,
+        15: the solar controller WRSol does too."""
+        return MANAGER_CIRCUIT in self.present_circuits or MANAGER_CIRCUIT in self.waiting_circuits
+
+    def stored_only(self, group: Group) -> bool:
+        """Whether a weekly program is kept by the device and not followed by the installation: the hot water and
+        circulation programs of a room unit (`stored_only` of the metadata) beside a system manager, which follows its
+        own. Without one, the unit may handle the hot water itself."""
+        return group.stored_only and self.system_manager
+
+    def _correct_stored_only(self) -> None:
+        """`stored_only` of the programs already read, when a system manager is found after them. They are then published
+        with what is left to report."""
+        for circuit, programs in self.programs_state.items():
+            for prog_id, payload in programs.items():
+                stored_only = self.stored_only(self._groups_by_circuit[circuit][prog_id])
+                if payload["stored_only"] != stored_only:
+                    payload.update({"stored_only": stored_only, "_updated": _now_iso()})
+                    self._unreported.add(f"{circuit}/{prog_id}")
 
     async def poll_programs(self, circuits: list[str] | None = None, *, unread: bool = False) -> list[tuple[str, str]]:
         """Read weekly schedules for present circuits (or `circuits` of them), with `unread` only those of

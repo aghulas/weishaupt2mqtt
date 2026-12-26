@@ -677,7 +677,8 @@ automat's names, so its operating phases would be published under the wrong name
   manager, heating modules and room units accept: that is what `allow_stock_ebusd` permits.
 - **Linked bound:** a limit that depends on another setting (setback at or below normal).
   **`shared_with`:** the value is kept by another device and written there. **`stored_only`:** a
-  program the device keeps but does not use.
+  program the device keeps but the installation does not use: the hot-water and circulation programs of a room
+  unit where a system manager has its own.
 - **`correlation_id`:** any text you choose; the result carries it back, to match answers to
   commands. **`-q 1`:** MQTT quality of service 1, delivery acknowledged by the broker.
 - **Retained:** the broker keeps the last message of the topic and gives it to every new

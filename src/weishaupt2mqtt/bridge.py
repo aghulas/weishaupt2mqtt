@@ -193,8 +193,10 @@ class MqttBridge:
         engine = self.engine
         checksum, listed = engine.checksum_capability, list(engine.hypotheses_listed)
         uncovered, reachable = engine.boilers_without_definitions, engine.ebusd_reachable
+        manager = engine.system_manager
         new = await engine.refresh_devices()
-        if new or engine.checksum_capability != checksum or engine.hypotheses_listed != listed:
+        if (new or engine.checksum_capability != checksum or engine.hypotheses_listed != listed
+                or engine.system_manager != manager):
             await self.publish_bridge_info()
             await self.publish_metadata()
             await self.publish_descriptor()

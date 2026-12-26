@@ -567,7 +567,7 @@ which point. A point is a parameter, or a field of a message of several values (
 | the register of the write definition ebusd loaded | `write.target` | `<address>:<register>`; the 10 s are per register. |
 | `messages[].write.above` / `.below` | `write.linked_bounds` | as full keys; only the links the bridge holds the write to. |
 | `messages[].write.source`, `.runtime_checksum`, `.open` | *(not carried)* | internal to the bridge. |
-| `groups[]` of family `program` | `programs[]` | `write_state`: `open` when the bridge accepts to write the 21 slots, `closed_here` when the definitions prove them and it does not, `read_only` for a program kept by another device; `stored_only` from the group. |
+| `groups[]` of family `program` | `programs[]` | `write_state`: `open` when the bridge accepts to write the 21 slots, `closed_here` when the definitions prove them and it does not, `read_only` for a program kept by another device; `stored_only` of the group where a system manager is on the bus, `false` without one. |
 | `groups[]` of family `fault_counter` | `parameters` of kind `counter` | the counters are values of `<circuit>/state`, a field per fault number. |
 | `groups[]` of family `fault_history` | `faults[]` + `fault_catalogues` | a block per boiler (`history` on `<circuit>/faults`), named by its regulation; the catalogue is `vendor_code_lists["wtc-gb-faults"]` when the definitions have it, else rebuilt from the counter descriptions (codes `F<n>`/`W<n>`). Its entries carry no `value`: no block of this bridge has an `active` link. |
 

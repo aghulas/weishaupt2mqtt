@@ -376,7 +376,13 @@ the slots and the bridge refuses the write all the same, `read_only` for a progr
 device (`shared_with`). The descriptor has no `writable`: that boolean stays in the payload of the
 program topic, unchanged. A program with `stored_only: true` is kept by the device but not followed
 by the installation; it belongs to no regulation, and the bridge accepts to write it when its
-slots are open. The heating programs of a room unit are those of its heating circuit; the hot water
+slots are open. These are the hot water and circulation programs of a room unit (`dhw_stored`,
+`circulation_stored`) beside a system manager, which follows its own. Without a system manager they are
+`stored_only: false` and belong to the room unit's heating circuit: such a unit can handle the hot water itself. From
+0.6.9 the descriptor and the program topic say the same, and both follow a system manager found later.
+Up to 0.6.8 the program topic always said `false`, and the descriptor `true` even without a manager.
+`stored_only` of the groups in `bridge/metadata` is that of the definitions, which do not make the
+difference. The heating programs of a room unit are those of its heating circuit; the hot water
 and circulation programs the manager keeps (`em1/dhw`, `em1/circulation`) are those of `dhw`.
 
 **Faults.** Each boiler has a block of `faults`, named by its regulation's `faults`:
@@ -869,6 +875,8 @@ Example (`weishaupt/fs1/program/heating1`):
   "_updated": "2026-11-24T16:30:05+01:00"
 }
 ```
+
+`stored_only` is `true` for a program the installation does not follow (from 0.6.9; see "Programs" of the descriptor).
 
 For a shared store (e.g. `weishaupt/fs2/program/heating1`), `"writable": false` and
 `"shared_with": "fs1/heating1"`.

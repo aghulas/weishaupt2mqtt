@@ -32,6 +32,11 @@ release. What a published version does differently from the contract is kept in
 - **`refresh` of a weekly program slot or of a fault memory entry** publishes the weekly program or the fault memory again.
   It put the raw slot into `<circuit>/state` instead. `refresh` of a value that a device sends by itself (the status of a
   boiler, for example) publishes what ebusd last heard, where it always failed.
+- **`stored_only` of a weekly program says the same everywhere, and depends on the installation.** It marks the hot-water and
+  circulation programs of a room unit that a system manager replaces by its own. The program topic always said `false`, and
+  `bridge/descriptor` always `true`. Both now say `true` with a system manager on the bus and `false` without one, where the
+  room unit can handle the hot water itself; its programs then belong to its heating circuit in the descriptor. The writing of
+  these programs does not change.
 - **A setting or weekly program is no longer missing for an hour after one failed read.** On a noisy bus, a read that failed
   during the first pass was tried again only by the next hourly pass. It is now tried again within the next reading passes,
   up to three times in all.
