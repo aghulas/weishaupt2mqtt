@@ -154,6 +154,10 @@ Published at startup and whenever any field changes (looked at after each readin
     from its start again. An ebusd that keeps going away is thus never asked for everything again.
   - A setting, program or fault memory at which ebusd stops answering three times is left out until the next hourly
     pass, with a line in the log, and the rest is read.
+  - From 0.6.9 a setting or weekly program the bus fails to read (a timeout, an answer cut short) is asked for again in
+    the next reading passes, three times in all, then by the next hourly pass. Up to 0.6.8 one failed read left it missing,
+    or as old as before, until that pass. That ebusd holds no value, does not know the message, or refuses the value of the
+    device is an answer: it is not asked again.
   - Without a signal on the bus when a full read is due, nothing of it is read; it is read once the signal is back.
   - From 0.6.8 the same holds when the signal is lost during a full read, and when ebusd restarted during one without the
     bridge noticing (it waits while an installation report is read): the settings, programs and fault memories not read

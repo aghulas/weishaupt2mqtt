@@ -20,6 +20,9 @@ release. What a published version does differently from the contract is kept in
 - **With an external ebusd**, update its definitions together with the metadata of the bridge: 54 settings change their
   number type with 4.8.0 (setpoints, flow limits, holiday dates, most settings of the system manager) and are read only
   while the two differ.
+- **A setting or weekly program is no longer missing for an hour after one failed read.** On a noisy bus, a read that failed
+  during the first pass was tried again only by the next hourly pass. It is now tried again within the next reading passes,
+  up to three times in all.
 - **A device that no longer sends is named.** What the devices send by themselves (boiler status, heat demand, exchange with
   the heating modules) stayed published with its last values, however old, when a device went silent. `<circuit>/state` now
   has `_silent`: the messages not received for more than 15 minutes, with the time the bridge last saw one. The load of a boiler,

@@ -235,15 +235,14 @@ class MqttBridge:
             await self.clean_retained(circuit)
 
     async def _poll_unread(self) -> None:
-        # What a full read had not reached when ebusd stopped answering or the bus lost its signal, or could not read yet
-        # (nothing, as a rule): read now rather than at the next hourly pass, each circuit once ebusd holds its
-        # definitions again. Only what is missing, so that an ebusd that keeps going away is never asked for the same
-        # settings again and again.
+        # What a full read had not reached when ebusd stopped answering or the bus lost its signal, or could not read (nothing,
+        # as a rule): read now rather than at the next hourly pass, each circuit once ebusd holds its definitions again.
+        # Only what is missing, so that an ebusd that keeps going away is never asked for the same settings again and again.
         engine = self.engine
         circuits = await engine.unread_circuits()
         if not circuits:
             return
-        _LOGGER.info("Reading what a full read left unread: %s", circuits)
+        _LOGGER.info("Reading what is still to be read: %s", circuits)
         try:
             for circuit in await engine.poll_messages(("on_demand",), circuits, unread=True):
                 await self.publish_circuit_state(circuit)

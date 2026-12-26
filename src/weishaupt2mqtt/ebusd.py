@@ -75,6 +75,11 @@ class EbusdInvalidArgument(EbusdError):
     """ebusd refused the arguments (for `write -h`: a definition matched, of another circuit)."""
 
 
+class EbusdInvalidValue(EbusdError):
+    """The device answered, and ebusd refuses the value: outside the range of its definition, or not decodable. ebusd
+    keeps the refused answer as long as a value: only `read -f` asks the device again."""
+
+
 class EbusdLate(EbusdError):
     """A command that had to go out by a deadline was not sent: the deadline had passed."""
 
@@ -223,6 +228,8 @@ def _raise_for(answer: str, command: str) -> None:
                         ("element not found", EbusdNotFound), ("invalid argument", EbusdInvalidArgument)):
         if text in reason:
             raise error(reason)
+    if "out of valid range" in reason or " in decode" in reason:
+        raise EbusdInvalidValue(f"{command}: {reason}")
     raise EbusdError(f"{command}: {reason}")
 
 

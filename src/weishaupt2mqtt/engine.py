@@ -23,10 +23,13 @@ from .decoding import (
     ranges_to_list as _ranges_to_list,
 )
 from .ebusd import (
+    CommandRefused,
     EbusdClient,
     EbusdConnectionError,
     EbusdError,
     EbusdInfo,
+    EbusdInvalidArgument,
+    EbusdInvalidValue,
     EbusdLate,
     EbusdNoData,
     EbusdNoSignal,
@@ -79,7 +82,11 @@ NO_OUTSIDE = -100.0  # what a room unit answers for the outside temperature whil
 NO_FILE_AFTER = 10.0
 NO_FILE_AT_MOST = 60.0
 LOSSES_AT_MOST = 3  # times ebusd may stop answering at the same setting, program or fault memory of a full read
-REFUSALS_AT_MOST = 3  # times a fault memory with an entry not answered is read before it is taken without it
+# times in a row a setting or weekly program the bus fails to read is asked for before the next hourly pass, and a fault
+# memory with an entry not answered before it is taken without it
+REFUSALS_AT_MOST = 3
+# errors that are an answer, not a failure of the bus: asking again at once changes nothing
+_ANSWERS = (EbusdNoData, EbusdNotFound, EbusdInvalidArgument, EbusdInvalidValue, CommandRefused)
 STALL_AFTER = 300.0  # seconds without any reading activity after which the reading loop counts as stalled
 
 
@@ -166,7 +173,9 @@ class WeishauptEngine:
         # settings by message key, `<circuit>/<program>`, `<circuit>/faults`
         self.unread: set[str] = set()
         self._losses: dict[str, int] = {}  # of `unread`: how often ebusd stopped answering at it (`_lost_at`)
-        self._refusals: dict[str, int] = {}  # circuit -> how often its fault memory was read with an entry missing
+        # one of `unread` -> how often the bus failed to read it (`_failed_at`); circuit -> how often its fault memory was
+        # read with an entry missing
+        self._refusals: dict[str, int] = {}
         self._fault_reads: dict[str, tuple[str, ...]] = {}  # last answer of each message of the fault memories
         self.signal_lost = False  # a read found no signal on the bus since ebusd was last asked for its state
 
@@ -549,8 +558,10 @@ class WeishauptEngine:
 
     def begin_full_read(self, circuits: list[str] | None = None, *, settings: bool = True, faults: bool = True) -> None:
         """Note what a full read of the present circuits (or `circuits` of them) is to read: the settings and the
-        programs, the fault memory. Each is taken out of `unread` once ebusd has answered for it, a value or an error
-        of the device (not that the bus has no signal, or that its file is not loaded), or has stopped answering at it `LOSSES_AT_MOST` times."""
+        programs, the fault memory. Each is taken out of `unread` once ebusd has answered for it (a value, that it holds
+        none, or that it refuses the one of the device), once the bus has failed to read it `REFUSALS_AT_MOST` times, or
+        once ebusd has stopped answering at it `LOSSES_AT_MOST` times; not because the bus has no signal, or because its
+        file is not loaded."""
         for circuit in self._of_present(circuits):
             if settings:
                 self.unread |= {m.key for m in self._messages_by_circuit.get(circuit, ()) if self._is_setting(m)}
@@ -561,6 +572,17 @@ class WeishauptEngine:
     def _answered(self, key: str) -> None:
         self.unread.discard(key)
         self._losses.pop(key, None)
+        self._refusals.pop(key, None)
+
+    def _failed_at(self, key: str) -> None:
+        """The bus failed to read this one of `unread` (a timeout, an answer cut short): asked for again in the next
+        passes, `REFUSALS_AT_MOST` times in all, then by the next hourly one."""
+        if key not in self.unread:
+            return
+        self._refusals[key] = self._refusals.get(key, 0) + 1
+        if self._refusals[key] >= REFUSALS_AT_MOST:
+            _LOGGER.debug("%s not read %d times in a row: left to the next hourly pass", key, REFUSALS_AT_MOST)
+            self._answered(key)
 
     def _lost_at(self, key: str) -> None:
         """ebusd stopped answering at this one of `unread`. Tried again and again, a read it never answers in time, or
@@ -629,8 +651,11 @@ class WeishauptEngine:
             raise
         except (EbusdNoSignal, EbusdNotLoaded):
             raise
-        except EbusdError:
+        except _ANSWERS:
             self._answered(msg.key)
+            raise
+        except EbusdError:
+            self._failed_at(msg.key)
             raise
         self._answered(msg.key)
         return raw
@@ -836,12 +861,14 @@ class WeishauptEngine:
         return changed
 
     async def _poll_single_program(self, circuit: str, prog_id: str, group: Any) -> bool:
-        """Read one weekly program across 7 days; return True if its state changed. EbusdNoSignal when the bus has no
-        signal, EbusdNotLoaded when ebusd restarted: the week is not read whole, and the last good one stays."""
+        """Read one weekly program across 7 days; return True if its state changed. An EbusdError when the week is not read
+        whole and is to be read again soon, the last good one staying: the bus has no signal, ebusd restarted
+        (EbusdNotLoaded), or the bus failed to read a slot."""
         days_map: dict[str, list[str]] = {}
         shared_with: str | None = None
         stored_only = False
         incomplete = False  # a slot read failed in this pass: the week read is not the week of the device
+        failed: EbusdError | None = None  # it failed on the bus
         held = False  # ebusd holds a line of the program
         for day in range(1, 8):
             ranges: list[tuple[int, int]] = []
@@ -869,6 +896,8 @@ class WeishauptEngine:
                     _LOGGER.debug("Read %s/%s failed: %s", circuit, msg.name, err)
                     # the other slots are still read, so that ebusd holds them for the next pass
                     incomplete = True
+                    if not isinstance(err, _ANSWERS):
+                        failed = err
                     continue
                 held = True
                 raw_val = raw_of_fields(raw_fields)
@@ -879,6 +908,8 @@ class WeishauptEngine:
             ranges.sort()
             days_map[str(day)] = _ranges_to_list(ranges)
 
+        if failed is not None:
+            raise failed
         if incomplete:
             # a failed read is not an empty slot: the last good week stays (nothing is published for a program that
             # never had one), so that a bus timeout is not published as a schedule change
@@ -918,6 +949,8 @@ class WeishauptEngine:
                         raise
                     except (EbusdNoSignal, EbusdNotLoaded):
                         pass  # it stays `unread`
+                    except EbusdError:
+                        self._failed_at(key)
                     else:
                         self._answered(key)
                 if key in self._unreported:
