@@ -154,6 +154,7 @@ Published at startup and whenever any field changes (looked at after each readin
     from its start again. An ebusd that keeps going away is thus never asked for everything again.
   - A setting, program or fault memory at which ebusd stops answering three times is left out until the next hourly
     pass, with a line in the log, and the rest is read.
+  - Without a signal on the bus when a full read is due, nothing of it is read; it is read once the signal is back.
   - Up to 0.6.6 the settings, programs and fault memories not read yet were missing, or as old as before, until the
     next hourly pass, and an hourly pass before ebusd had loaded its files again published the weekly programs as empty.
 - `boilers_without_definitions` (from 0.6.5): the boiler addresses (`08`, `18`, `38`, `78`, `f8`, in lower-case hex,

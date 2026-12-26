@@ -4,6 +4,32 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.6.7 (2026-12-26)
+
+Corrections of what the bridge does while ebusd starts or restarts. Writes and their guards do not change.
+
+- **ebusd restarted, or away for a moment, during a full read** (the first minutes after a start, a device just found, the
+  hourly pass): the bridge goes on where it stopped once ebusd answers again and has loaded the file of the device. The
+  settings, weekly programs and fault memories not read yet were missing until the next hourly pass. What was published
+  before stays, and nothing ebusd answered for is asked again but the program or fault memory at which it stopped, however
+  often it goes away. A program read just before is published too. A read at which ebusd stops answering three times is
+  left out until the next hourly pass, with a line in the log, and the rest is read.
+- **ebusd restarted shortly before an hourly pass**: the weekly programs of a device whose file was not loaded again yet
+  were published as empty weeks, and its settings not read, until the next hourly pass. They are read once the file is
+  loaded, and a program ebusd holds no definitions of is no longer published as an empty week.
+- **No signal on the bus when a full read is due**: the settings, weekly programs and fault memories wait, and are read once
+  the signal is back, not at the next hourly pass.
+- `bridge/state` is `online` again as soon as ebusd answers, not at the end of the reading pass that follows.
+- A read during which ebusd closes the connection no longer publishes `null` for that value.
+- **The level `install` is no longer reported missing by mistake.** A bridge started in the few seconds in which ebusd had
+  loaded the file of the first device and not yet that of the system manager logged that ebusd "was not granted that
+  level" and advised `--accesslevel=install`, with `install_level_missing` `true`, although ebusd had the level. A level
+  really missing is reported as before, once the files are loaded.
+- **The system manager is taken once its own file is loaded**, not on its status broadcast alone, which ebusd knows
+  earlier: `ka` is in `circuits_waiting` until then, a few seconds as a rule, and its status is published from then on.
+  Taken too early, its settings could be missing until the next hourly pass, and be read only until another device
+  appeared or the bridge restarted.
+
 ## 0.6.6 (2026-12-26)
 
 A correction of `boilers_without_definitions`. Values, writes and what is asked on the bus do not change.
