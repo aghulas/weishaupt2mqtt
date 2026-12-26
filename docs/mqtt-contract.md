@@ -908,10 +908,11 @@ measured values below are invented for the example:
   `number` is the fault number, `count` its count (a number; `null` while the counter has not been
   read), `text` the line of the manual's fault list in the languages of the definitions (`null`
   when the definitions carry none), `key` the message of `<circuit>/state` the count is read in.
-- **Age.** The pointer and the counters are read with the other `<circuit>/state` values; the slots
-  are asked of the device once a day (`faults_cache_age`). For up to that cache age after a new
-  fault, the pointer can name a slot whose cached contents are older, which would put a stale entry
-  first — to validate on the real bus.
+- **Age.** The pointer and the counters are read every hour, the slots asked of the device once a day
+  (`faults_cache_age`). From 0.6.9 the pointer and the counters are read first: when one of them
+  changed, and once after the bridge starts, all the slots are asked of the device at once. A new
+  fault is therefore there an hour later, two at worst, with its own values. Up to 0.6.8 an older entry could
+  come first for up to that cache age. Tested on a simulated bus only.
 - **The oil boiler (`ob`, WTC-OB, definitions 2.4.0 and later).** The same payload, with sixteen
   entries instead of six. Each entry is read as two messages, `FaultHistoryEntry<n>` (number, kind,
   `operatingphase`, `load`, `burnerruntime`) and `FaultHistoryEntry<n>Values` (`part_of` the first:

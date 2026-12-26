@@ -20,6 +20,10 @@ release. What a published version does differently from the contract is kept in
 - **With an external ebusd**, update its definitions together with the metadata of the bridge: 54 settings change their
   number type with 4.8.0 (setpoints, flow limits, holiday dates, most settings of the system manager) and are read only
   while the two differ.
+- **A new fault of a boiler is shown by the hourly pass, with its own values.** The bridge read which entry of the fault
+  memory is the latest, but took the entry itself from the memory of ebusd, for up to a day: an old fault could stand first
+  in `history`. When the pointer or a fault counter changed, and once after the bridge starts, the entries are now asked of
+  the boiler.
 - **A setting or weekly program is no longer missing for an hour after one failed read.** On a noisy bus, a read that failed
   during the first pass was tried again only by the next hourly pass. It is now tried again within the next reading passes,
   up to three times in all.

@@ -219,7 +219,8 @@ The first pass reads every setting, the programs and the fault memory from the d
 slow: on the test installation it took about a quarter of an hour before all topics were there.
 After it: live values are refreshed every 15 s from what
 ebusd hears and every 60 s for the values it must ask for, settings and counters every hour,
-programs and fault memory from the devices once a day. A setting changed on a controller itself
+programs and fault memory from the devices once a day, the fault memory also when its pointer or a
+counter says there is a new fault. A setting changed on a controller itself
 can therefore take an hour to show; `{"refresh": "<circuit>/<message>"}` on
 `weishaupt/bridge/config/set` reads one at once.
 
@@ -625,9 +626,9 @@ automat's names, so its operating phases would be published under the wrong name
   `sync_clock` failed: do not use the clock with those versions.
 - **Regulation descriptor and fault memory: not checked on a bus in 0.1.9.** The document on
   `bridge/descriptor`, the order of the fault memory on `<circuit>/faults` (most recent first, from
-  the automat's pointer) and the counts of its counters were run against a simulated bus only. For up
-  to a day after a new fault an older entry may come first (the pointer is read more often than the
-  slots). Up to 0.1.5 the memory came in slot order and every count was `null`.
+  the automat's pointer) and the counts of its counters were run against a simulated bus only. A new
+  fault shows at the next hourly pass (up to 0.6.8 an older entry could come first for up to a day).
+  Up to 0.1.5 the memory came in slot order and every count was `null`.
 - **Health follows ebusd's word.** `bridge/state` turns `offline` when ebusd says it has no
   signal, about a minute after ebusd noticed. A device that stops answering while the bus is up
   does not change it: its values simply stop moving (`"_updated"`).

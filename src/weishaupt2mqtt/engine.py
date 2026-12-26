@@ -176,7 +176,12 @@ class WeishauptEngine:
         # one of `unread` -> how often the bus failed to read it (`_failed_at`); circuit -> how often its fault memory was
         # read with an entry missing
         self._refusals: dict[str, int] = {}
+        # messages of which the device may hold another value than ebusd's memory: read from the device, whatever ebusd
+        # holds, until it has answered (`_read_guarded`)
+        self._stale: set[str] = set()
         self._fault_reads: dict[str, tuple[str, ...]] = {}  # last answer of each message of the fault memories
+        # last value of the pointer and of the counters of the fault memories: another one says that there is a new fault
+        self._fault_marks: dict[str, Any] = {}
         self.signal_lost = False  # a read found no signal on the bus since ebusd was last asked for its state
 
         # Latest decoded state per circuit / program / faults
@@ -647,13 +652,16 @@ class WeishauptEngine:
     async def _read_guarded(self, msg: Message, max_age: int | None) -> tuple[str, ...]:
         """A read of a full read for `msg` (`_with_fallbacks`). An answer whose first byte is not 0 (`guard` in the metadata)
         is no reading, and ebusd holds it as long as one: the device is asked once more, at once. EbusdInvalidValue when
-        it answers so again."""
+        it answers so again. A message of `_stale` is read from the device in any case."""
         async def read(age: int | None) -> tuple[str, ...]:
             raw = await self._with_fallbacks(msg, lambda circuit, name: self._poll_read(circuit, name, age, full=True))
             if not decode_message(msg, raw)[0]:
                 raise EbusdInvalidValue(f"{msg.key}: the first byte of the answer is not 0")
+            self._stale.discard(msg.key)
             return raw
 
+        if msg.key in self._stale:
+            max_age = None
         try:
             return await read(max_age)
         except EbusdInvalidValue:
@@ -983,8 +991,12 @@ class WeishauptEngine:
     async def _poll_circuit_faults(self, circuit: str) -> bool:
         """Read fault memory and counters for one circuit; return True if its faults state changed. An EbusdError when
         it is to be read again soon, the last good history staying: without a signal on the bus, when ebusd
-        restarted, or, up to `REFUSALS_AT_MOST` times, when an entry is not answered. Such an entry is then taken as last read, or left out,
-        so that it does not keep the others from being shown."""
+        restarted, or, up to `REFUSALS_AT_MOST` times, when an entry is not answered. Such an entry is then taken as last
+        read, or left out, so that it does not keep the others from being shown.
+
+        The pointer and the counters are read first. One that is not what it was, or was not read yet, says that there may
+        be a new fault: ebusd then still holds the entry as it was before, for up to a day, so the entries are read from
+        the device."""
         hist_group = next(
             (g for g in self.model.groups.values() if g.circuit == circuit and g.family == "fault_history"),
             None,
@@ -994,18 +1006,21 @@ class WeishauptEngine:
         pointer_name = hist_group.pointer.message if hist_group.pointer else None
         raw_map: dict[str, tuple[str, ...]] = {}
         refused: EbusdError | None = None
-        for msg in self._messages_by_circuit.get(circuit, ()):
+        messages = self._messages_by_circuit.get(circuit, ())
+        entries = [m for m in messages if m.family == "fault_history"]
+        marks = [m for m in messages if m.family == "fault_counter" or m.name == pointer_name]
+        for msg in marks + entries:
             if msg.family == "fault_history":
                 max_age = int(self.config.faults_cache_age)
-            elif msg.family == "fault_counter" or msg.name == pointer_name:
+            else:
                 resolved_age = self.config.max_age_for("passive" if msg.passive else (msg.poll or "on_demand"))
                 assert resolved_age is not None
                 max_age = resolved_age
-            else:
-                continue
             try:
-                raw_map[msg.key] = self._fault_reads[msg.key] = await self._poll_read(
-                    circuit, msg.name, max_age, full=True)
+                raw_map[msg.key] = self._fault_reads[msg.key] = await self._read_guarded(msg, max_age)
+                if msg.family != "fault_history" and self._fault_marks.get(msg.key) != raw_map[msg.key]:
+                    self._fault_marks[msg.key] = raw_map[msg.key]
+                    self._stale.update(entry.key for entry in entries)
             except (EbusdConnectionError, EbusdNoSignal, EbusdNotLoaded):
                 raise
             except (EbusdNoData, EbusdNotFound):
