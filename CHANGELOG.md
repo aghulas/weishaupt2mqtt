@@ -31,8 +31,8 @@ boiler, and when a device goes silent. A write that failed now counts for the wr
 **Writes**
 
 - **A write that ended in `error` counts** for the hourly limit and for the pause of 10 s per setting, as the device may
-  have taken it; one that ebusd did not send does not. Before, an automation that repeated a failing write had no limit.
-  The same holds for the date and time broadcast.
+  have taken it, also when ebusd or the bus signal was lost. Only one that surely was not sent does not count. Before, an
+  automation that repeated a failing write had no limit. The same holds for the date and time broadcast.
 - **After a write that was not confirmed, the value of the device is shown.** The former value could stay for two hours, or
   a day for a weekly program. The bridge now reads the device again, three times at most, then once an hour. It never
   repeats the write. For a weekly program, `error` also gives `slots_written` and `failed_slot`.

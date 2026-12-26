@@ -473,9 +473,9 @@ Accepted keys (one or more per payload, optional `correlation_id`):
   `hex`, which the internal ebusd takes only with the add-on option `report_raw_reads` (it then starts
   with `--enablehex`; off by default). Nothing of the request but `true` is used: no bytes can be
   given. The read takes two to four minutes in the background on most installations, up to eight on the largest,
-  and longer with the experimental reads on (below), 2 s for each: fifteen minutes when the largest has them all. A client
-  must wait that long (the integration 2.15.0 waits ten minutes, 2.16.0 fifteen, then says that the bridge did not
-  answer). The answer is up to 70 kB, 750 kB with the experimental reads: over `mqtt_max_payload` it is not
+  and longer with the experimental reads on (below), 2 s for each: about twenty minutes when the largest has them all. A
+  client must wait that long (the integration 2.15.0 waits ten minutes, 2.16.0 twenty-five, then says that the bridge did
+  not answer). The answer is up to 70 kB, 750 kB with the experimental reads: over `mqtt_max_payload` it is not
   published. The reading loop waits meanwhile; from 0.6.9 `bridge/state` stays `online` while it does (before, a report of
   more than five minutes gave `reading_stalled`). When ebusd does not answer five requests in a row, or has no signal on
   the bus for five in a row, the report ends with `status: "error"`, `reason: "report_failed"`, and `bridge/state` turns
@@ -1066,7 +1066,9 @@ cascade and legionella parameters) **with**
    `write.above`). Reject if out of narrowed bounds. If `current == requested`, publish
    `status: "unchanged"` without writing.
 3. **Rate limit**: check the hourly write budget (EEPROM wear protection) and the 10 s pause per register. From 0.6.9 a
-   write that ended in `error` counts too, as the device may have taken it; only one ebusd did not send is not counted.
+   write that ended in `error` counts too, as the device may have taken it, also when the connection to ebusd or the bus
+   signal was lost. Only one that surely was not sent is not counted: a setting ebusd does not know, a command it refuses,
+   a clock broadcast that comes too late.
    Up to 0.6.8 it was not counted, and a client that repeated a failing command had no limit.
 4. **Write**: send `write [-s ff] -c <circuit> -h <bytes>` to internal `ebusd` (do not connect
    the vendor service tool while writes are enabled).
