@@ -2,6 +2,7 @@
 their own topic, a message a device sends by itself from what ebusd heard. No bus, no broker."""
 from __future__ import annotations
 
+import asyncio
 import json
 
 from test_failed_on_the_bus import Holding
@@ -42,6 +43,37 @@ class Refresh(LossCase):
         self.assertEqual((result["status"], result["changed"]["refreshed"]), ("ok", [week[20]]))
         self.assertIn(self._range(used), pub.last(WEEK)["days"]["7"])
         self.assertNotIn(week[20].split("/")[1], pub.last("weishaupt/fs1/state"))
+
+    async def test_while_the_loop_reads_the_same_week_or_memory(self) -> None:
+        """The loop holds the first part as ebusd had it, and is still reading: it does not publish it over the new one."""
+        for changed, during, topic in (("fs1/HCProgram1Mon1", "fs1/HCProgram1Tue1", WEEK), (f"{SLOT}1", f"{SLOT}4", FAULTS)):
+            with self.subTest(topic=topic):
+                bus, pub, _, bridge = await self._started()
+                before, read = pub.last(topic), bus.read
+
+                async def refreshed(circuit: str, name: str, max_age: int = 60) -> tuple[str, ...]:
+                    if f"{circuit}/{name}" == during:
+                        bus.read = read
+                        if topic == WEEK:
+                            bus.recorded[changed] = ("12:00", "Enabled", "06:00", "Enabled")
+                        else:
+                            bus.fault(1, "57")
+                        await asyncio.ensure_future(self._refresh(pub, bridge, changed))
+                    return await read(circuit, name, max_age)
+
+                bus.read = refreshed
+                sent = len(pub.messages)
+                await self._hourly(bus, bridge)
+                self.assertIs(bus.read, read)
+                key = "days" if topic == WEEK else "history"
+                shown = [payload[key] for t, payload, _ in pub.messages[sent:] if t == topic]
+                self.assertTrue(shown)
+                for payload in shown:
+                    self.assertNotEqual(payload, before[key])
+                if topic == WEEK:
+                    self.assertIn("06:00-12:00", shown[-1]["1"])
+                else:
+                    self.assertIn((1, 57), {(e["slot"], e["number"]) for e in shown[-1]})
 
     @staticmethod
     def _range(slot: tuple[str, ...]) -> str:

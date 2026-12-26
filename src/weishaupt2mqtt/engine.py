@@ -186,8 +186,8 @@ class WeishauptEngine:
         # messages of which the device may hold another value than ebusd's memory: read from the device, whatever ebusd
         # holds, until it has answered (`_read_guarded`)
         self._stale: set[str] = set()
-        # setting or weekly program -> how often `_read_again` was asked for it: another number after a read than before
-        # says that a write came during the read
+        # setting, weekly program or `<circuit>/faults` -> how often `_read_again` was asked for it, or `refresh` read a
+        # part of it: another number after a read than before says that a write or a refresh came during the read
         self._written: Counter[str] = Counter()
         self._fault_reads: dict[str, tuple[str, ...]] = {}  # last answer of each message of the fault memories
         # last value of the pointer and of the counters of the fault memories: another one says that there is a new fault
@@ -926,8 +926,8 @@ class WeishauptEngine:
     async def _poll_single_program(self, circuit: str, prog_id: str, group: Any) -> bool:
         """Read one weekly program across 7 days; return True if its state changed. An EbusdError when the week is not read
         whole and is to be read again soon, the last good one staying: the bus has no signal, ebusd restarted
-        (EbusdNotLoaded), or the bus failed to read a slot. A week written while it was read is read once more: its
-        first slots may be those of before the write."""
+        (EbusdNotLoaded), or the bus failed to read a slot. A week written, or refreshed, while it was read is read once
+        more: its first slots may be those of before."""
         prog_key = f"{circuit}/{prog_id}"
         written = self._written[prog_key]
         days_map: dict[str, list[str]] = {}
@@ -1076,6 +1076,7 @@ class WeishauptEngine:
         raw_map: dict[str, tuple[str, ...]] = {}
         refused: EbusdError | None = None
         none_read = False
+        refreshed = self._written[f"{circuit}/faults"]
         messages = self._messages_by_circuit.get(circuit, ())
         entries = [m for m in messages if m.family == "fault_history"]
         marks = [m for m in messages if m.family == "fault_counter" or m.name == pointer_name]
@@ -1100,6 +1101,8 @@ class WeishauptEngine:
                 refused = err
                 if msg.key in self._fault_reads and msg.key not in self._stale:
                     raw_map[msg.key] = self._fault_reads[msg.key]
+        if self._written[f"{circuit}/faults"] != refreshed:  # an entry read before may be the former one
+            return await self._poll_circuit_faults(circuit)
         if refused is None:
             self._refusals.pop(circuit, None)
         else:
@@ -1609,6 +1612,7 @@ class WeishauptEngine:
                                       "detail": "the device is starting: its first values are not taken"})
             elif valid and part is not None:
                 self._stale.discard(msg.key)
+                self._written[part] += 1  # the reading loop may have read the former one, and be about to publish it
                 parts.setdefault(part, []).append(msg.key)
             elif valid:
                 self._stale.discard(msg.key)
