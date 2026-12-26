@@ -606,7 +606,9 @@ class WeishauptEngine:
 
     def _read_again(self, key: str, *messages: str) -> None:
         """Read this setting or weekly program again in the next pass, `messages` of it from the device: something was sent
-        there, and the bridge does not know what it holds now. Nothing is written again."""
+        there, and the bridge does not know what it holds now. Nothing is written again. The failures of before do not
+        count: it gets all its tries."""
+        self._answered(key)
         self.unread.add(key)
         self._stale.update(messages)
         self._written[key] += 1

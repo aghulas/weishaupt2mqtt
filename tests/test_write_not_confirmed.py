@@ -107,6 +107,18 @@ class NotConfirmed(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bus.asked[SETTING], REFUSALS_AT_MOST)
         self.assertEqual((len(bus.writes), engine.unread), (1, set()))
 
+    async def test_the_failed_reads_of_before_the_write_do_not_count(self) -> None:
+        bus = LosesTheAnswer(SETTING, at_write=False, lost=2)
+        pub, engine, bridge = await self._bridge(bus)
+        engine.unread.add("/".join(SETTING))
+        for _ in range(REFUSALS_AT_MOST - 1):
+            engine._failed_at("/".join(SETTING))
+        await bridge.handle_message("weishaupt/fs1/set", json.dumps({"RoomNormalTemp": 21.5}))
+        for _ in range(3):
+            await bridge.poll_pass()
+        self.assertEqual(pub.last("weishaupt/fs1/state")["RoomNormalTemp"], 21.5)
+        self.assertEqual(engine.unread, set())
+
     async def test_a_weekly_program(self) -> None:
         """The first slot is written and confirmed, the second one sent and not confirmed."""
         for at_write in (False, True):
