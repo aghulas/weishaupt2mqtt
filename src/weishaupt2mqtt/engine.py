@@ -138,8 +138,21 @@ class _Heard:
     """What is known of the receipt of a passive message."""
 
     when: str  # the time ebusd gives, as it writes it
-    since: str  # when the bridge saw that time change (ISO)
+    since: str  # when it was, by the bridge's clock (ISO), `_received_at`
     at: float  # the same, monotonic
+
+
+def _received_at(known: _Heard | None, when: str, before: float, now: float) -> float:
+    """The monotonic time of a receipt ebusd gives as `when`, first seen `now` and not yet `before`: as long after the
+    one before as ebusd says. After a time without ebusd or without MQTT it may be long past. Never earlier than it was:
+    a clock of ebusd set meanwhile, or no receipt known before, gives `now`."""
+    if known is None:
+        return now
+    try:
+        later = (datetime.fromisoformat(when) - datetime.fromisoformat(known.when)).total_seconds()
+    except ValueError:
+        return now
+    return now if later < 0 else min(now, max(before, known.at + later))
 
 
 class WeishauptEngine:
@@ -834,13 +847,16 @@ class WeishauptEngine:
         """Note which passive messages ebusd received since the last pass: it answers a passive value however old it is. The
         time ebusd gives is only compared with the one before, never with the bridge's clock: ebusd's host may run
         another time zone, and change to summer time. A message already silent when the bridge starts counts from the
-        start."""
+        start. EbusdConnectionError when ebusd is gone."""
         try:
             heard = await self.client.last_heard()
-        except EbusdError as err:  # one that is gone is found by the read that follows
+        except EbusdConnectionError:
+            self.ebusd_reachable = False
+            raise
+        except EbusdError as err:
             _LOGGER.debug("Time of receipt of the passive messages not read: %s", err)
             return
-        self._heard_taken = self._monotonic()
+        before, self._heard_taken = self._heard_taken, self._monotonic()
         for msg in self.model.messages.values():
             if not msg.passive:
                 continue
@@ -848,7 +864,9 @@ class WeishauptEngine:
             known = self._heard.get(msg.key)
             # None: ebusd restarted and heard nothing since, which is no news of the device
             if when is not None and (known is None or known.when != when):
-                self._heard[msg.key] = _Heard(when, _now_iso(), self._heard_taken)
+                at = _received_at(known, when, before, self._heard_taken)
+                since = datetime.now().astimezone() - timedelta(seconds=self._heard_taken - at)
+                self._heard[msg.key] = _Heard(when, since.isoformat(timespec="seconds"), at)
 
     def _silent(self, circuit: str, state: dict[str, Any]) -> dict[str, str]:
         """The passive messages of `state` no longer received, with the time they were last seen to be. As of when ebusd was
@@ -862,6 +880,29 @@ class WeishauptEngine:
             if judged is not None and self._heard_taken - judged.at > SILENT_AFTER:
                 found[msg.name] = self._heard[msg.key].since
         return found
+
+    def _judge_silent(self, circuit: str) -> bool:
+        """Put `_silent` into the state of `circuit`. Returns whether it changed: once when a silence starts, once when it
+        ends."""
+        state = self.states[circuit]
+        if not any(m.key in self._heard and m.name in state for m in self._messages_by_circuit.get(circuit, ())):
+            return False
+        silent = self._silent(circuit, state)
+        if state.get("_silent") == silent:
+            return False
+        state["_silent"] = silent
+        return True
+
+    async def judge_states(self) -> None:
+        """Bring `_silent` of every state up to now, before the states are given again: it dates from the last pass, which may
+        be long past. From ebusd's memory, nothing is sent to the bus. EbusdConnectionError when ebusd is gone."""
+        if not self.states:
+            return
+        await self._take_last_heard()
+        for circuit, state in self.states.items():
+            # `_unreported`: values of a pass cut short, given with it
+            if (self._judge_silent(circuit) or circuit in self._unreported) and "_updated" in state:
+                state["_updated"] = _now_iso()
 
     @staticmethod
     def _phase_fault(msg: Message, raw: tuple[str, ...]) -> int | None:
@@ -947,13 +988,9 @@ class WeishauptEngine:
                         circuit_state[name] = decoded
                         circuit_changed = True
                         self._unreported.add(circuit)
-            if "passive" in poll_classes and any(m.key in self._heard and m.name in circuit_state
-                                                 for m in self._messages_by_circuit.get(circuit, ())):
-                silent = self._silent(circuit, circuit_state)
-                if circuit_state.get("_silent") != silent:  # published once when it starts, once when it ends
-                    circuit_state["_silent"] = silent
-                    circuit_changed = True
-                    self._unreported.add(circuit)
+            if "passive" in poll_classes and self._judge_silent(circuit):
+                circuit_changed = True
+                self._unreported.add(circuit)
             if circuit_changed:
                 # the values of hypotheses (experimental reads): named, so that a client can mark them
                 experimental = sorted(name for name in circuit_state

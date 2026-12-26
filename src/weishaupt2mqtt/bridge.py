@@ -35,6 +35,7 @@ class MqttBridge:
         # errors of the MQTT connection itself: they leave `handle_message` and the reading loop (reconnection)
         self.transport_errors: tuple[type[BaseException], ...] = ()
         self._state: str | None = None  # last `bridge/state` published
+        self._health_lock = asyncio.Lock()  # one `publish_health` at a time: the reading loop and `watch_health` call it
         self._info: str | None = None  # last `bridge/info` published
         self._descriptor: str | None = None  # last `bridge/descriptor` published ("" when it was cleared)
         self._metadata: str | None = None  # last `bridge/metadata` published (the index of the parts)
@@ -65,6 +66,7 @@ class MqttBridge:
         self._stated = set()
         self._retained = {}
         self._cleared = set()
+        await self._judge_states()  # those of an earlier connection, given again below
         await self.publish_health()
         await self.publish_metadata()
         await self.publish_descriptor()
@@ -84,14 +86,26 @@ class MqttBridge:
         fault memory is published when it changes: one that changed while the connection failed, sent or not, would not
         reach the broker before its next change, and a broker that restarted may have lost the retained ones."""
         engine = self.engine
-        for circuit, state in list(engine.states.items()):
-            if "_updated" in state:  # else its first reading was cut short: published once it is read
-                await self.publish_circuit_state(circuit)
+        await self._publish_states()
         for circuit, programs in list(engine.programs_state.items()):
             for program_id in list(programs):
                 await self.publish_program(circuit, program_id)
         for circuit in list(engine.faults_state):
             await self.publish_faults(circuit)
+
+    async def _publish_states(self) -> None:
+        for circuit, state in list(self.engine.states.items()):
+            if "_updated" in state:  # else its first reading was cut short: published once it is read
+                await self.publish_circuit_state(circuit)
+
+    async def _judge_states(self) -> bool:
+        """`WeishauptEngine.judge_states`. False when ebusd does not answer: the bridge is `offline` then."""
+        try:
+            await self.engine.judge_states()
+        except EbusdConnectionError as err:
+            _LOGGER.warning("ebusd does not answer: %s", err)
+            return False
+        return True
 
     def _fits(self, topic: str, payload: str) -> bool:
         """Whether `payload` is within `mqtt_max_payload`. A broker closes the connection of a client that sends a
@@ -159,16 +173,25 @@ class MqttBridge:
 
     async def publish_health(self) -> None:
         """Publish `bridge/state` and `bridge/info` if they changed. `online` means values are being read:
-        ebusd answers, it has a signal on the bus and the reading loop works (`health` in `bridge/info`)."""
-        info = self.engine.bridge_info()
-        state = "online" if info["health"]["ok"] else "offline"
-        if state != self._state:
-            if self._state is not None:
-                _LOGGER.warning("Bridge state %s: %s", state, info["health"]["reason"] or "reading again")
-            self._state = state
-            await self.pub.publish(self.topic("bridge/state"), state, retain=True, qos=1)
-        if json.dumps(info, ensure_ascii=False) != self._info:
-            await self.publish_bridge_info()
+        ebusd answers, it has a signal on the bus and the reading loop works (`health` in `bridge/info`).
+
+        Back from `offline`, the states read are published again first, `_silent` as of now. A client cannot tell a bridge
+        that lost ebusd or the signal from one that stopped and holds nothing any more: what it is given again counts, the
+        rest does not."""
+        async with self._health_lock:
+            info = self.engine.bridge_info()
+            if info["health"]["ok"] and self._state == "offline":
+                if await self._judge_states():
+                    await self._publish_states()
+                info = self.engine.bridge_info()  # ebusd may be gone again
+            state = "online" if info["health"]["ok"] else "offline"
+            if state != self._state:
+                if self._state is not None:
+                    _LOGGER.warning("Bridge state %s: %s", state, info["health"]["reason"] or "reading again")
+                self._state = state
+                await self.pub.publish(self.topic("bridge/state"), state, retain=True, qos=1)
+            if json.dumps(info, ensure_ascii=False) != self._info:
+                await self.publish_bridge_info()
 
     async def publish_offline(self) -> None:
         """Before a deliberate disconnection: the broker only sends the last will on an unexpected one."""

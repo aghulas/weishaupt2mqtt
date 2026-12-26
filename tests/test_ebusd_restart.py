@@ -324,7 +324,8 @@ class LostDuringAFullRead(RestartCase):
 
     async def test_online_again_while_the_rest_is_read(self) -> None:
         """What was left is minutes of reading: the bridge is `online` from the moment ebusd answers again, not from the
-        end of that pass on. An ebusd that kept its files, and one that restarted."""
+        end of that pass on. Only the states read before come first. An ebusd that kept its files, and one
+        that restarted."""
         for files in (tuple(FILES), ("08",)):
             with self.subTest(files=files):
                 bus = RestartingEbusd()
@@ -335,13 +336,20 @@ class LostDuringAFullRead(RestartCase):
                 self.assertEqual(engine.health()["reason"], "ebusd_unreachable")
                 left = len(engine.unread)
                 bus.restart(*files)
-                sent = len(pub.messages)
+                sent, before = len(pub.messages), self._published(pub)
                 await self._passes(bus, bridge, 1)
                 topics = [(topic, payload) for topic, payload, _ in pub.messages[sent:]]
                 states = [n for n, (topic, _) in enumerate(topics) if topic == "weishaupt/bridge/state"]
                 self.assertEqual([topics[n][1] for n in states], ["online"])
-                self.assertLess(states[0], min(n for n, (topic, _) in enumerate(topics) if topic.endswith("/state")
-                                               and "/bridge/" not in topic))
+                again = FakePublisher()
+                for topic, payload in topics[:states[0]]:
+                    if topic != "weishaupt/bridge/info":
+                        await again.publish(topic, json.dumps(payload), retain=True)
+                again_states = self._published(again)
+                self.assertEqual(set(again_states), {t for t in before if t.endswith("/state")})
+                for topic, state in again_states.items():  # with what was read just before ebusd stopped
+                    self.assertEqual({**state, **before[topic]}, state)
+                self.assertTrue([topic for topic, _ in topics[states[0]:] if topic.endswith("/state")])
                 self.assertLess(len(engine.unread), left)
                 self.assertTrue(engine.health()["ok"])
 

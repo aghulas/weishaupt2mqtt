@@ -63,6 +63,15 @@ case: published by the bridge when one of the three fails (the reason is `health
 `bridge/info`), and by the broker as MQTT Last Will and Testament (LWT) when the bridge's
 connection drops. The bridge publishes `online` again by itself when reading works again.
 
+**Back from `offline` (from 0.6.9).** On the same connection the bridge first publishes again every `<circuit>/state` it
+has read, changed or not, with `_silent` as of that moment, then `online`. On a new connection, or started again, it
+publishes `online` or `offline`, then what it has read. So a client can go by what it is given: a value in a state
+published since the bridge was last `offline` is as good as its `_silent` says. A value that no state gives again is one
+the bridge does not hold any more (it started again and has not received it): for a message a device sends by itself, a
+client takes it for silent after 15 minutes. A state the broker delivers as retained while `bridge/state` is `offline` is
+from before, and says nothing new. When ebusd is gone again at that moment, nothing is given and the state stays
+`offline`. Programs and fault memories are published again on a new connection only.
+
 A loss of the bus is seen at the next question to ebusd about its state (once a minute with the
 default intervals), and ebusd itself takes some time to give its signal up.
 
@@ -337,8 +346,8 @@ the entry (`"Setback"`), not the raw register value that keys `value_labels` in 
 **`read.cadence_s` and `read.max_age_s`.** `cadence_s` is the period the reading loop reads the
 message at, from the intervals of the configuration: 15 s for what ebusd hears, 60 s for the live
 values it asks for, 3600 s for settings and programs. It is a period of reading, not of
-publication: the state topic is published again only when a value changed, and a pass also lasts
-the time of its reads. `max_age_s` is the age up to which a read takes the value ebusd holds
+publication: the state topic is published again only when a value changed (and once when the bridge
+is back from `offline`), and a pass also lasts the time of its reads. `max_age_s` is the age up to which a read takes the value ebusd holds
 instead of asking the device: 3600 s for what it heard, 60 s for live values, 3600 s for settings,
 a day for programs. A setting changed on the controller itself shows at the next read that asks
 the device, at worst `cadence_s + max_age_s` later; `refresh` reads it at once. The state carries the time of the last change of a circuit
@@ -603,9 +612,10 @@ are aggregated under `/program/<program_id>`, and raw fault slots, which are agg
   after a new fault (see its "Age"). A setting changed on a
   controller itself therefore shows up to an hour later, two at worst; `refresh` reads it at once.
 - From 0.6.9 `"_silent"`, on a circuit with messages the devices send by themselves (passive): the names of those not
-  received for more than 15 minutes, each with the time the bridge last saw one arrive. That is at the earliest the start
-  of the bridge, or its first reading after a period without MQTT or without ebusd in which the device still sent one:
-  the message itself may be older, and the 15 minutes start again then. `{}` while all of them come. Their last values
+  received for more than 15 minutes, each with the time the last one arrived, to one reading pass. That is at the earliest
+  the start of the bridge: a message ebusd holds from before may be older, and the 15 minutes start again then. A time
+  without MQTT, ebusd or signal does not start them again: what ebusd received meanwhile counts from when it came, by the
+  times ebusd gives. `{}` while all of them come. Their last values
   stay published: a client shows them as old. The devices send them every 10 to 30 s. A boiler sends its load
   (`Boiler1Power` and so on) only while heat is asked of it: it is named with the status of that boiler, never alone.
   The cause does not matter: a device switched off, or a bus without a signal. `broadcast/Datetime`, read once an hour,
@@ -619,7 +629,8 @@ are aggregated under `/program/<program_id>`, and raw fault slots, which are agg
 - From 0.5.0, with the experimental reads on, `"_experimental"`: the names of the values of the
   circuit whose meaning is a hypothesis (`status: "hypothesis"` in the metadata). Not established:
   shown apart, never as a setting one can change.
-- Published when a value changed. A device whose reads fail keeps the state retained before:
+- Published when a value changed, and from 0.6.9 when the bridge is back from `offline` (see `bridge/state`): the same
+  values may come again, `"_updated"` then stays as it was. A device whose reads fail keeps the state retained before:
   nothing replaces it.
 - A state an earlier run left retained, which the bridge has not published on this connection yet,
   is republished at once without the keys under a name the metadata no longer gives them: a
