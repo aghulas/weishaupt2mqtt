@@ -117,6 +117,39 @@ class ANewFault(LossCase):
         first = pub.last(FAULTS)["history"][0]
         self.assertEqual((first["slot"], first["number"]), (3, 57))
 
+    async def test_an_entry_that_stays_silent_is_left_out_not_shown_as_it_was(self) -> None:
+        """What was read of it before is no longer there: it would be shown as the latest fault."""
+        bus = Holding()
+        self._write(bus, 2, "11")
+        bus.fault(3, "12")
+        pub, engine, bridge = await self._bridge(bus)
+        await self._passes(bus, bridge, 1)
+        self._write(bus, 3, "57")
+        bus.refused = {f"{SLOT}3"}
+        bus.cache.clear()
+        await self._hourly(bus, bridge, 6)
+        shown = pub.last(FAULTS)["history"]
+        self.assertEqual((shown[0]["slot"], shown[0]["number"]), (2, 11))
+        self.assertNotIn(3, {entry["slot"] for entry in shown})
+        self.assertEqual(engine.unread, set())
+        bus.refused.clear()
+        await self._hourly(bus, bridge)
+        first = pub.last(FAULTS)["history"][0]
+        self.assertEqual((first["slot"], first["number"]), (3, 57))
+
+    async def test_no_entry_answered_the_history_stays_and_the_counters_are_shown(self) -> None:
+        bus = Holding()
+        pub, _, bridge = await self._bridge(bus)
+        await self._passes(bus, bridge, 1)
+        before = pub.last(FAULTS)["history"]
+        self.assertTrue(before)
+        bus.recorded["bc1/FaultCounters1"] = ("0", "9", *bus.recorded["bc1/FaultCounters1"][2:])
+        bus.refused = {f"{SLOT}{n}" for n in range(1, 7)}
+        bus.cache.clear()
+        await self._hourly(bus, bridge, 6)
+        self.assertEqual(pub.last(FAULTS)["history"], before)
+        self.assertIn(9, [counter["count"] for counter in pub.last(FAULTS)["counters"]])
+
     async def test_on_the_oil_boiler_with_both_messages_of_the_entry(self) -> None:
         bus = Ebusd48(RAW_48, OIL_ALONE, INSTALL)
         held: dict[str, tuple[str, ...]] = {}

@@ -932,7 +932,8 @@ measured values below are invented for the example:
   time with an entry.
 - **An entry not answered.** From 0.6.8 the last good payload stays while the bridge reads the memory again, up to three
   times within the next reading passes. Then the entry is taken as it was last read, or is missing from `history` when it
-  has not been read since the bridge started; when it is the most recent one, `history[0]` is the one before it. A memory
+  has not been read since the bridge started, or, from 0.6.9, when a new fault may have been written to it since; an
+  hourly pass that reads it shows it. When it is the most recent one, `history[0]` is the one before it. A memory
   of which no entry was ever read is not published. Up to 0.6.7 `history` was `[]` as soon as one slot was not read.
 - **Order.** The automat writes the slots as a ring and keeps a pointer to the last one written
   (`FaultHistoryPointer`, also a value of `<circuit>/state`). The bridge starts from that slot and

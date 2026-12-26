@@ -1060,7 +1060,8 @@ class WeishauptEngine:
         """Read fault memory and counters for one circuit; return True if its faults state changed. An EbusdError when
         it is to be read again soon, the last good history staying: without a signal on the bus, when ebusd
         restarted, or, up to `REFUSALS_AT_MOST` times, when an entry is not answered. Such an entry is then taken as last
-        read, or left out, so that it does not keep the others from being shown.
+        read, or left out when it was never read or may have changed since (`_stale`), so that it does not keep the others
+        from being shown.
 
         The pointer and the counters are read first. One that is not what it was, or was not read yet, says that there may
         be a new fault: ebusd then still holds the entry as it was before, for up to a day, so the entries are read from
@@ -1074,6 +1075,7 @@ class WeishauptEngine:
         pointer_name = hist_group.pointer.message if hist_group.pointer else None
         raw_map: dict[str, tuple[str, ...]] = {}
         refused: EbusdError | None = None
+        none_read = False
         messages = self._messages_by_circuit.get(circuit, ())
         entries = [m for m in messages if m.family == "fault_history"]
         marks = [m for m in messages if m.family == "fault_counter" or m.name == pointer_name]
@@ -1096,7 +1098,7 @@ class WeishauptEngine:
             except EbusdError as err:
                 _LOGGER.debug("Read %s failed: %s", msg.key, err)
                 refused = err
-                if msg.key in self._fault_reads:
+                if msg.key in self._fault_reads and msg.key not in self._stale:
                     raw_map[msg.key] = self._fault_reads[msg.key]
         if refused is None:
             self._refusals.pop(circuit, None)
@@ -1105,11 +1107,14 @@ class WeishauptEngine:
             if self._refusals[circuit] < REFUSALS_AT_MOST:
                 raise refused
             del self._refusals[circuit]
-            if raw_map.keys().isdisjoint(hist_group.members):
-                return False  # no entry was ever read: that is no empty memory
+            if raw_map.keys().isdisjoint(hist_group.members):  # no entry read: that is no empty memory
+                if circuit not in self.faults_state:
+                    return False
+                none_read = True
 
         pointer_key = f"{circuit}/{pointer_name}" if pointer_name else None
-        history_list = faults.history(self.model, raw_map.get, hist_group, pointer_key)
+        history_list = (self.faults_state[circuit]["history"] if none_read
+                        else faults.history(self.model, raw_map.get, hist_group, pointer_key))
         counters_list = faults.counters(self.model, raw_map.get, circuit)
         payload = {"circuit": circuit, "history": history_list, "counters": counters_list}
         prev = self.faults_state.get(circuit)
