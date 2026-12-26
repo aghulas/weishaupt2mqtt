@@ -59,8 +59,9 @@ from .writes import WriteSpec, linked
 _LOGGER = logging.getLogger(__name__)
 # Device types of the boiler automats (`devices[].type` of the metadata): nothing is ever written to them, whatever
 # the definitions or ebusd allow. `boiler_circuits` of the engine are their circuits, and always these five: the gas
-# boilers WTC-GB, the oil boiler WTC-OB, the gas automats of the WTC-A series (`gas_boiler_a`, definitions 3.1).
-BOILER_TYPES = frozenset({"boiler", "oil_boiler", "gas_boiler_a"})
+# boilers WTC-GB, the oil boiler WTC-OB, the gas automats of the WTC-A series (`gas_boiler_a`, definitions 3.1; the
+# software 02.16 is a type of its own from 4.8.0, `gas_boiler_a_early`, circuit `ga216`).
+BOILER_TYPES = frozenset({"boiler", "oil_boiler", "gas_boiler_a", "gas_boiler_a_early"})
 BOILER_CIRCUITS = frozenset({"bc1", "bc2", "ob", "ga12", "ga315"})
 CLOCK_KEY = "broadcast/Datetime"
 CLOCK_REGISTER = "fe:0700"  # key of the clock broadcast in the write guard

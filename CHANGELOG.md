@@ -10,7 +10,8 @@ release. What a published version does differently from the contract is kept in
   - A setting with a range that holds no value (a flow limit of a room unit, for example) is `null`. ebusd refused it as an
     error before, and the value was missing or stayed the last one. A setting without a value is not written.
   - A holiday day or month that is not set is published as `0`. It cannot be written as `0`.
-  - The gas boiler WTC-A with software 02.16 is read, as `ga216`: its user settings. Read only.
+  - The gas boiler WTC-A with software 02.16 is read, as `ga216`: its user settings. Read only, like every boiler: the bridge
+    refuses any write to it, whatever the definitions or ebusd allow.
   - WTC-A 03.15 and 12.00: `UserSettings` is published without the experimental reads (summer/winter changeover and room
     setpoints; the hot-water setpoint on 03.15, the flow setpoints on 12.00). On 03.15 the actual fan speed and the signal
     to the heating pump are too. Read only.

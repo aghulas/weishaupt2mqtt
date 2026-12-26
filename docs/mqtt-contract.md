@@ -17,7 +17,7 @@ supervision tools — operates the heating installation exclusively through this
    discarded. Weekly programs are exposed
    and written by day, not as raw slot telegrams.
 3. **Circuit-keyed topics.** Topics are keyed by ebusd circuit (`ka`, `em1`, `em2`, `em3`, `fs1`,
-   `fs2`, `fs3`, `bc1`, `bc2`, `ob`, `ga12`, `ga315`, `broadcast`) so message names never collide (e.g. `ka/SupplyMaxTemp`
+   `fs2`, `fs3`, `bc1`, `bc2`, `ob`, `ga12`, `ga315`, `ga216`, `broadcast`…) so message names never collide (e.g. `ka/SupplyMaxTemp`
    vs `em1/SupplyMaxTemp`). Device grouping (`manager` → `ka` + `em1`) is published in
    `bridge/metadata`.
 4. **Configurable base topic.** Default is `weishaupt` (configurable via `base_topic`). Every
@@ -936,7 +936,7 @@ Writes are separated by access level so that both the bridge switches and MQTT b
 |---|---|---|---|---|
 | **1 — User** | *End user level* / *Niveau Utilisateur* | `<circuit>/set`, `<circuit>/program/<id>/set` | `writes_enabled` | none |
 | **2 — Installer (controllers)** | *Heating engineer level* / *Niveau Installateur* (`ka`, `em`, `fs`) | `<circuit>/installer/set` | `writes_enabled` + `installer_writes_enabled` | `"confirm": true` |
-| **3 — Boiler automats** | *Heating engineer level — Parameter level* (`bc1`, `bc2`, `ob`) | *(none — read-only)* | — | — |
+| **3 — Boiler automats** | *Heating engineer level — Parameter level* (`bc1`, `bc2`, `ob`, `ga12`, `ga315`, `ga216`…) | *(none — read-only)* | — | — |
 
 ### End user level settings: `weishaupt/<circuit>/set`
 
@@ -992,7 +992,8 @@ cascade and legionella parameters) **with**
   values) instead of `min` and `max`.
 - Sending an *End user level* setting on `/installer/set` is refused
   (`status: "refused", reason: "wrong_level_topic"`).
-- Boiler automat parameters (`bc1`, `bc2`, `ob`, and from the definitions 3.1 `ga12`, `ga315`) are always read-only.
+- Boiler automat parameters (`bc1` to `bc5`, `ob`, `ga12`, `ga315`, `ga306`, `ga216`, and the automats at places 2 to 5 of
+  a cascade, such as `ob_2`) are always read-only.
 
 #### Execution sequence per setting
 

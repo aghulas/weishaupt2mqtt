@@ -25,6 +25,7 @@ from test_definitions_4_7_1 import ADDRESSES, RAW_471
 from test_oil_boiler import REFERENCE, _no_pause
 from weishaupt2mqtt.bridge import MqttBridge
 from weishaupt2mqtt.config import Config
+from weishaupt2mqtt.discovery import BOILER_ADDRESSES
 from weishaupt2mqtt.ebusd import Definition, FieldDefinition
 from weishaupt2mqtt.engine import WeishauptEngine
 from weishaupt2mqtt.model import NEEDS_DEVICE_AT, Model, accepts, single_setting
@@ -232,11 +233,19 @@ class Definitions48(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("AutomatLoad", state)
         self.assertNotIn("ga315/AutomatLoad", bus.reads)
 
+    def test_every_circuit_at_a_boiler_address_is_a_boiler(self) -> None:
+        """Nothing is ever written to one, whatever the definitions or ebusd allow."""
+        engine = WeishauptEngine(Config(metadata_path=METADATA_48), client=Ebusd48(RAW_48, WTC_A, INSTALL))
+        circuits = {c.circuit for d in engine.model.devices.values() for c in d.circuits if c.address in BOILER_ADDRESSES}
+        self.assertIn("ga216", circuits)
+        self.assertEqual(circuits, engine.boiler_circuits)
+
     async def test_the_wtc_a_with_software_02_16(self) -> None:
         pub, engine = await self._start(Ebusd48(RAW_48, EARLY_WTC_A, INSTALL),
                                         writes_enabled=True, installer_writes_enabled=True)
         self.assertIn("ga216", engine.present_circuits)
         self.assertIn("dhwsetpoint", pub.last(f"{BASE}/ga216/state")["UserSettings"])
+        self.assertIn("ga216", engine.boiler_circuits)
         answer = await engine.write_setting("ga216", "UserSettings", 1, topic_level="installer", confirm=True)
         self.assertEqual((answer["status"], answer["reason"]), ("refused", "read_only"))
 
