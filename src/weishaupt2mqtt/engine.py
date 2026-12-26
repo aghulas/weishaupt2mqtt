@@ -739,6 +739,18 @@ class WeishauptEngine:
                 found[msg.name] = self._heard[msg.key].since
         return found
 
+    @staticmethod
+    def _phase_fault(msg: Message, raw: tuple[str, ...]) -> int | None:
+        """The number of a warning or a fault a boiler sends in place of its operating phase: 11 or more, and only while
+        the bit `80` of the byte after the phase is set (`error`, still `ukn2_8` on the WTC-A: seen for 33 on a 03.15,
+        `evidence/broadcast-kastatus.md` of the definitions). Without the bit such a number is a phase without a name.
+        Not on the oil boiler, where that bit is `cutoff`."""
+        values = {fld.name: value for fld, value in zip(msg.fields, raw)}
+        number = values.get("operatingphase", "")
+        if not msg.passive or not number.isdecimal() or int(number) < 11:
+            return None
+        return int(number) if values.get("error", values.get("ukn2_8")) in ("on", "1") else None
+
     async def poll_messages(self, poll_classes: tuple[str, ...], circuits: list[str] | None = None, *,
                             unread: bool = False) -> list[str]:
         """Poll messages matching `poll_classes` across present circuits (or `circuits` of them), with `unread` only
@@ -757,6 +769,7 @@ class WeishauptEngine:
                     # read before the device that takes it over was there (ebusd had not loaded its file yet): the
                     # value stops here, it must not stay beside the message that replaces it
                     if circuit_state.pop(msg.name, None) is not None:
+                        circuit_state.get("_phase_fault", {}).pop(msg.name, None)
                         circuit_changed = True
                         self._unreported.add(circuit)
                     self.unread.discard(msg.key)
@@ -784,6 +797,13 @@ class WeishauptEngine:
                 if unit is not None and msg.reading_class == "cyclic":
                     unit[msg.name] = decoded
                     continue
+                if (fault := self._phase_fault(msg, raw)) != circuit_state.get("_phase_fault", {}).get(msg.name):
+                    faults = {k: v for k, v in circuit_state.get("_phase_fault", {}).items() if k != msg.name}
+                    if fault is not None:
+                        faults[msg.name] = fault
+                    circuit_state["_phase_fault"] = faults
+                    circuit_changed = True
+                    self._unreported.add(circuit)
                 if msg.name not in circuit_state or circuit_state[msg.name] != decoded:  # a first `null` counts
                     circuit_state[msg.name] = decoded
                     circuit_changed = True

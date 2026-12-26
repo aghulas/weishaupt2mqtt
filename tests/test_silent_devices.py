@@ -4,10 +4,12 @@ from __future__ import annotations
 import unittest
 
 from test_bridge import FakeEbusdClient
+from test_definitions_4_7_1 import METADATA_471
 from test_starting_devices import GOOD, STATUS
 from weishaupt2mqtt.config import Config
 from weishaupt2mqtt.ebusd import EbusdConnectionError, EbusdError, parse_last_heard
 from weishaupt2mqtt.engine import SILENT_AFTER, WeishauptEngine
+from weishaupt2mqtt.model import Message, Model
 
 KEY = "ka/Boiler2Status"
 
@@ -102,6 +104,36 @@ class SilentDevices(unittest.IsolatedAsyncioTestCase):
         await self._pass(SILENT_AFTER + 1)
         self.assertIn("Boiler2Status", self.engine.states["ka"])
         self.assertNotIn("_silent", self.engine.states["ka"])
+
+
+def _status(phase: str, bit: str, name: str) -> tuple[Message, tuple[str, ...]]:
+    msg = Model.load(METADATA_471).messages[name]
+    given = {"operatingphase": phase, "error": "on" if bit == "1" else "off", "ukn2_8": bit, "cutoff": "on"}
+    return msg, tuple(given.get(fld.name, "0") for fld in msg.fields)
+
+
+class PhaseFault(unittest.IsolatedAsyncioTestCase):
+    def test_only_a_number_of_11_or_more_with_the_bit(self) -> None:
+        for name in ("ka/Boiler1Status", "broadcast/KaStatus", "ga315/Status", "ga12/Status"):
+            for phase, bit, expected in (("33", "1", 33), ("33", "0", None), ("19", "0", None), ("10", "1", None),
+                                         ("BurnerOff", "1", None), ("-", "1", None)):
+                with self.subTest(name=name, phase=phase, bit=bit):
+                    self.assertEqual(WeishauptEngine._phase_fault(*_status(phase, bit, name)), expected)
+        self.assertIsNone(WeishauptEngine._phase_fault(*_status("33", "1", "ob/Status")))
+
+    async def test_it_comes_and_goes_in_the_state(self) -> None:
+        bus = FakeEbusdClient()
+        engine = WeishauptEngine(Config(), client=bus)  # type: ignore[arg-type]
+        await engine.start()
+        bus.values[STATUS] = tuple(GOOD.split(";"))
+        await engine.poll_messages(("passive",))
+        self.assertNotIn("_phase_fault", engine.states["ka"])
+        bus.values[STATUS] = _status("36", "1", "ka/Boiler2Status")[1]
+        await engine.poll_messages(("passive",))
+        self.assertEqual(engine.states["ka"]["_phase_fault"], {"Boiler2Status": 36})
+        bus.values[STATUS] = tuple(GOOD.split(";"))
+        await engine.poll_messages(("passive",))
+        self.assertEqual(engine.states["ka"]["_phase_fault"], {})
 
 
 class LastHeard(unittest.TestCase):

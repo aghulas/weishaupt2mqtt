@@ -12,6 +12,8 @@ release. What a published version does differently from the contract is kept in
   sent only while heat is asked of it, is named with the status of that boiler. The values stay as
   they were; no name and no type changes. One more command to ebusd per pass, answered from its memory: nothing more on
   the bus.
+- **The number of a warning or a fault that a boiler sends in place of its operating phase** is named in `_phase_fault` of
+  `<circuit>/state`, also on the WTC-A, whose status had nothing else published that says so.
 
 ## 0.6.8 (2026-12-26)
 

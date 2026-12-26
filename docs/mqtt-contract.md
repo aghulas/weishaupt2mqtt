@@ -566,6 +566,11 @@ are aggregated under `/program/<program_id>`, and raw fault slots, which are agg
   with the status of that boiler, never alone. The cause does not matter: a device switched off, or a bus without a
   signal. After a restart of the bridge the 15 minutes start again. `broadcast/Datetime`, read once an hour, is not
   concerned. Absent when ebusd does not give the time of receipt, and before 0.6.9: nothing is known then.
+- From 0.6.9 `"_phase_fault"`: `{"Boiler1Status": 36}`, the messages whose operating phase is at the moment the number of a
+  warning or a fault. A boiler puts it in place of the phase, with a bit that is the field `error` on a WTC-GB and is
+  not published on a WTC-A (`Status` of `ga12` and `ga315`). Without that bit a number of 11 or more is a phase without a
+  name, and is not listed. Absent until the first one, `{}` once it is over. The value of the phase itself stays the
+  number, as before. Not for `ob/Status`, whose field of that bit is `cutoff`.
 - A client that does not know a key starting with `_` ignores it.
 - From 0.5.0, with the experimental reads on, `"_experimental"`: the names of the values of the
   circuit whose meaning is a hypothesis (`status: "hypothesis"` in the metadata). Not established:
