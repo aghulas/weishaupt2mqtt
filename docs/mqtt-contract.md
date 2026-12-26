@@ -147,7 +147,9 @@ Published at startup and whenever any field changes (looked at after each readin
     and got no file, and one the definitions in use have no circuit for (`f8` before 4.7.0). Any device answering at
     such an address counts, since what it is cannot be told.
   - Not listed: an address ebusd has not scanned yet. It may be a covered boiler: its circuits are in
-    `circuits_waiting`, and a client treats the boiler as not known until then all the same.
+    `circuits_waiting`, and a client treats the boiler as not known until then all the same. Except where `circuits`
+    still holds a circuit read at that address before ebusd restarted: neither key shows it, and that circuit counts
+    until the scan has answered.
   - The circuits of an address where the scan found no file stay in `circuits_waiting` too, as before 0.6.5.
   - `circuits` keeps a circuit until the bridge restarts. When another boiler takes the place of a covered one, its
     address is listed here while the former circuit is still in `circuits`: this key is then the one that holds.

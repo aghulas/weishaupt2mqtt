@@ -521,6 +521,11 @@ granted:
   `alternates`, never in `messages`. The add-on does not grant `service`, an external ebusd needs no such option,
   and the bridge neither reads nor describes them nor publishes the key (0.6.0 and later).
 
+With an **external ebusd**, keep its definitions and the metadata of the bridge on the same side of 4.7.1, which changes
+the number type of 19 settings (legionella, slope, setback temperature, holiday level, control variation). The bridge
+writes a setting only when ebusd loaded the write line the metadata describes: until both match, those that differ are
+read only.
+
 ## Definitions 3.x
 
 The bridge reads the definitions 2.x and 3.x, 3.9.0 included from 0.4.7 (0.2.1: up to 3.1.x). Of 3.x, load 3.0.1 or later:
