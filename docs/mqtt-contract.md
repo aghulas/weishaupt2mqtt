@@ -559,7 +559,8 @@ are aggregated under `/program/<program_id>`, and raw fault slots, which are agg
   ebusd; from 0.6.9 as `"00:00"`.
 - Multi-field message → nested JSON object keyed by field name (excluding `skip: true` and `IGN`
   fields).
-- Memory reads (`50 00`) with `firstbyte != 0` are discarded and never overwrite valid values.
+- Memory reads (`50 00`) with `firstbyte != 0` are discarded and never overwrite valid values. From 0.6.9 the device is
+  asked once more at once: ebusd would hold the discarded answer for an hour.
 - From 0.6.4, values a device sends while it starts are held back, the last good ones staying, until the first
   reading after three minutes: a status without operating phase, and the live values of a room unit that had an
   outside temperature and answers none, or whose read of it fails, until it has answered one in two passes in a row.

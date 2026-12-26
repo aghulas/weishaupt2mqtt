@@ -15,7 +15,7 @@ from test_definitions_4_7 import Ebusd47
 from test_definitions_4_7_1 import METADATA_471, RAW_471
 from test_oil_boiler import _no_pause
 from weishaupt2mqtt.config import DEFAULT_METADATA_PATH, Config
-from weishaupt2mqtt.ebusd import EbusdError
+from weishaupt2mqtt.ebusd import _raise_for
 from weishaupt2mqtt.engine import WeishauptEngine, decode_message
 from weishaupt2mqtt.model import Model
 
@@ -82,37 +82,48 @@ class LegionellaAtMidnight(unittest.IsolatedAsyncioTestCase):
 
 
 class RefusedFirstByte(unittest.IsolatedAsyncioTestCase):
-    async def test_the_last_value_stays_until_the_next_pass_of_the_settings(self) -> None:
-        """ebusd keeps the answer it refused (range 0 to 0 of `firstbyte`) as long as a value: it
-        is asked of the device again by the next pass of the settings, an hour later, or at once by `refresh`."""
+    async def test_the_device_is_asked_once_more_and_the_last_value_stays(self) -> None:
+        """ebusd keeps the answer it refused (range 0 to 0 of `firstbyte`) as long as a value: the device is asked once more
+        at once, then by the next pass of the settings, or by `refresh`. Where the range is not in the definitions, the
+        bridge refuses the byte itself."""
         key = ("ga315", "TotalCounters")
         fields = [f["name"] for f in RAW_471["messages"]["/".join(key)]["fields"]]
 
         class Refusing(Ebusd47):
-            answer: tuple[str, ...] | None = ("0", *("7" for _ in fields[1:]))
+            answers: list[tuple[str, ...] | None] = []  # the last one stays
             ages: list[int] = []
 
             async def read(self, circuit: str, name: str, max_age: int = 60) -> tuple[str, ...]:
                 if (circuit, name) != key:
                     return await super().read(circuit, name, max_age)
                 self.ages.append(max_age)
-                if self.answer is None:
-                    raise EbusdError(f"read -m {max_age} -c {circuit} {name}: argument value out of valid range")
-                return self.answer
+                answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+                if answer is None:
+                    _raise_for("ERR: argument value out of valid range", "read")
+                assert answer is not None
+                return answer
 
         bus = Refusing(RAW_471, {"08": "08.w.ga315.SW0315", "15": "15.w.ka"}, INSTALL)
         engine = WeishauptEngine(Config(metadata_path=METADATA_471), client=bus)  # type: ignore[arg-type]
         with mock.patch("weishaupt2mqtt.engine.asyncio.sleep", _no_pause):
             await engine.start()
-            await engine.poll_messages(("on_demand",))
-            good = engine.states["ga315"]["TotalCounters"]
-            self.assertTrue(good)
-            bus.answer = None
-            await engine.poll_messages(("on_demand",))
-            self.assertEqual(engine.states["ga315"]["TotalCounters"], good)
-            _, missed = await engine._refresh_messages(["ga315/TotalCounters"])
-        self.assertEqual([m["reason"] for m in missed], ["read_failed"])
-        self.assertEqual(bus.ages, [3600, 3600, 0])
+            seven, eight = (("0", *(n for _ in fields[1:])) for n in "78")
+            for refused in (None, ("1", *("9" for _ in fields[1:]))):
+                bus.answers, bus.ages = [seven], []
+                await engine.poll_messages(("on_demand",))
+                good = engine.states["ga315"]["TotalCounters"]
+                self.assertEqual(set(good.values()) - {0}, {7})
+                bus.answers = [refused]
+                await engine.poll_messages(("on_demand",))
+                self.assertEqual(engine.states["ga315"]["TotalCounters"], good)
+                _, missed = await engine._refresh_messages(["ga315/TotalCounters"])
+                self.assertEqual([m["reason"] for m in missed], ["read_failed"])
+                self.assertEqual(bus.ages, [3600, 3600, 0, 0])
+
+                bus.answers, bus.ages = [refused, eight], []  # once only
+                await engine.poll_messages(("on_demand",))
+                self.assertEqual(set(engine.states["ga315"]["TotalCounters"].values()) - {0}, {8})
+                self.assertEqual(bus.ages, [3600, 0])
 
 
 if __name__ == "__main__":

@@ -23,6 +23,8 @@ release. What a published version does differently from the contract is kept in
 - **A setting or weekly program is no longer missing for an hour after one failed read.** On a noisy bus, a read that failed
   during the first pass was tried again only by the next hourly pass. It is now tried again within the next reading passes,
   up to three times in all.
+- **A boiler answer that ebusd or the bridge discards is asked for again at once**, once. Counters and settings of a boiler
+  whose answer was wrong were missing, or as old as before, until the next hourly pass.
 - **A device that no longer sends is named.** What the devices send by themselves (boiler status, heat demand, exchange with
   the heating modules) stayed published with its last values, however old, when a device went silent. `<circuit>/state` now
   has `_silent`: the messages not received for more than 15 minutes, with the time the bridge last saw one. The load of a boiler,

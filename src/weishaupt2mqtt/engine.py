@@ -613,8 +613,9 @@ class WeishauptEngine:
             self.ebusd_reachable = False
             return []
 
-    async def _poll_read(self, circuit: str, name: str, max_age: int, *, full: bool = False) -> tuple[str, ...]:
-        """One read of the reading loop: not while a clock broadcast is about to go out. An ebusd that does not
+    async def _poll_read(self, circuit: str, name: str, max_age: int | None, *, full: bool = False) -> tuple[str, ...]:
+        """One read of the reading loop: not while a clock broadcast is about to go out. `max_age` `None`: from the device,
+        whatever ebusd holds. An ebusd that does not
         answer is marked unreachable and ends the pass (EbusdConnectionError). In a full read (`full`), one that
         restarted unnoticed, and has not loaded the file of the device again, is told from one that never had the
         message (EbusdNotLoaded); a live value is read again a minute later anyway. `before_read`, when the reading
@@ -628,6 +629,8 @@ class WeishauptEngine:
         self.last_activity = self._monotonic()
         try:
             try:
+                if max_age is None:
+                    return await self.client.read_from_bus(circuit, name)
                 return await self.client.read(circuit, name, max_age=max_age)
             except EbusdNotFound as err:
                 if (full and circuit != "broadcast" and circuit in self.present_circuits
@@ -641,11 +644,30 @@ class WeishauptEngine:
             self.signal_lost = True
             raise
 
-    async def _read_message(self, msg: Message, max_age: int) -> tuple[str, ...]:
-        """A read of the reading loop for `msg` (`_with_fallbacks`). Answered, it is no longer `unread`."""
+    async def _read_guarded(self, msg: Message, max_age: int | None) -> tuple[str, ...]:
+        """A read of a full read for `msg` (`_with_fallbacks`). An answer whose first byte is not 0 (`guard` in the metadata)
+        is no reading, and ebusd holds it as long as one: the device is asked once more, at once. EbusdInvalidValue when
+        it answers so again."""
+        async def read(age: int | None) -> tuple[str, ...]:
+            raw = await self._with_fallbacks(msg, lambda circuit, name: self._poll_read(circuit, name, age, full=True))
+            if not decode_message(msg, raw)[0]:
+                raise EbusdInvalidValue(f"{msg.key}: the first byte of the answer is not 0")
+            return raw
+
         try:
-            raw = await self._with_fallbacks(
-                msg, lambda circuit, name: self._poll_read(circuit, name, max_age, full=self._is_setting(msg)))
+            return await read(max_age)
+        except EbusdInvalidValue:
+            if msg.guard is None:
+                raise
+            return await read(None)
+
+    async def _read_message(self, msg: Message, max_age: int) -> tuple[str, ...]:
+        """A read of the reading loop for `msg`. Answered, it is no longer `unread`."""
+        try:
+            if self._is_setting(msg):
+                raw = await self._read_guarded(msg, max_age)
+            else:  # a live value: read again within a minute anyway
+                raw = await self._with_fallbacks(msg, lambda circuit, name: self._poll_read(circuit, name, max_age))
         except EbusdConnectionError:
             self._lost_at(msg.key)
             raise
