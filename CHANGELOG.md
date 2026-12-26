@@ -4,6 +4,21 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.6.5 (2026-12-26)
+
+What the bridge says of the boilers it cannot read. Writes and their guards do not change, nor what is asked on the bus.
+
+- **Boilers without definitions are named**: the new key `boilers_without_definitions` of `bridge/info` lists the boiler
+  addresses (`08`, `18`, `38`, `78`, `f8`) where ebusd sees a device and holds no file of the definitions: another make,
+  or an automat software they do not cover. A fault number of the system manager or of a room unit may come from that
+  boiler; a client can now show the number alone instead of the meaning it has for the other boilers. An address ebusd
+  has not scanned yet is not listed: its circuits are in `circuits_waiting`, as before. The key follows a boiler that
+  appears, is scanned late or goes.
+- **A WTC-A at `08` that ebusd has not scanned yet** was taken as read when another WTC-A of the same software answered
+  at `18`, `38`, `78` or `f8`: asked for `ga12`, ebusd also lists `ga12_2`. It now waits for its own file.
+- **A value a device has not** is published as `null` from its first reading, as the contract says. The key was missing
+  from `<circuit>/state` until a value had been read once.
+
 ## 0.6.4 (2026-12-25)
 
 Values only: writes and their guards do not change, nor what is asked on the bus.

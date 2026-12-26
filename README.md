@@ -160,7 +160,8 @@ Waiting for internal ebusd on 127.0.0.1:8888...
   by itself (`Discovered new circuits`), read in full at once, and the checksum probed again. A
   device ebusd lists but has loaded no definitions for (its scan failed, on a noisy bus) is not
   read: the bridge logs `ebusd lists [...] but holds no definitions of them yet` and shows it under
-  `circuits_waiting` in `bridge/info` until ebusd's scan gets through.
+  `circuits_waiting` in `bridge/info` until ebusd's scan gets through. A boiler the definitions do not cover is not read
+  either: its address is under `boilers_without_definitions`.
 - `circuits=['broadcast']` alone and `checksum=unknown`, as above, mean ebusd found no device.
   Lines `[bus error] unable to open <address>:9999` repeated every few seconds mean ebusd does not
   reach the adapter: check `ebus_device` and that nothing else holds the adapter. The bridge then

@@ -110,6 +110,8 @@ class WeishauptEngine:
         self.info: EbusdInfo | None = None
         self.present_circuits: list[str] = []  # circuits ebusd can read (it holds their definitions)
         self.waiting_circuits: list[str] = []  # circuits ebusd lists but cannot read yet
+        # boiler addresses ebusd lists and holds no circuit of the definitions for
+        self.boilers_without_definitions: list[str] = []
         self._status_unread: list[str] = []  # status messages not read: a manager with an automat of its own status
         # ebusd lists `ka/Status` next to an automat with a status of its own (definitions 3.2.0 and later): the
         # manager's broadcast is decoded as the manager's status, the automat's stays empty (`Model.superseded`)
@@ -230,7 +232,8 @@ class WeishauptEngine:
         await self._load_definitions()
 
     async def _take_circuits(self) -> list[str]:
-        """Add to `present_circuits` the listed circuits ebusd can now read; update `waiting_circuits`."""
+        """Add to `present_circuits` the listed circuits ebusd can now read; update `waiting_circuits` and
+        `boilers_without_definitions`."""
         assert self.info is not None
         listed = discovery.listed_circuits(self.model, self.info)
         new: list[str] = []
@@ -266,6 +269,10 @@ class WeishauptEngine:
                     waiting,
                 )
             self.waiting_circuits = waiting
+        unknown = await discovery.boilers_without_definitions(self.client, self.model, self.info)
+        if unknown != self.boilers_without_definitions:
+            _LOGGER.info("Boiler addresses ebusd has no definitions of this release for: %s", unknown or "none any more")
+            self.boilers_without_definitions = unknown
         return new
 
     async def _load_definitions(self) -> None:
@@ -374,6 +381,7 @@ class WeishauptEngine:
             "health": self.health(),
             "circuits": list(self.present_circuits),
             "circuits_waiting": list(self.waiting_circuits),
+            "boilers_without_definitions": list(self.boilers_without_definitions),
             # circuits where a heating module answers at the room unit's address: the few messages it has only
             "module_circuits": list(self.module_circuits),
             "manager_status": self.manager_status,

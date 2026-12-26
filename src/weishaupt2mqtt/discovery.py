@@ -19,6 +19,8 @@ from .writes import WriteSpec, capability, write_specs
 _LOGGER = logging.getLogger(__name__)
 PROBE_SETTING = "ka/BlockingTime"
 CLOCK_KEY = "broadcast/Datetime"
+# Slave addresses of the boilers A to E of a cascade, whatever the definitions cover (before 4.7.0 they have no `f8`)
+BOILER_ADDRESSES = frozenset({"08", "18", "38", "78", "f8"})
 
 
 def listed_circuits(model: Model, info: EbusdInfo) -> list[str]:
@@ -37,14 +39,36 @@ def listed_circuits(model: Model, info: EbusdInfo) -> list[str]:
 
 
 async def circuit_readable(client: EbusdClient, circuit: str) -> bool:
-    """Whether ebusd holds read definitions of the circuit (`find -f -c`, nothing sent to the bus)."""
+    """Whether ebusd holds read definitions of the circuit (`find -f -c`, nothing sent to the bus). ebusd compares a
+    part of the name: asked for `ga12`, it also lists `ga12_2`, another boiler's."""
     try:
-        return bool(await client.definitions(circuit))
+        return any(d.circuit.lower() == circuit for d in await client.definitions(circuit))
     except EbusdConnectionError:
         raise
     except EbusdError as err:
         _LOGGER.debug("Could not list the definitions of %s: %s", circuit, err)
         return False
+
+
+async def boilers_without_definitions(client: EbusdClient, model: Model, info: EbusdInfo) -> list[str]:
+    """The boiler addresses ebusd lists as slaves and holds no circuit of the metadata for: another make, or an automat
+    the definitions do not cover. ebusd names another file there (upstream's `08..hc`), or none although the device
+    has answered its scan. One not scanned yet may be a covered boiler: it is not counted, its circuits wait
+    (`listed_circuits`). Where the metadata has no circuit at all, no scan can change that. Nothing goes to the bus."""
+    found = []
+    for slave in info.addresses.values():
+        if slave.role != "slave" or slave.own or slave.address not in BOILER_ADDRESSES:
+            continue
+        ours = {c.circuit for d in model.devices.values() for c in d.circuits if c.address == slave.address}
+        if slave.files:
+            covered = bool(ours & loaded_circuits({slave.address: slave.files}).get(slave.address, set()))
+        elif ours and slave.manufacturer is None and slave.ident is None:
+            covered = True  # not scanned yet: not known
+        else:  # an ebusd that loads its files without a scan names none, and holds the definitions all the same
+            covered = any([await circuit_readable(client, circuit) for circuit in sorted(ours)])
+        if not covered:
+            found.append(slave.address)
+    return sorted(found)
 
 
 async def manager_status_listed(

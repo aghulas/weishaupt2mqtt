@@ -86,6 +86,7 @@ Published at startup and whenever any field changes (looked at after each readin
   },
   "circuits": ["bc1", "bc2", "ka", "em1", "em2", "em3", "fs1", "fs2", "fs3"],
   "circuits_waiting": [],
+  "boilers_without_definitions": [],
   "module_circuits": [],
   "manager_status": false,
   "experimental_reads": {"enabled": false, "hypotheses": 23, "listed": 0},
@@ -137,6 +138,21 @@ Published at startup and whenever any field changes (looked at after each readin
   (it answers their reads `ERR: element not found` until its scan of the device succeeds). They are
   not read; each minute the bridge asks ebusd again, and a circuit that becomes readable moves to
   `circuits` and is read in full at once (live values, settings, programs, fault memory).
+- `boilers_without_definitions` (from 0.6.5): the boiler addresses (`08`, `18`, `38`, `78`, `f8`, in lower-case hex,
+  sorted) that ebusd lists as slaves and holds no circuit of the definitions for, such as `["18"]`: another make, or
+  an automat software the definitions have no file of. The bridge reads nothing there. A fault number of the system
+  manager or of a room unit (`ka/ErrorStatus`, `em1/ErrorCode`, `fs1/ErrorCode`…) may then come from that boiler: a
+  client must not give it the meaning it has for the boilers of `circuits`.
+  - Listed: an address where ebusd named another file only (upstream's `08..hc`), one whose device answered the scan
+    and got no file, and one the definitions in use have no circuit for (`f8` before 4.7.0). Any device answering at
+    such an address counts, since what it is cannot be told.
+  - Not listed: an address ebusd has not scanned yet. It may be a covered boiler: its circuits are in
+    `circuits_waiting`, and a client treats the boiler as not known until then all the same.
+  - The circuits of an address where the scan found no file stay in `circuits_waiting` too, as before 0.6.5.
+  - `circuits` keeps a circuit until the bridge restarts. When another boiler takes the place of a covered one, its
+    address is listed here while the former circuit is still in `circuits`: this key is then the one that holds.
+  - Looked at again each minute between reading passes, from what ebusd knows: nothing goes to the bus. A bridge before
+    0.6.5 has no key: not known, which is not the same as `[]`.
 - `module_circuits` (from 0.6.2): circuits of `circuits` where a heating module answers at the room
   unit's address (definitions 4.5.0: `fs4`, at `1c`; from 0.6.3 and the definitions 4.7.0 also `fs5` to `fs8`,
   at `3c`, `7c`, `fc` and `24`). Such a circuit has a few messages only: the
