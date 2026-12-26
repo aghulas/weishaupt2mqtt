@@ -69,6 +69,7 @@ _LOGGER = logging.getLogger(__name__)
 BOILER_TYPES = frozenset({"boiler", "oil_boiler", "gas_boiler_a", "gas_boiler_a_early"})
 BOILER_CIRCUITS = frozenset({"bc1", "bc2", "ob", "ga12", "ga315"})
 MANAGER_CIRCUIT = "ka"  # the system manager
+MANAGER_MAKER = "Kromschroeder"  # as ebusd names it in the scan of the device
 CLOCK_KEY = "broadcast/Datetime"
 CLOCK_REGISTER = "fe:0700"  # key of the clock broadcast in the write guard
 CLOCK_QUIET = 1.0  # seconds before second 00 during which the reading loop sends nothing to ebusd
@@ -996,8 +997,14 @@ class WeishauptEngine:
     @property
     def system_manager(self) -> bool:
         """Whether a system manager is on the bus, its file loaded or not yet. Not whether something answers at its address,
-        15: the solar controller WRSol does too."""
-        return MANAGER_CIRCUIT in self.present_circuits or MANAGER_CIRCUIT in self.waiting_circuits
+        15: the solar controller WRSol does too. With a software the definitions have no file of, that one leaves every
+        circuit of the address waiting: once ebusd has scanned the device, its maker counts."""
+        if MANAGER_CIRCUIT in self.present_circuits:
+            return True
+        if MANAGER_CIRCUIT not in self.waiting_circuits or self.info is None:
+            return False
+        device = self.info.slave(self.model.address_of(MANAGER_CIRCUIT) or "")
+        return device is None or not device.scanned or device.manufacturer == MANAGER_MAKER
 
     def stored_only(self, group: Group) -> bool:
         """Whether a weekly program is kept by the device and not followed by the installation: the hot water and
