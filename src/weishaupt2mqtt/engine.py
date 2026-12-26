@@ -29,6 +29,7 @@ from .ebusd import (
     EbusdNoData,
     EbusdNoSignal,
     EbusdNotFound,
+    EbusdNotLoaded,
 )
 from .guard import WriteGuard, WriteRefused
 from .model import (
@@ -532,7 +533,7 @@ class WeishauptEngine:
     def begin_full_read(self, circuits: list[str] | None = None, *, settings: bool = True, faults: bool = True) -> None:
         """Note what a full read of the present circuits (or `circuits` of them) is to read: the settings and the
         programs, the fault memory. Each is taken out of `unread` once ebusd has answered for it, a value or an error
-        of the device (not that the bus has no signal), or has stopped answering at it `LOSSES_AT_MOST` times."""
+        of the device (not that the bus has no signal, or that its file is not loaded), or has stopped answering at it `LOSSES_AT_MOST` times."""
         for circuit in self._of_present(circuits):
             if settings:
                 self.unread |= {m.key for m in self._messages_by_circuit.get(circuit, ()) if self._is_setting(m)}
@@ -573,10 +574,12 @@ class WeishauptEngine:
             self.ebusd_reachable = False
             return []
 
-    async def _poll_read(self, circuit: str, name: str, max_age: int) -> tuple[str, ...]:
+    async def _poll_read(self, circuit: str, name: str, max_age: int, *, full: bool = False) -> tuple[str, ...]:
         """One read of the reading loop: not while a clock broadcast is about to go out. An ebusd that does not
-        answer is marked unreachable and ends the pass (EbusdConnectionError). `before_read`, when the reading loop
-        set it, comes first."""
+        answer is marked unreachable and ends the pass (EbusdConnectionError). In a full read (`full`), one that
+        restarted unnoticed, and has not loaded the file of the device again, is told from one that never had the
+        message (EbusdNotLoaded); a live value is read again a minute later anyway. `before_read`, when the reading
+        loop set it, comes first."""
         if self._report_lock.locked():
             async with self._report_lock:
                 pass
@@ -585,7 +588,13 @@ class WeishauptEngine:
         await self._bus_free.wait()
         self.last_activity = self._monotonic()
         try:
-            return await self.client.read(circuit, name, max_age=max_age)
+            try:
+                return await self.client.read(circuit, name, max_age=max_age)
+            except EbusdNotFound as err:
+                if (full and circuit != "broadcast" and circuit in self.present_circuits
+                        and not await discovery.circuit_readable(self.client, circuit)):
+                    raise EbusdNotLoaded(str(err)) from err
+                raise
         except EbusdConnectionError:
             self.ebusd_reachable = False
             raise
@@ -596,11 +605,12 @@ class WeishauptEngine:
     async def _read_message(self, msg: Message, max_age: int) -> tuple[str, ...]:
         """A read of the reading loop for `msg` (`_with_fallbacks`). Answered, it is no longer `unread`."""
         try:
-            raw = await self._with_fallbacks(msg, lambda circuit, name: self._poll_read(circuit, name, max_age))
+            raw = await self._with_fallbacks(
+                msg, lambda circuit, name: self._poll_read(circuit, name, max_age, full=self._is_setting(msg)))
         except EbusdConnectionError:
             self._lost_at(msg.key)
             raise
-        except EbusdNoSignal:
+        except (EbusdNoSignal, EbusdNotLoaded):
             raise
         except EbusdError:
             self._answered(msg.key)
@@ -750,7 +760,7 @@ class WeishauptEngine:
 
     async def _poll_single_program(self, circuit: str, prog_id: str, group: Any) -> bool:
         """Read one weekly program across 7 days; return True if its state changed. EbusdNoSignal when the bus has no
-        signal: the week is not read, and the last good one stays."""
+        signal, EbusdNotLoaded when ebusd restarted: the week is not read whole, and the last good one stays."""
         days_map: dict[str, list[str]] = {}
         shared_with: str | None = None
         stored_only = False
@@ -770,8 +780,8 @@ class WeishauptEngine:
                 if msg.write and getattr(msg.write, "stored_only", False):
                     stored_only = True
                 try:
-                    raw_fields = await self._poll_read(circuit, msg.name, self.config.program_cache_age)
-                except (EbusdConnectionError, EbusdNoSignal):
+                    raw_fields = await self._poll_read(circuit, msg.name, self.config.program_cache_age, full=True)
+                except (EbusdConnectionError, EbusdNoSignal, EbusdNotLoaded):
                     raise
                 except EbusdNotFound:
                     continue
@@ -796,7 +806,7 @@ class WeishauptEngine:
             # a failed read is not an empty slot: the last good week stays (nothing is published for a program that
             # never had one), so that a bus timeout is not published as a schedule change
             return False
-        if not held:  # nor is a program ebusd has no line of: it restarted, and has not loaded the file again
+        if not held:  # nor is a program ebusd has no line of
             return False
         prog_key = f"{circuit}/{prog_id}"
         payload = {
@@ -829,7 +839,7 @@ class WeishauptEngine:
                     except EbusdConnectionError:
                         self._lost_at(key)
                         raise
-                    except EbusdNoSignal:
+                    except (EbusdNoSignal, EbusdNotLoaded):
                         pass  # it stays `unread`
                     else:
                         self._answered(key)
@@ -840,8 +850,8 @@ class WeishauptEngine:
 
     async def _poll_circuit_faults(self, circuit: str) -> bool:
         """Read fault memory and counters for one circuit; return True if its faults state changed. An EbusdError when
-        it is to be read again soon, the last good history staying: without a signal on the bus, or, up to
-        `REFUSALS_AT_MOST` times, when an entry is not answered. Such an entry is then taken as last read, or left out,
+        it is to be read again soon, the last good history staying: without a signal on the bus, when ebusd
+        restarted, or, up to `REFUSALS_AT_MOST` times, when an entry is not answered. Such an entry is then taken as last read, or left out,
         so that it does not keep the others from being shown."""
         hist_group = next(
             (g for g in self.model.groups.values() if g.circuit == circuit and g.family == "fault_history"),
@@ -862,8 +872,9 @@ class WeishauptEngine:
             else:
                 continue
             try:
-                raw_map[msg.key] = self._fault_reads[msg.key] = await self._poll_read(circuit, msg.name, max_age)
-            except (EbusdConnectionError, EbusdNoSignal):
+                raw_map[msg.key] = self._fault_reads[msg.key] = await self._poll_read(
+                    circuit, msg.name, max_age, full=True)
+            except (EbusdConnectionError, EbusdNoSignal, EbusdNotLoaded):
                 raise
             except (EbusdNoData, EbusdNotFound):
                 continue

@@ -66,6 +66,11 @@ class EbusdNotFound(EbusdError):
     """ebusd has no message of that circuit and name."""
 
 
+class EbusdNotLoaded(EbusdNotFound):
+    """ebusd holds no definitions of a circuit it could read before: it restarted, and has not scanned the device again
+    (told by the engine, which asks ebusd what it holds)."""
+
+
 class EbusdInvalidArgument(EbusdError):
     """ebusd refused the arguments (for `write -h`: a definition matched, of another circuit)."""
 
