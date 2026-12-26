@@ -170,6 +170,46 @@ class UncoveredBoilers(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self._shown(pub)[0], ["08"])
         self.assertIn("bc1", pub.last("weishaupt/bridge/info")["circuits"])  # kept until the bridge restarts
 
+    async def test_after_a_restart_of_ebusd_the_former_circuit_counts_until_the_scan(self) -> None:
+        bus, pub, engine, bridge = await self._bridge()
+        del bus.files["08"]
+        bus.circuits.discard("bc1")
+        for address, shown in ((BusAddress("08", "slave"), []), (BusAddress("08", "slave", **SCANNED), ["08"])):
+            bus.others = {"08": address}
+            await self._again(engine, bridge)
+            self.assertEqual(self._shown(pub), (shown, []))
+            self.assertIn("bc1", pub.last("weishaupt/bridge/info")["circuits"])
+
+    async def test_ebusd_lost_while_a_new_circuit_is_taken(self) -> None:
+        """At whichever `find` it is lost, the next look loads the definitions of the circuit and names it as new."""
+        cut = 0
+        while True:
+            cut += 1
+            bus, _, engine, _ = await self._bridge(NO_FILE)
+            bus.files["f8"] = "f8.w.bc5.SW1104"
+            bus.circuits.add("bc5")
+            asked, whole = 0, bus.definitions
+
+            async def lost(circuit: str, write: bool = False) -> list[Definition]:
+                nonlocal asked
+                asked += 1
+                if asked == cut:
+                    raise EbusdConnectionError("cannot connect to ebusd: refused")
+                return await whole(circuit, write)
+
+            with mock.patch.object(bus, "definitions", lost):
+                first = await engine.refresh_devices()
+            if asked < cut:  # it went through
+                self.assertEqual(first, ["bc5"])
+                break
+            with self.subTest(cut=cut), mock.patch.object(engine, "_load_definitions",
+                                                          wraps=engine._load_definitions) as load:
+                self.assertEqual(first, [])
+                self.assertEqual(await engine.refresh_devices(), ["bc5"])
+                self.assertEqual(load.await_count, 1)
+                self.assertEqual(await engine.refresh_devices(), [])
+        self.assertGreater(cut, 6)
+
     async def test_ebusd_gone_for_a_while_changes_nothing(self) -> None:
         bus, pub, engine, bridge = await self._bridge(NO_FILE)
         bus.down = True

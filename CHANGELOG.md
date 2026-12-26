@@ -18,6 +18,8 @@ What the bridge says of the boilers it cannot read. Writes and their guards do n
   at `18`, `38`, `78` or `f8`: asked for `ga12`, ebusd also lists `ga12_2`. It now waits for its own file.
 - **A value a device has not** is published as `null` from its first reading, as the contract says. The key was missing
   from `<circuit>/state` until a value had been read once.
+- **ebusd lost while the bridge takes a new device**: the next look, a minute later, now loads what ebusd holds of that
+  device and reads it in full. Its settings stayed read only until another device appeared or the bridge restarted.
 
 ## 0.6.4 (2026-12-25)
 
