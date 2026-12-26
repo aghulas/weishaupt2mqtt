@@ -102,7 +102,7 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
             id="heating_circuit_{n}",
             kind="heating_circuit",
             label={"en": "Heating circuit {n}", "fr": "Circuit de chauffage {n}", "de": "Heizkreis {n}",
-                   "nl": "Stookkring {n}"},
+                   "nl": "Stookkring {n}", "it": "Circuito di riscaldamento {n}", "pl": "Obieg grzewczy {n}"},
             setpoint="{c}/RoomSetpointTemp",  # normal, setback or frost protection, as the program has it now
             setpoint_setting="{c}/RoomNormalTemp",
             measured="{c}/RoomTemp",
@@ -120,7 +120,9 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
             id="module_circuit_{n}",
             kind="heating_circuit",
             label={"en": "Heating circuit of heating module {n}", "fr": "Circuit de chauffage du module d'extension {n}",
-                   "de": "Heizkreis des Erweiterungsmoduls {n}", "nl": "Stookkring van uitbreidingsmodule {n}"},
+                   "de": "Heizkreis des Erweiterungsmoduls {n}", "nl": "Stookkring van uitbreidingsmodule {n}",
+                   "it": "Circuito di riscaldamento del modulo di espansione {n}",
+                   "pl": "Obieg grzewczy modułu rozszerzającego {n}"},
             setpoint="{c}/SupplyHCSetTemp",  # computed by the room unit: no setting; a direct read of the module
             measured="{c}/SupplyHCTemp",
             # The pump and the two mixer outputs are fields of the exchange with the room unit (à valider).
@@ -133,7 +135,8 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
         Loop(
             id="cascade",
             kind="cascade",
-            label={"en": "Boiler cascade", "fr": "Cascade de chaudières", "de": "Kaskade", "nl": "Cascade"},
+            label={"en": "Boiler cascade", "fr": "Cascade de chaudières", "de": "Kaskade", "nl": "Cascade",
+                   "it": "Cascata di caldaie", "pl": "Kaskada kotłów"},
             setpoint="ka/HeatDemandTemp",  # the system setpoint, from the demands of the circuits: no setting
             measured="ka/DeCoupleTemp",  # sensor B22, hydraulic separator or secondary side of the exchanger
             actuators=(("modulation", "ka/ModulationStatus"),),  # the burner modulation the manager asks for (à valider)
@@ -151,7 +154,8 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
         Loop(
             id="dhw",
             kind="dhw",
-            label={"en": "Domestic hot water", "fr": "Eau chaude sanitaire", "de": "Warmwasser", "nl": "Warm water"},
+            label={"en": "Domestic hot water", "fr": "Eau chaude sanitaire", "de": "Warmwasser", "nl": "Warm water",
+                   "it": "Acqua calda sanitaria", "pl": "Ciepła woda użytkowa"},
             setpoint="ka/DHWSetValue",  # normal, reduced or legionella protection, as the program has it now
             setpoint_setting="ka/DHWSetpoint",
             measured="ka/DHWTemp",  # sensor B3
@@ -168,7 +172,9 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
             id="manager_circuit",
             kind="heating_circuit",
             label={"en": "Heating circuit of the system manager", "fr": "Circuit de chauffage du manager de cascade",
-                   "de": "Heizkreis des Kaskadenmanagers", "nl": "Stookkring van de cascademanager"},
+                   "de": "Heizkreis des Kaskadenmanagers", "nl": "Stookkring van de cascademanager",
+                   "it": "Circuito di riscaldamento del gestore di sistema",
+                   "pl": "Obieg grzewczy menedżera systemu"},
             # Flow setpoint, flow temperature, pump and mixer are all fields of the exchange with the room unit:
             # the manager's own circuit has no direct read of its own (à valider; em1 may send "no sensor" there).
             setpoint="em1/HcMode#supplyhcsettemp",
@@ -184,7 +190,8 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
         Loop(
             id="boiler_{n}",
             kind="heat_generator",
-            label={"en": "Boiler {n}", "fr": "Chaudière {n}", "de": "Kessel {n}", "nl": "Ketel {n}"},
+            label={"en": "Boiler {n}", "fr": "Chaudière {n}", "de": "Kessel {n}", "nl": "Ketel {n}",
+                   "it": "Caldaia {n}", "pl": "Kocioł {n}"},
             setpoint="{c}/PowerDemand#heatdemandtemp",  # the flow temperature the manager asks of this boiler (à valider)
             measured="{c}/SupplyTemp",
             actuators=(("modulation", "{c}/Operation#load"),),  # the burner load (à valider)
@@ -201,7 +208,8 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
             id="oil_boiler",
             kind="heat_generator",
             label={"en": "Oil boiler", "fr": "Chaudière fioul", "de": "Öl-Brennwertkessel",
-                   "nl": "Stookoliecondensatieketel"},
+                   "nl": "Stookoliecondensatieketel", "it": "Caldaia a gasolio",
+                   "pl": "Olejowy kocioł kondensacyjny"},
             measured="{c}/SupplyTemp",
             watch=("{c}/ReturnTemp", "{c}/Status"),
         ),
@@ -214,7 +222,8 @@ LOOPS: dict[str, tuple[Loop, ...]] = {
         Loop(
             id="gas_boiler_a",
             kind="heat_generator",
-            label={"en": "Gas boiler", "fr": "Chaudière gaz", "de": "Gas-Brennwertkessel", "nl": "Gascondensatieketel"},
+            label={"en": "Gas boiler", "fr": "Chaudière gaz", "de": "Gas-Brennwertkessel", "nl": "Gascondensatieketel",
+                   "it": "Caldaia a gas", "pl": "Gazowy kocioł kondensacyjny"},
             measured="{c}/Status#supplytemp",
             watch=("{c}/Status",),
         ),

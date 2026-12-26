@@ -626,13 +626,13 @@ class Definitions3Case(unittest.IsolatedAsyncioTestCase):
 
     async def test_every_label_the_bridge_writes_has_four_languages(self) -> None:
         """The names of the regulations are the bridge's own texts, the only labels of the descriptor that do not
-        come from the metadata: each has English, French, German and Dutch, and the descriptor gives each in every
+        come from the metadata: each has at least English, French, German and Dutch, and the descriptor gives each in every
         language the metadata declares, English for a language the bridge does not know."""
         from weishaupt2mqtt.descriptor import LOOPS, localized
         four = {"en", "fr", "de", "nl"}
         for kind, loops in LOOPS.items():
             for loop in loops:
-                self.assertEqual(set(loop.label), four, f"{kind}/{loop.id}")
+                self.assertLessEqual(four, set(loop.label), f"{kind}/{loop.id}")
                 self.assertTrue(all(text.strip() for text in loop.label.values()), f"{kind}/{loop.id}")
         self.assertEqual(set(self.model.languages), four)
         for files in (REFERENCE, OIL_ALONE, {"08": "08.w.bc1.SW1104"}):
@@ -644,7 +644,7 @@ class Definitions3Case(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("{", "".join(regulation["label"].values()), regulation["id"])
         label = LOOPS["boiler"][0].label
         self.assertEqual(localized(label, ("fr", "en")), {"fr": label["fr"], "en": label["en"]})
-        self.assertEqual(localized(label, ("en", "it")), {"en": label["en"], "it": label["en"]})
+        self.assertEqual(localized(label, ("en", "cs")), {"en": label["en"], "cs": label["en"]})
 
     # ---- definitions 2.x still work ------------------------------------------------------------------------
 

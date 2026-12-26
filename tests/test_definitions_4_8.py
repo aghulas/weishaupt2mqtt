@@ -25,6 +25,7 @@ from test_definitions_4_7_1 import ADDRESSES, RAW_471
 from test_oil_boiler import REFERENCE, _no_pause
 from weishaupt2mqtt.bridge import MqttBridge
 from weishaupt2mqtt.config import Config
+from weishaupt2mqtt.descriptor import CASCADE_LOOPS, LOOPS
 from weishaupt2mqtt.discovery import BOILER_ADDRESSES
 from weishaupt2mqtt.ebusd import Definition, FieldDefinition
 from weishaupt2mqtt.engine import WeishauptEngine
@@ -161,6 +162,16 @@ class Definitions48(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(*writes)
         self.assertEqual(len(CHANGED), 54)
         self.assertEqual({t for key in CHANGED for t in types(RAW_48)[key]}, {"SIN"})
+
+    def test_the_regulations_are_named_in_every_language(self) -> None:
+        languages = set(RAW_48["languages"])
+        self.assertEqual(languages, {"en", "fr", "de", "nl", "it", "pl"})
+        for loop in [loop for loops in LOOPS.values() for loop in loops] + list(CASCADE_LOOPS.values()):
+            self.assertEqual({lang for lang, text in loop.label.items() if text}, languages, loop.id)
+        heating, boiler = LOOPS["room"][0].label, LOOPS["boiler"][0].label
+        for lang in sorted(languages):  # the words of the definitions
+            self.assertEqual(heating[lang].format(n=4), RAW_48["devices"]["room4"]["label"][lang])
+            self.assertEqual(boiler[lang].format(n=1), RAW_48["devices"]["boiler1"]["label"][lang])
 
     # ---- the write lines -----------------------------------------------------------------------------------
 

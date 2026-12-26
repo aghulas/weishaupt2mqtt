@@ -532,7 +532,7 @@ manager), 4.7.1 that of 19 others (legionella, slope, setback temperature, holid
 The bridge reads the definitions 2.x and 3.x, 3.9.0 included from 0.4.7 (0.2.1: up to 3.1.x). Of 3.x, load 3.0.1 or later:
 3.0.0 is a pre-release with the same ebusd files, and 3.0.1 adds German and Dutch to the labels (`languages`
 `en`, `fr`, `de`, `nl`). The names the bridge gives the regulations of the descriptor have the same
-four languages. 3.0.1 also describes the heating curve of the room units (`curve_formulas`,
+four languages, and from 0.6.9 Italian and Polish too. 3.0.1 also describes the heating curve of the room units (`curve_formulas`,
 `curves`): the bridge passes it on `bridge/metadata` as it is, and does not evaluate it. What a
 client sees change with 3.x (the contract has the detail, *With the definitions 3.0.0 and later*):
 
