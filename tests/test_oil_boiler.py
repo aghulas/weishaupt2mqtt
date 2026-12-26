@@ -60,6 +60,9 @@ class FixtureEbusd:
         self.unanswered: set[str] = set()  # keys whose read fails on the bus
         self.writes: list[tuple[str, str, str | None]] = []
 
+    async def last_heard(self) -> dict[str, str]:
+        return {}
+
     async def info(self) -> EbusdInfo:
         addresses = {"31": BusAddress("31", "master", own=True)}
         for address, name in self.files.items():

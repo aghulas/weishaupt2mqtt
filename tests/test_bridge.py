@@ -109,6 +109,7 @@ class FakeEbusdClient:
                 Definition("w", "Broadcast", "Datetime", "date and time", (), zz="fe", pbsb="0700", id=""),
             ],
         }
+        self.heard: dict[str, str] = {}  # what `find -p -d -h -vvv` says of the passive messages
         self.signal = True
         self.down = False  # ebusd does not answer at all
         self.reads = 0
@@ -152,6 +153,11 @@ class FakeEbusdClient:
         if self.clock_find is None:
             raise EbusdNoData("no data stored")
         return self.clock_find
+
+    async def last_heard(self) -> dict[str, str]:
+        if self.down:
+            raise EbusdConnectionError("cannot connect to ebusd: refused")
+        return dict(self.heard)
 
     async def write_broadcast(self, telegram: str, in_time: Any) -> str:
         if self.busy:

@@ -4,6 +4,15 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## Next (not released)
+
+- **A device that no longer sends is named.** What the devices send by themselves (boiler status, heat demand, exchange with
+  the heating modules) stayed published with its last values, however old, when a device went silent. `<circuit>/state` now
+  has `_silent`: the messages not received for more than 15 minutes, with the time of the last one. The load of a boiler,
+  sent only while heat is asked of it, is named with the status of that boiler. The values stay as
+  they were; no name and no type changes. One more command to ebusd per pass, answered from its memory: nothing more on
+  the bus.
+
 ## 0.6.8 (2026-12-26)
 
 Corrections of what stays published when a read or the MQTT connection is cut short. Writes and their guards do not change,

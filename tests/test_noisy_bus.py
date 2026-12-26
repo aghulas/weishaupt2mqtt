@@ -67,6 +67,9 @@ class SimulatedEbusd:
         address = self.address.get(circuit)
         return address == "fe" or address in self.loaded
 
+    async def last_heard(self) -> dict[str, str]:
+        return {}
+
     async def info(self) -> EbusdInfo:
         addresses = {"31": BusAddress("31", "master", own=True)}
         for address in sorted(self.listed):

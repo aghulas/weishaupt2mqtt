@@ -559,6 +559,14 @@ are aggregated under `/program/<program_id>`, and raw fault slots, which are agg
   outside temperature and answers none, or whose read of it fails, until it has answered one in two passes in a row.
   A `refresh` of them meanwhile is answered `read_failed`.
 - Includes `"_updated"` (ISO-8601 timestamp of the last update).
+- From 0.6.9 `"_silent"`, on a circuit with messages the devices send by themselves (passive): the names of those not
+  received for more than 15 minutes, each with the time the bridge last saw one arrive (at the earliest the start of the
+  bridge). `{}` while all of them come. Their last values stay published: a client shows them as old. The devices send
+  them every 10 to 30 s. A boiler sends its load (`Boiler1Power` and so on) only while heat is asked of it: it is named
+  with the status of that boiler, never alone. The cause does not matter: a device switched off, or a bus without a
+  signal. After a restart of the bridge the 15 minutes start again. `broadcast/Datetime`, read once an hour, is not
+  concerned. Absent when ebusd does not give the time of receipt, and before 0.6.9: nothing is known then.
+- A client that does not know a key starting with `_` ignores it.
 - From 0.5.0, with the experimental reads on, `"_experimental"`: the names of the values of the
   circuit whose meaning is a hypothesis (`status: "hypothesis"` in the metadata). Not established:
   shown apart, never as a setting one can change.

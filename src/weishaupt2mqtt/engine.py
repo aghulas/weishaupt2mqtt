@@ -4,8 +4,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -66,6 +68,10 @@ CLOCK_QUIET = 1.0  # seconds before second 00 during which the reading loop send
 REPORT_GAP = report_core.DEFAULT_GAP  # seconds between two requests of the installation report
 # Seconds for which the values of a device that is starting are held back (`WeishauptEngine._starting`)
 SETTLE = 180.0
+# Seconds without a passive message after which it is named silent (`_silent`). The devices send them every 10 to 30 s
+# (measured 2026-12-26), the longest gap on record between two statuses of a boiler being 6 minutes.
+SILENT_AFTER = 900.0
+_LOAD = re.compile(r"(/Boiler\d+)Power$")
 NO_OUTSIDE = -100.0  # what a room unit answers for the outside temperature while it has none
 # Seconds after which a boiler identified without a file is named, when ebusd still has none for it: it identifies a
 # device before it loads its file. While ebusd says its scan is running, up to `NO_FILE_AT_MOST`.
@@ -90,6 +96,15 @@ class _ReportEbusd:
             return await self.client.command(text)
         except EbusdError as err:
             return f"ERR: {err}"
+
+
+@dataclass
+class _Heard:
+    """What is known of the receipt of a passive message."""
+
+    when: str  # the time ebusd gives, as it writes it
+    since: str  # when the bridge saw that time change (ISO)
+    at: float  # the same, monotonic
 
 
 class WeishauptEngine:
@@ -139,6 +154,7 @@ class WeishauptEngine:
         self.install_hidden: list[str] = []
         self.hypotheses_listed: list[str] = []
 
+        self._heard: dict[str, _Heard] = {}  # passive message -> when ebusd last received it
         self._starting_since: dict[str, float] = {}  # what `_starting` holds back, and since when
         self._outside_seen: set[str] = set()  # the room units that have answered an outside temperature
         self._outside_back: set[str] = set()  # of those held back, the ones that answered one again in the last pass
@@ -692,12 +708,45 @@ class WeishauptEngine:
                 and not self._outside_known(decoded))
         return (lost or msg.circuit in self._starting_since) and self._starting(msg.circuit, True)
 
+    async def _take_last_heard(self) -> None:
+        """Note which passive messages ebusd received since the last pass: it answers a passive value however old it is. The
+        time ebusd gives is only compared with the one before, never with the bridge's clock: ebusd's host may run
+        another time zone, and change to summer time. A message already silent when the bridge starts counts from the
+        start."""
+        try:
+            heard = await self.client.last_heard()
+        except EbusdError as err:  # one that is gone is found by the read that follows
+            _LOGGER.debug("Time of receipt of the passive messages not read: %s", err)
+            return
+        for msg in self.model.messages.values():
+            if not msg.passive:
+                continue
+            when = next((heard[key] for key in (msg.key, *self.model.fallbacks(msg)) if key in heard), None)
+            known = self._heard.get(msg.key)
+            # None: ebusd restarted and heard nothing since, which is no news of the device
+            if when is not None and (known is None or known.when != when):
+                self._heard[msg.key] = _Heard(when, _now_iso(), self._monotonic())
+
+    def _silent(self, circuit: str, state: dict[str, Any]) -> dict[str, str]:
+        """The passive messages of `state` no longer received, with the time they were last seen to be."""
+        found = {}
+        for msg in self._messages_by_circuit.get(circuit, ()):
+            if not msg.passive or msg.name not in state or msg.key not in self._heard:
+                continue
+            # a boiler sends its load only while heat is asked of it: it is silent when its status is
+            judged = self._heard.get(_LOAD.sub(r"\1Status", msg.key))
+            if judged is not None and self._monotonic() - judged.at > SILENT_AFTER:
+                found[msg.name] = self._heard[msg.key].since
+        return found
+
     async def poll_messages(self, poll_classes: tuple[str, ...], circuits: list[str] | None = None, *,
                             unread: bool = False) -> list[str]:
         """Poll messages matching `poll_classes` across present circuits (or `circuits` of them), with `unread` only
         those of `self.unread`. Returns changed circuits."""
         changed: list[str] = []
         superseded = self.model.superseded(self.present_circuits, self.manager_status)  # left empty here: not read
+        if "passive" in poll_classes:
+            await self._take_last_heard()
         for circuit in self._of_present(circuits):
             circuit_state = self.states.setdefault(circuit, {})
             circuit_changed = circuit in self._unreported
@@ -745,6 +794,13 @@ class WeishauptEngine:
                         circuit_state[name] = decoded
                         circuit_changed = True
                         self._unreported.add(circuit)
+            if "passive" in poll_classes and any(m.key in self._heard and m.name in circuit_state
+                                                 for m in self._messages_by_circuit.get(circuit, ())):
+                silent = self._silent(circuit, circuit_state)
+                if circuit_state.get("_silent") != silent:  # published once when it starts, once when it ends
+                    circuit_state["_silent"] = silent
+                    circuit_changed = True
+                    self._unreported.add(circuit)
             if circuit_changed:
                 # the values of hypotheses (experimental reads): named, so that a client can mark them
                 experimental = sorted(name for name in circuit_state

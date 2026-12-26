@@ -207,6 +207,14 @@ def parse_definitions(text: str) -> list[Definition]:
     return definitions
 
 
+_HEARD = re.compile(r"^(\S+) (\S+) = .*\blastup=(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)", re.MULTILINE)
+
+
+def parse_last_heard(text: str) -> dict[str, str]:
+    """`circuit/name` -> `lastup` of the lines of `find -p -d -h -vvv`."""
+    return {f"{circuit.lower()}/{name}": when for circuit, name, when in _HEARD.findall(text)}
+
+
 def _raise_for(answer: str, command: str) -> None:
     if not answer.startswith("ERR"):
         return
@@ -291,6 +299,15 @@ class EbusdClient:
     async def last_broadcast_of_clock(self) -> str:
         """What ebusd holds of the last date and time broadcast: source, data, time of receipt. From its cache."""
         return await self._command("find -p -h -vvv -c broadcast Datetime")
+
+    async def last_heard(self) -> dict[str, str]:
+        """When ebusd last received each passive message it holds, by `circuit/name` (the circuit in lower case), as
+        ebusd writes the time (the local time of its host). From its memory: `read` answers a passive value however
+        old it is, and does not say how old."""
+        try:
+            return parse_last_heard(await self._command("find -p -d -h -vvv"))
+        except EbusdNotFound:  # nothing heard yet
+            return {}
 
     async def probe_write(self, telegram: str) -> str:
         """Ask ebusd to match a write telegram against its definitions under a circuit name no message has: it
