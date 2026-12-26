@@ -170,6 +170,7 @@ class WeishauptEngine:
         self.hypotheses_listed: list[str] = []
 
         self._heard: dict[str, _Heard] = {}  # passive message -> when ebusd last received it
+        self._heard_taken = 0.0  # when ebusd was last asked for that (monotonic)
         self._starting_since: dict[str, float] = {}  # what `_starting` holds back, and since when
         self._outside_seen: set[str] = set()  # the room units that have answered an outside temperature
         self._outside_back: set[str] = set()  # of those held back, the ones that answered one again in the last pass
@@ -802,6 +803,7 @@ class WeishauptEngine:
         except EbusdError as err:  # one that is gone is found by the read that follows
             _LOGGER.debug("Time of receipt of the passive messages not read: %s", err)
             return
+        self._heard_taken = self._monotonic()
         for msg in self.model.messages.values():
             if not msg.passive:
                 continue
@@ -809,17 +811,18 @@ class WeishauptEngine:
             known = self._heard.get(msg.key)
             # None: ebusd restarted and heard nothing since, which is no news of the device
             if when is not None and (known is None or known.when != when):
-                self._heard[msg.key] = _Heard(when, _now_iso(), self._monotonic())
+                self._heard[msg.key] = _Heard(when, _now_iso(), self._heard_taken)
 
     def _silent(self, circuit: str, state: dict[str, Any]) -> dict[str, str]:
-        """The passive messages of `state` no longer received, with the time they were last seen to be."""
+        """The passive messages of `state` no longer received, with the time they were last seen to be. As of when ebusd was
+        asked: an installation report can make the pass wait a quarter of an hour after that."""
         found = {}
         for msg in self._messages_by_circuit.get(circuit, ()):
             if not msg.passive or msg.name not in state or msg.key not in self._heard:
                 continue
             # a boiler sends its load only while heat is asked of it: it is silent when its status is
             judged = self._heard.get(_LOAD.sub(r"\1Status", msg.key))
-            if judged is not None and self._monotonic() - judged.at > SILENT_AFTER:
+            if judged is not None and self._heard_taken - judged.at > SILENT_AFTER:
                 found[msg.name] = self._heard[msg.key].since
         return found
 

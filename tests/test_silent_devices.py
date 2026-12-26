@@ -42,6 +42,25 @@ class SilentDevices(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self._pass(15), ["ka"])
         self.assertEqual(self.engine.states["ka"]["_silent"], {})
 
+    async def test_a_pass_that_waits_for_a_long_report_names_nothing(self) -> None:
+        await self._pass()
+        read = self.bus.read
+
+        async def waited(circuit: str, name: str, max_age: int = 60) -> tuple[str, ...]:
+            self.bus.read = read  # type: ignore[method-assign]
+            self.now += SILENT_AFTER + 1  # the report is read between the times of receipt and the first read
+            return await read(circuit, name, max_age)
+
+        self.bus.read = waited  # type: ignore[method-assign]
+        self.bus.heard[KEY] = "2026-12-25 13:12:15"
+        await self._pass(15)
+        self.assertEqual(self.engine.states["ka"]["_silent"], {})
+        self.bus.heard[KEY] = "2026-12-25 13:27:30"
+        await self._pass(15)
+        self.assertEqual(self.engine.states["ka"]["_silent"], {})
+        await self._pass(SILENT_AFTER + 1)
+        self.assertEqual(list(self.engine.states["ka"]["_silent"]), ["Boiler2Status"])
+
     async def test_equal_values_that_keep_coming_are_not_silent(self) -> None:
         await self._pass()
         for minute in range(40):
