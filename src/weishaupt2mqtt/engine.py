@@ -260,6 +260,9 @@ class WeishauptEngine:
         self._index()
         self.unread = {key for key in self.unread
                        if key in self.model.messages or key in self.model.groups or key.endswith("/faults")}
+        for circuit in modules:  # the weekly programs of the room unit that was there: the module has none
+            for prog_id in self.programs_state.pop(circuit, {}):
+                self._unreported.discard(f"{circuit}/{prog_id}")
         _LOGGER.info("A heating module answers at the room unit address of %s: only what it has is read", modules)
 
     async def start(self, *, wait_for_slaves: bool = False) -> None:
@@ -1017,7 +1020,10 @@ class WeishauptEngine:
         with what is left to report."""
         for circuit, programs in self.programs_state.items():
             for prog_id, payload in programs.items():
-                stored_only = self.stored_only(self._groups_by_circuit[circuit][prog_id])
+                group = self._groups_by_circuit.get(circuit, {}).get(prog_id)
+                if group is None:  # read while a module was found in place of the room unit (`_take_modules`)
+                    continue
+                stored_only = self.stored_only(group)
                 if payload["stored_only"] != stored_only:
                     payload.update({"stored_only": stored_only, "_updated": _now_iso()})
                     self._unreported.add(f"{circuit}/{prog_id}")

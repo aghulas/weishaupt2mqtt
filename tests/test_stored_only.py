@@ -13,6 +13,7 @@ from weishaupt2mqtt.bridge import MqttBridge
 from weishaupt2mqtt.config import Config
 from weishaupt2mqtt.ebusd import BusAddress, EbusdInfo
 from weishaupt2mqtt.engine import WeishauptEngine
+from weishaupt2mqtt.model import MODULE_ANSWERS
 
 ALONE = {"08": "08.w.ga315.SW0315", "35": "35.w.fs1"}
 KEPT = ("dhw_stored", "circulation_stored")
@@ -73,6 +74,47 @@ class StoredOnly(unittest.IsolatedAsyncioTestCase):
         pub, _ = await self._bridge(Ebusd48(RAW_48, {**ALONE, "15": "15..wrsol.SW2522"}, INSTALL))
         self.assertIn("wrsol", pub.last("weishaupt/bridge/info")["circuits"])
         self._check(pub, False)
+
+    async def test_a_solar_controller_the_definitions_have_no_file_of(self) -> None:
+        """Every circuit of its address waits, the manager's too: it counts as one only until ebusd has scanned it."""
+        bus = Ebusd48(RAW_48, ALONE, INSTALL)
+        info, solar = bus.info, BusAddress("15", "slave")
+
+        async def listed() -> EbusdInfo:
+            found = await info()
+            found.addresses["15"] = solar
+            return found
+
+        bus.info = listed  # type: ignore[method-assign]
+        pub, bridge = await self._bridge(bus)
+        self._check(pub, True)
+        solar = BusAddress("15", "slave", manufacturer="TEM", ident="19146", software="2300", hardware="1112")
+        for _ in range(5):
+            self.now += 15
+            await bridge.poll_pass()
+        self.assertIn("ka", pub.last("weishaupt/bridge/info")["circuits_waiting"])
+        self._check(pub, False)
+
+    async def test_a_heating_module_in_place_of_a_room_unit(self) -> None:
+        """The programs of the unit go with it, and a device found later is taken as any other."""
+        bus = Ebusd48(RAW_48, {**ALONE, "1c": "1c.w.fs4"}, INSTALL)
+        pub, bridge = await self._bridge(bus)
+        engine = bridge.engine
+        self.assertIn("fs4", engine.programs_state)
+        held = bus._held
+        bus._held = lambda c, name: held(c, name) and (  # type: ignore[method-assign]
+            c != "fs4" or name in MODULE_ANSWERS["fs4"])
+        for address, file in (("15", "15.w.ka"), ("50", "50.w.em1"), ("75", "75.w.fs2")):
+            bus.files[address] = bus.files_here[address] = file
+            bus.circuits.add(file.split(".")[2])
+            for _ in range(5):
+                self.now += 15
+                await bridge.poll_pass()
+                self.assertIsNone(engine.read_error)
+            self.assertIn(file.split(".")[2], engine.present_circuits)
+            self.assertEqual((engine.module_circuits, engine.programs_state.get("fs4")), (["fs4"], None))
+        self._check(pub, True)
+        self.assertIn("fs2/RoomNormalTemp", engine.specs)
 
 
 if __name__ == "__main__":
