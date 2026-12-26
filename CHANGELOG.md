@@ -4,79 +4,71 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where earlier versions differ from this contract".
 
-## 0.6.9 (not released)
+## 0.6.9 (2026-12-26)
 
-The bridge for the definitions 4.8.0, and corrections of what it publishes after a failed read or write, after a new fault
-of a boiler, and when a device goes silent. The guards of the writes do not change.
+The bridge for the definitions 4.8.0. It also corrects what is shown after a failed read or write, after a new fault of a
+boiler, and when a device goes silent. A write that failed now counts for the write limits.
 
-- **Definitions 4.8.0**, in the image too. Every allowed value is written with the same bytes as before.
-  - A setting with a range that holds no value (a flow limit of a room unit, for example) is `null`. ebusd refused it as an
-    error before, and the value was missing or stayed the last one. A setting without a value is not written.
-  - A holiday day or month that is not set is published as `0`. It cannot be written as `0`.
-  - The gas boiler WTC-A with software 02.16 is read, as `ga216`: its user settings. Read only, like every boiler: the bridge
-    refuses any write to it, whatever the definitions or ebusd allow. **In Home Assistant**, update the integration
-    `ha-weishaupt` with the bridge if you have this boiler: 2.15.0 does not know it. It shows no device for it, and
-    beside another boiler (a WTC-GB, for example) it gives a fault number of the system manager or of a room unit the
-    meaning it has for the other boiler. That can be wrong: the numbers of this boiler differ. An integration with the
-    definitions 4.8.0 shows the number without a meaning.
-  - WTC-A 03.15 and 12.00: `UserSettings` is published without the experimental reads (summer/winter changeover and room
-    setpoints; the hot-water setpoint on 03.15, the flow setpoints on 12.00). On 03.15 the actual fan speed and the signal
-    to the heating pump are too. Read only.
-  - With the experimental reads on, three things change on a WTC-A: `ga315/AutomatLoad` is no longer published (the load is
-    in `ga315/Status`), and `UserSettings` and `AutomatFanSpeed` have fewer fields: what was not confirmed is gone.
-- **With an external ebusd**, update its definitions together with the metadata of the bridge: 54 settings change their
-  number type with 4.8.0 (setpoints, flow limits, holiday dates, most settings of the system manager) and are read only
-  while the two differ.
-- **A new fault of a boiler is shown by the hourly pass, with its own values.** The bridge read which entry of the fault
-  memory is the latest, but took the entry itself from the memory of ebusd, for up to a day: an old fault could stand first
-  in `history`. When the pointer or a fault counter changed, and once after the bridge starts, the entries are now asked of
-  the boiler.
-- **After a write that was not confirmed, the value of the device is shown.** When the bus failed just after a write, the
-  answer was `error` and the former value stayed published, up to two hours for a setting and a day for a weekly program,
-  although the device may have taken the new one. The bridge now reads the device again in the next passes, a few times at
-  most, and publishes what it holds, also when the write came while it was reading that same value. It never sends the write
-  again. For a weekly program the answer `error` also says how
-  many slots were written (`slots_written`) and which one failed (`failed_slot`).
-- **A weekly program written while the bridge reads it is published as written.** The bridge had read the first slots
-  before the write and the others after it: it could publish the former week over the new one, for up to a day. It now
-  reads that week once more. The device itself always held the right program.
-- **A device that no longer sends is named.** What the devices send by themselves (boiler status, heat demand, exchange with
-  the heating modules) stayed published with its last values, however old, when a device went silent. `<circuit>/state` now
-  has `_silent`: the messages not received for more than 15 minutes, with the time the bridge last saw one. The load of a boiler,
-  sent only while heat is asked of it, is named with the status of that boiler. The values stay as
-  they were; no name and no type changes. One more command to ebusd per pass, answered from its memory: nothing more on
-  the bus.
-- **The number of a warning or a fault that a boiler sends in place of its operating phase** is named in `_phase_fault` of
-  `<circuit>/state`, also on the WTC-A, whose status had nothing else published that says so.
-- **A weekly program slot starting at 00:00** is read again. ebusd answers that time `-:-`, which the bridge took as
-  unreadable: the range was missing from the published program, and a write of it could not be checked. A slot that
-  starts and ends at the same time (`00:00-00:00`) has no length: it is left out of the program, as an unused one.
-- **A legionella start time of 00:00** (`LegionellaStartTime`) is published as `00:00`, no longer as `-:-`, which is how
-  ebusd answers it.
-- **`refresh` of a weekly program slot or of a fault memory entry** publishes the weekly program or the fault memory again.
-  It put the raw slot into `<circuit>/state` instead. `refresh` of a value that a device sends by itself (the status of a
-  boiler, for example) publishes what ebusd last heard, where it always failed.
-- **`stored_only` of a weekly program says the same everywhere, and depends on the installation.** It marks the hot-water and
-  circulation programs of a room unit that a system manager replaces by its own. The program topic always said `false`, and
-  `bridge/descriptor` always `true`. Both now say `true` with a system manager on the bus and `false` without one, where the
-  room unit can handle the hot water itself; its programs then belong to its heating circuit in the descriptor. A solar
-  controller WRSol, which answers at the address of the manager, does not count as one, whatever its software. The writing
-  of these programs does not change.
-- **A setting or weekly program is no longer missing for an hour after one failed read.** On a noisy bus, a read that failed
-  during the first pass was tried again only by the next hourly pass. It is now tried again within the next reading passes,
-  up to three times in all.
-- **A boiler answer that ebusd or the bridge discards is asked for again at once**, once. Counters and settings of a boiler
-  whose answer was wrong were missing, or as old as before, until the next hourly pass.
-- **The installation report reads more of a large installation.** It asked the boilers 3 to 5, the room units 4 to 8 and the
-  heating modules at `54` to `57` for their identification only. They now get the same reads as the others (list 3, reads
-  only). Most reports take as long as before, two to four minutes; the largest take about eight, and the bridge no longer
-  shows itself `offline` during a report of more than five minutes. The integration 2.15.0 still has list 2: it takes the
-  report as usual, and says in its summary that the lists differ.
-- **The regulations of `bridge/descriptor` have Italian and Polish names** ("Circuito di riscaldamento 1", "Obieg grzewczy
-  1"), with the words of the definitions. They were in English in these two languages.
-- **Texts corrected.** README: which settings are at the user level, the years of the holiday dates (writable from the
-  definitions 3.9.0). Contract: the example of `ka/state`, the reason `program_limit` of a weekly program over the hourly
-  limit, and what old versions did otherwise, no longer mixed with what is still so.
+**What you may have to do**
+
+- **Gas boiler WTC-A with software 02.16** (circuit `ga216`, new): update the integration `ha-weishaupt` to 2.16.0 or later
+  too. 2.15.0 shows no device for it, and beside another boiler it can give a fault number the wrong meaning.
+- **Your own ebusd instead of the one in the image**: update its definitions to 4.8.0 together with the metadata of the
+  bridge. While the two differ, 54 settings are read only (setpoints, flow limits, holiday dates, most settings of the
+  system manager).
+- **Experimental reads on a WTC-A**: `ga315/AutomatLoad` is gone (the load is in `ga315/Status`), and `UserSettings` and
+  `AutomatFanSpeed` have fewer fields. What was not confirmed was taken out.
+
+**Definitions 4.8.0**, also in the image. Every allowed value is written with the same bytes as before.
+
+- The WTC-A with software 02.16 is read: its user settings. Like every boiler, it is never written to.
+- WTC-A 03.15 and 12.00: `UserSettings` is published without the experimental reads. On 03.15 the fan speed and the signal
+  to the heating pump are too.
+- A setting without a value (a flow limit of a room unit, for example) is `null`. Before, it was missing or kept its last
+  value. Such a setting cannot be written.
+- A holiday day or month that is not set is `0`. It cannot be written as `0`.
+
+**Writes**
+
+- **A write that ended in `error` counts** for the hourly limit and for the pause of 10 s per setting, as the device may
+  have taken it; one that ebusd did not send does not. Before, an automation that repeated a failing write had no limit.
+  The same holds for the date and time broadcast.
+- **After a write that was not confirmed, the value of the device is shown.** The former value could stay for two hours, or
+  a day for a weekly program. The bridge now reads the device again, three times at most, then once an hour. It never
+  repeats the write. For a weekly program, `error` also gives `slots_written` and `failed_slot`.
+- **A weekly program written while the bridge reads it is shown as written.** The former week could come back on the topic
+  for up to a day. The device always held the right one.
+
+**Faults**
+
+- **A new fault of a boiler is shown by the next hourly pass, with its own values.** An old fault could stand first in
+  `history` for up to a day. If the boiler does not answer for the new entry, the entry is left out until it does.
+- **A fault number that a boiler sends in place of its operating phase** is given in `_phase_fault` of `<circuit>/state`,
+  also on the WTC-A.
+
+**Reading**
+
+- **A device that no longer sends is named.** `_silent` in `<circuit>/state` lists the values a device sends by itself and
+  has not sent for more than 15 minutes, with the time of the last one. The values stay as they were.
+- **One failed read no longer leaves a setting or weekly program missing for an hour.** It is tried again in the next
+  passes, three times in all. A wrong answer of a boiler is asked for again at once.
+- **Midnight is read.** A program slot starting at 00:00 was missing, and `LegionellaStartTime` was `-:-`. A slot that starts
+  and ends at the same time is left out.
+- **`refresh`** of a program slot or a fault entry publishes the weekly program or the fault memory, no longer the raw slot in
+  `<circuit>/state`. `refresh` of a value a device sends by itself gives the last one heard; it always failed before.
+- **`stored_only`** is the same in the program topic and in `bridge/descriptor`. It is `true` for the hot-water and circulation
+  programs of a room unit beside a system manager, and `false` without one. A solar controller WRSol is no system manager.
+- **A heating module in place of a room unit**: the weekly programs and values of the former room unit are removed from the
+  broker.
+
+**Installation report**
+
+- It reads the boilers 3 to 5, the room units 4 to 8 and the heating modules 5 to 8 as fully as the others. Most reports still
+  take two to four minutes, the largest about eight. The integration 2.15.0 takes it, and notes that the lists differ.
+- The bridge no longer shows itself `offline` during a long report. When ebusd or the bus signal is gone, the report ends with
+  an error and the bridge shows `offline`.
+
+**Texts**: names of the regulations in Italian and Polish; corrections in the README and the contract.
 
 ## 0.6.8 (2026-12-26)
 
