@@ -192,6 +192,10 @@ The top-level key `alternates` of the definitions 4.1.0 and later (second paths 
 values, lines at the ebusd level `service`) is not published (from 0.6.0): the bridge neither reads
 nor describes those messages, and ebusd is not granted that level. They are never in `messages`.
 
+The definitions 4.7.1 add the key `boiler_code_lists` to the fault numbers of the system manager and the room units: per
+type of boiler, the list of `vendor_code_lists` the number is read in. The bridge passes it on as it is; a client applies
+it to the boilers of `circuits` and to `boilers_without_definitions` (companion contract, "The list by type of boiler").
+
 **In parts, from 0.5.1.** A broker closes the connection of a client that sends a packet over its
 limit (Mosquitto logs `oversize packet`). The document of the circuits present grew to 1.8 MB with
 the definitions 4.0.0 and to 3.1 MB with the experimental reads: 0.5.0 then lost its connection a

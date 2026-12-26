@@ -6,7 +6,8 @@ release. What a published version does differently from the contract is kept in
 
 ## 0.6.5 (2026-12-26)
 
-What the bridge says of the boilers it cannot read. Writes and their guards do not change, nor what is asked on the bus.
+The bridge for the definitions 4.7.1, and what it says of the boilers it cannot read. Writes and their guards do not
+change: every allowed value is written with the same bytes.
 
 - **Boilers without definitions are named**: the new key `boilers_without_definitions` of `bridge/info` lists the boiler
   addresses (`08`, `18`, `38`, `78`, `f8`) where ebusd sees a device and holds no file of the definitions: another make,
@@ -20,6 +21,17 @@ What the bridge says of the boilers it cannot read. Writes and their guards do n
   from `<circuit>/state` until a value had been read once.
 - **ebusd lost while the bridge takes a new device**: the next look, a minute later, now loads what ebusd holds of that
   device and reads it in full. Its settings stayed read only until another device appeared or the bridge restarted.
+- **Definitions 4.7.1**, in the image too:
+  - A register of the system manager, a heating module or a room unit that holds no value is `null`, where the bridge
+    published `32768` or `3276.8`. A setting without a value is not written: the answer is `read_failed`.
+  - WTC-A 03.15 (`ga315`): `AutomatFlueGasTemp`, `AutomatIonisation` and `TotalCounters` (burner starts, burner hours,
+    operating hours) are published without the experimental reads. An answer with wrong counters is refused by ebusd,
+    and the last good counters stay.
+  - `bridge/metadata` carries the fault codes of the WTC-A (`wtc-a-faults`) and, on the fault numbers of the system
+    manager and the room units, the list to use per type of boiler (`boiler_code_lists`).
+- **With an external ebusd**, update its definitions together with the metadata of the bridge: 19 settings change their
+  number type with 4.7.1 (legionella, slope, setback temperature, holiday level, control variation) and are read only
+  while the two differ.
 
 ## 0.6.4 (2026-12-25)
 
