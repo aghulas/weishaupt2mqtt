@@ -150,6 +150,18 @@ Published at startup and whenever any field changes (looked at after each readin
     `circuits_waiting`, and a client treats the boiler as not known until then all the same. Except where `circuits`
     still holds a circuit read at that address before ebusd restarted: neither key shows it, and that circuit counts
     until the scan has answered.
+  - From 0.6.6, an address whose device answered the scan and got no file is listed only when ebusd still has none ten
+    seconds later: ebusd identifies a device some seconds before it loads its file, and 0.6.5 named a covered boiler
+    for about a minute when it asked in between. The bridge asks again at the first reading pass after those ten
+    seconds (within about 25 s by default), or during the pass when it is long, and publishes the change at once; while
+    ebusd says that its scan is running, it waits up to a minute. Until then the address counts as not scanned yet, its
+    circuits in `circuits_waiting`, also when the bridge has just started. A boiler without definitions is thus listed
+    within two minutes of the first look that finds it identified, with the default intervals; later when ebusd stops
+    answering meanwhile, which starts the wait anew, or while an installation report is read, which the looks wait for.
+    An address listed stays so without a break while ebusd keeps the device identified. The other two cases (another
+    file, no circuit in the definitions) are listed at the first look.
+  - A covered boiler ebusd first identifies after it has given up its scan (`--scanretries`, some minutes after its
+    start) is listed too: ebusd does not load its file any more, until it is restarted or told to `reload`.
   - The circuits of an address where the scan found no file stay in `circuits_waiting` too, as before 0.6.5.
   - `circuits` keeps a circuit until the bridge restarts. When another boiler takes the place of a covered one, its
     address is listed here while the former circuit is still in `circuits`: this key is then the one that holds.

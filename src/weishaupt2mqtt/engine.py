@@ -65,6 +65,10 @@ REPORT_GAP = report_core.DEFAULT_GAP  # seconds between two requests of the inst
 # Seconds for which the values of a device that is starting are held back (`WeishauptEngine._starting`)
 SETTLE = 180.0
 NO_OUTSIDE = -100.0  # what a room unit answers for the outside temperature while it has none
+# Seconds after which a boiler identified without a file is named, when ebusd still has none for it: it identifies a
+# device before it loads its file. While ebusd says its scan is running, up to `NO_FILE_AT_MOST`.
+NO_FILE_AFTER = 10.0
+NO_FILE_AT_MOST = 60.0
 STALL_AFTER = 300.0  # seconds without any reading activity after which the reading loop counts as stalled
 
 
@@ -114,6 +118,8 @@ class WeishauptEngine:
         self._new_circuits: list[str] = []
         # boiler addresses ebusd lists and holds no circuit of the definitions for
         self.boilers_without_definitions: list[str] = []
+        # those not named yet, their file may be about to load: address -> when first seen so (`_confirmed`)
+        self._no_file_since: dict[str, float] = {}
         self._status_unread: list[str] = []  # status messages not read: a manager with an automat of its own status
         # ebusd lists `ka/Status` next to an automat with a status of its own (definitions 3.2.0 and later): the
         # manager's broadcast is decoded as the manager's status, the automat's stays empty (`Model.superseded`)
@@ -230,6 +236,7 @@ class WeishauptEngine:
 
         self.present_circuits = []
         self._new_circuits = []
+        self._no_file_since = {}
         self._devices_asked = self._monotonic()
         await self._take_circuits()
         await self._load_definitions()
@@ -272,10 +279,23 @@ class WeishauptEngine:
                     waiting,
                 )
             self.waiting_circuits = waiting
-        unknown = await discovery.boilers_without_definitions(self.client, self.model, self.info)
+        standing, no_file = await discovery.boilers_without_definitions(self.client, self.model, self.info)
+        unknown = sorted(standing + self._confirmed(no_file))
         if unknown != self.boilers_without_definitions:
             _LOGGER.info("Boiler addresses ebusd has no definitions of this release for: %s", unknown or "none any more")
             self.boilers_without_definitions = unknown
+
+    def _confirmed(self, no_file: list[str]) -> list[str]:
+        """Of the boilers identified without a file, those named already or seen so for long enough. The others wait
+        in `_no_file_since` for the next look (`boilers_due`)."""
+        assert self.info is not None
+        now = self._monotonic()
+        named = self.boilers_without_definitions
+        since = {a: self._no_file_since.get(a, now) for a in no_file if a not in named}
+        scanning = self.info.values.get("scan", "finished") != "finished"
+        wait = NO_FILE_AT_MOST if scanning else NO_FILE_AFTER
+        self._no_file_since = {a: first for a, first in since.items() if now - first < wait}
+        return [a for a in no_file if a not in self._no_file_since]
 
     async def _load_definitions(self) -> None:
         """Take the write definitions ebusd loaded for the present circuits, then probe the checksum if unknown."""
@@ -327,6 +347,7 @@ class WeishauptEngine:
             return []
         if not self.ebusd_reachable:
             _LOGGER.info("ebusd answers again")
+            self._no_file_since = {}  # it may have restarted, and scan anew
         self.ebusd_reachable = True
         try:
             await self._take_circuits()
@@ -347,6 +368,10 @@ class WeishauptEngine:
         """Whether ebusd was last asked for its devices a minute ago or more (`poll_cyclic_interval`): what the
         reading loop goes by during a long pass, whose passes it does not count."""
         return self._monotonic() - self._devices_asked >= self.config.poll_cyclic_interval
+
+    def boilers_due(self) -> bool:
+        """Whether a boiler not named yet is to be looked at again (`NO_FILE_AFTER` after the last look)."""
+        return bool(self._no_file_since) and self._monotonic() - self._devices_asked >= NO_FILE_AFTER
 
     def touch(self) -> None:
         """The reading loop is alive (for `reading_stalled`)."""

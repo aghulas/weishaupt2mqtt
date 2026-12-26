@@ -50,12 +50,17 @@ async def circuit_readable(client: EbusdClient, circuit: str) -> bool:
         return False
 
 
-async def boilers_without_definitions(client: EbusdClient, model: Model, info: EbusdInfo) -> list[str]:
+async def boilers_without_definitions(client: EbusdClient, model: Model, info: EbusdInfo
+                                      ) -> tuple[list[str], list[str]]:
     """The boiler addresses ebusd lists as slaves and holds no circuit of the metadata for: another make, or an automat
     the definitions do not cover. ebusd names another file there (upstream's `08..hc`), or none although the device
     has answered its scan. One not scanned yet may be a covered boiler: it is not counted, its circuits wait
-    (`listed_circuits`). Where the metadata has no circuit at all, no scan can change that. Nothing goes to the bus."""
-    found = []
+    (`listed_circuits`). Where the metadata has no circuit at all, no scan can change that. Nothing goes to the bus.
+
+    Returned apart: those that stand, and those identified with no file named, whose file ebusd may be about to load
+    (the engine looks again before it names them). Another file named stands: ebusd names a file once it is loaded."""
+    found: list[str] = []
+    no_file: list[str] = []
     for slave in info.addresses.values():
         if slave.role != "slave" or slave.own or slave.address not in BOILER_ADDRESSES:
             continue
@@ -67,8 +72,8 @@ async def boilers_without_definitions(client: EbusdClient, model: Model, info: E
         else:  # an ebusd that loads its files without a scan names none, and holds the definitions all the same
             covered = any([await circuit_readable(client, circuit) for circuit in sorted(ours)])
         if not covered:
-            found.append(slave.address)
-    return sorted(found)
+            (no_file if ours and not slave.files else found).append(slave.address)
+    return sorted(found), sorted(no_file)
 
 
 async def manager_status_listed(

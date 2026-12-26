@@ -176,12 +176,15 @@ class MqttBridge:
     async def _refresh_devices(self) -> None:
         engine = self.engine
         checksum, listed = engine.checksum_capability, list(engine.hypotheses_listed)
+        uncovered = engine.boilers_without_definitions
         new = await engine.refresh_devices()
         if new or engine.checksum_capability != checksum or engine.hypotheses_listed != listed:
             await self.publish_bridge_info()
             await self.publish_metadata()
             await self.publish_descriptor()
         self._first_read += [circuit for circuit in new if circuit not in self._first_read]
+        if engine.boilers_without_definitions != uncovered:
+            await self.publish_health()  # now: a pass can be long
 
     async def _poll_programs(self, circuits: list[str] | None = None) -> None:
         changed = (
@@ -236,7 +239,7 @@ class MqttBridge:
                 errors.append(f"{name}: {type(err).__name__}: {err}")
 
         reader = asyncio.current_task()
-        looking = False  # `look_again` is at work: its own reads must not start it again
+        looking = False  # `look_again` is at work: its own reads only look for the boilers held back
 
         async def look_again() -> None:
             # Before each read of this pass. The first pass reads everything and lasts up to a quarter of an hour on
@@ -253,19 +256,25 @@ class MqttBridge:
             if self._heard_due():  # also while a circuit taken late is read in full, which is long too
                 await step("passive", self._poll_heard)
             # not from inside `_poll_heard`: a device found there would be read in full before it goes on
-            if looking or self._hearing or not engine.waiting_circuits or not engine.devices_due():
+            if self._hearing:
+                return
+            if looking:  # a circuit just found is read in full: what is found meanwhile is read after it
+                if engine.boilers_due():
+                    await step("devices", self._refresh_devices)
+                return
+            if not (engine.waiting_circuits and engine.devices_due()) and not engine.boilers_due():
                 return
             looking = True
             try:
                 await step("devices", self._refresh_devices)
-                if self._first_read:
+                while self._first_read and engine.ebusd_reachable:
                     await step("first read", self._poll_first_read)
             finally:
                 looking = False
 
         engine.before_read = look_again
         try:
-            if self._due(config.poll_cyclic_interval) or not engine.ebusd_reachable:
+            if self._due(config.poll_cyclic_interval) or not engine.ebusd_reachable or engine.boilers_due():
                 await step("devices", self._refresh_devices, always=True)
             await step("passive", self._poll_heard)
             await look_again()  # not done during the step before
@@ -274,7 +283,7 @@ class MqttBridge:
             if self._due(config.poll_program_interval):
                 await step("settings", lambda: self._poll_states("on_demand"))
                 await step("programs", self._poll_programs)
-                if self._due(config.poll_faults_interval):
+                if self._due(config.poll_faults_interval) and engine.ebusd_reachable:
                     self._first_read = []  # every present circuit has just been read in full
             if self._due(config.poll_faults_interval):
                 await step("faults", self._poll_faults)

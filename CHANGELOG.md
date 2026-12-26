@@ -4,6 +4,20 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.6.6 (2026-12-26)
+
+A correction of `boilers_without_definitions`. Values, writes and what is asked on the bus do not change.
+
+- **A covered boiler is no longer named in `boilers_without_definitions`** while ebusd loads its file. ebusd identifies
+  a device up to a few seconds before it loads the file: asked in between, 0.6.5 named the boiler, and the log said that
+  there were no definitions for it, until the next look about a minute later. A boiler identified without a file is now
+  named only when ebusd still has none ten seconds later, or up to a minute later while ebusd says that its scan is
+  running. The bridge looks again for it then, without waiting for `poll_cyclic_interval`, also while it reads in full
+  the circuits just found, and publishes the change at once.
+- A boiler the definitions do not cover is named a little later than with 0.6.5: about 10 to 25 seconds with the default
+  intervals when ebusd's scan is over, also after a start of the bridge. Its circuits are in `circuits_waiting`
+  meanwhile. One for which ebusd loaded another file is named at once, as before.
+
 ## 0.6.5 (2026-12-26)
 
 The bridge for the definitions 4.7.1, and what it says of the boilers it cannot read. Writes and their guards do not
