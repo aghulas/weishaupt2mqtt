@@ -470,7 +470,8 @@ are aggregated under `/program/<program_id>`, and raw fault slots, which are agg
 `/faults`):
 
 - Single-field message → scalar value (`number`, `string` for value lists, `boolean`, or `null`
-  when the sensor is absent / replacement value).
+  when the sensor is absent / replacement value). Up to 0.6.4 the key was missing until a value had been read once
+  since the bridge started.
 - `null` for a number the metadata marks as no value, on any field that carries the key:
   - `absent`: the value equals it, the number a device sends when the sensor is not fitted
     (-40.0 on the boilers, -100.0 on the system manager and the heating modules);

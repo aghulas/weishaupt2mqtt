@@ -614,13 +614,13 @@ class WeishauptEngine:
                 if unit is not None and msg.reading_class == "cyclic":
                     unit[msg.name] = decoded
                     continue
-                if circuit_state.get(msg.name) != decoded:
+                if msg.name not in circuit_state or circuit_state[msg.name] != decoded:  # a first `null` counts
                     circuit_state[msg.name] = decoded
                     circuit_changed = True
                     self._unreported.add(circuit)
             if unit is not None and "cyclic" in poll_classes and not self._unit_held(circuit, unit):
                 for name, decoded in unit.items():
-                    if circuit_state.get(name) != decoded:
+                    if name not in circuit_state or circuit_state[name] != decoded:
                         circuit_state[name] = decoded
                         circuit_changed = True
                         self._unreported.add(circuit)
