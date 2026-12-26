@@ -29,6 +29,9 @@ release. What a published version does differently from the contract is kept in
   although the device may have taken the new one. The bridge now reads the device again in the next passes, a few times at
   most, and publishes what it holds. It never sends the write again. For a weekly program the answer `error` also says how
   many slots were written (`slots_written`) and which one failed (`failed_slot`).
+- **`refresh` of a weekly program slot or of a fault memory entry** publishes the weekly program or the fault memory again.
+  It put the raw slot into `<circuit>/state` instead. `refresh` of a value that a device sends by itself (the status of a
+  boiler, for example) publishes what ebusd last heard, where it always failed.
 - **A setting or weekly program is no longer missing for an hour after one failed read.** On a noisy bus, a read that failed
   during the first pass was tried again only by the next hourly pass. It is now tried again within the next reading passes,
   up to three times in all.

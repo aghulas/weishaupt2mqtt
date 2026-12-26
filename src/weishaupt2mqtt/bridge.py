@@ -527,7 +527,14 @@ class MqttBridge:
             )
         await self.publish_bridge_info()
         for item in res.get("changed", {}).get("refreshed", []):
-            await self.publish_circuit_state(item.split("/", 1)[0])
+            message = self.engine.model.messages[item]
+            # a slot or an entry is shown in its weekly program or fault memory, not in the state
+            if message.kind == "program_slot" and message.group is not None:
+                await self.publish_program(message.circuit, message.group)
+            elif message.family == "fault_history":
+                await self.publish_faults(message.circuit)
+            else:
+                await self.publish_circuit_state(message.circuit)
 
     async def _handle_setting_cmd(self, circuit: str, topic_level: str, payload: dict[str, Any]) -> None:
         confirm = payload.get("confirm") is True

@@ -813,6 +813,21 @@ class WeishauptEngine:
             return None
         return int(number) if values.get("error", values.get("ukn2_8")) in ("on", "1") else None
 
+    def _take_value(self, msg: Message, raw: tuple[str, ...], decoded: Any) -> bool:
+        """Put a value read into the state of its circuit, `_phase_fault` with it. Returns whether the state changed."""
+        state = self.states.setdefault(msg.circuit, {})
+        changed = False
+        if (fault := self._phase_fault(msg, raw)) != state.get("_phase_fault", {}).get(msg.name):
+            faults_now = {k: v for k, v in state.get("_phase_fault", {}).items() if k != msg.name}
+            if fault is not None:
+                faults_now[msg.name] = fault
+            state["_phase_fault"] = faults_now
+            changed = True
+        if msg.name not in state or state[msg.name] != decoded:  # a first `null` counts
+            state[msg.name] = decoded
+            changed = True
+        return changed
+
     async def poll_messages(self, poll_classes: tuple[str, ...], circuits: list[str] | None = None, *,
                             unread: bool = False) -> list[str]:
         """Poll messages matching `poll_classes` across present circuits (or `circuits` of them), with `unread` only
@@ -859,15 +874,7 @@ class WeishauptEngine:
                 if unit is not None and msg.reading_class == "cyclic":
                     unit[msg.name] = decoded
                     continue
-                if (fault := self._phase_fault(msg, raw)) != circuit_state.get("_phase_fault", {}).get(msg.name):
-                    faults = {k: v for k, v in circuit_state.get("_phase_fault", {}).items() if k != msg.name}
-                    if fault is not None:
-                        faults[msg.name] = fault
-                    circuit_state["_phase_fault"] = faults
-                    circuit_changed = True
-                    self._unreported.add(circuit)
-                if msg.name not in circuit_state or circuit_state[msg.name] != decoded:  # a first `null` counts
-                    circuit_state[msg.name] = decoded
+                if self._take_value(msg, raw, decoded):
                     circuit_changed = True
                     self._unreported.add(circuit)
             if unit is not None and "cyclic" in poll_classes and not self._unit_held(circuit, unit):
@@ -1489,9 +1496,13 @@ class WeishauptEngine:
         return report
 
     async def _refresh_messages(self, targets: list[Any]) -> tuple[list[str], list[dict[str, Any]]]:
-        """Read each `<circuit>/<message>` in `targets` directly from the bus and update `self.states`."""
+        """Read each `<circuit>/<message>` in `targets` directly from the bus and update `self.states`. A slot of a weekly
+        program or an entry of a fault memory is no value of the state: its program or fault memory is built again
+        (`programs_state`, `faults_state`). A message the device sends by itself cannot be asked for (`read -f` of ebusd
+        does not find it): what ebusd last heard is taken, as in the reading loop."""
         refreshed: list[str] = []
         not_refreshed: list[dict[str, Any]] = []
+        parts: dict[str, list[str]] = {}  # `<circuit>/<program>` or `<circuit>/faults` -> what was read of it here
         for item in targets:
             if not isinstance(item, str) or "/" not in item:
                 not_refreshed.append({"item": _echo(item), "reason": "invalid_payload",
@@ -1504,8 +1515,19 @@ class WeishauptEngine:
                                       "detail": "not a message of the metadata"})
                 continue
             circuit, msg_name = msg.circuit, msg.name
+            part = None
+            if msg.kind == "program_slot":
+                if msg.group not in self._groups_by_circuit.get(circuit, {}):
+                    not_refreshed.append({"item": item, "reason": "read_failed",
+                                          "detail": "a slot of a weekly program that is not published"})
+                    continue
+                part = f"{circuit}/{msg.group}"
+            elif msg.family == "fault_history":
+                part = f"{circuit}/faults"
+            heard = self.config.max_age_for("passive") or 0
             try:
-                raw = await self._with_fallbacks(msg, self.client.read_from_bus)
+                raw = await self._with_fallbacks(
+                    msg, (lambda c, n: self.client.read(c, n, max_age=heard)) if msg.passive else self.client.read_from_bus)
             except EbusdError as err:
                 not_refreshed.append({"item": item, "reason": "read_failed", "detail": str(err)})
                 continue
@@ -1513,13 +1535,29 @@ class WeishauptEngine:
             if valid and self._refresh_held(msg, decoded):
                 not_refreshed.append({"item": item, "reason": "read_failed",
                                       "detail": "the device is starting: its first values are not taken"})
+            elif valid and part is not None:
+                self._stale.discard(msg.key)
+                parts.setdefault(part, []).append(msg.key)
             elif valid:
-                self.states.setdefault(circuit, {})[msg_name] = decoded
+                self._stale.discard(msg.key)
+                self._take_value(msg, raw, decoded)
                 self.states[circuit]["_updated"] = _now_iso()
                 refreshed.append(f"{circuit}/{msg_name}")
             else:
                 not_refreshed.append({"item": item, "reason": "read_failed",
                                       "detail": "the device answered no valid value"})
+        for part, keys in parts.items():
+            circuit, name = part.split("/", 1)
+            try:
+                if name == "faults":
+                    await self._poll_circuit_faults(circuit)
+                else:
+                    await self._poll_single_program(circuit, name, self._groups_by_circuit[circuit][name])
+            except EbusdError as err:
+                self.unread.add(part)  # the rest of it is read in the next passes
+                not_refreshed += [{"item": key, "reason": "read_failed", "detail": str(err)} for key in keys]
+            else:
+                refreshed += keys
         return refreshed, not_refreshed
 
     async def handle_bridge_config(self, payload: dict[str, Any]) -> dict[str, Any]:

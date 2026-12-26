@@ -427,7 +427,12 @@ Accepted keys (one or more per payload, optional `correlation_id`):
   ebusd was not free within 2 s of second `00` (`clock_late`: a late broadcast would set the
   installation behind, so it is given up).
 - `refresh` (`"<circuit>/<message>"` or `["<circuit>/<message>", ...]`): forces an on-demand
-  `read -f` of the listed message(s) and republishes `<circuit>/state`. A message is read as the
+  `read -f` of the listed message(s) and republishes `<circuit>/state`. From 0.6.9 a slot of a weekly
+  program republishes `<circuit>/program/<program_id>`, and an entry of the fault memory
+  `<circuit>/faults`; before, its raw value was put into `<circuit>/state`. A message the devices send
+  by themselves (passive: boiler status, heat demand…) cannot be asked for: from 0.6.9 the last one
+  ebusd heard is taken, at once rather than at the next reading pass; before, `refresh` of one always
+  failed (`read_failed`). A message is read as the
   reading loop reads it: by its former name, or from the broadcast it was decoded as, when ebusd
   runs older definitions than the metadata. `changed.refreshed` lists the messages read (by their
   names of now); each item that was not read is in `not_refreshed`, as `{"item": <as sent>,
