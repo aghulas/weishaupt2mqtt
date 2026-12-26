@@ -8,7 +8,7 @@ import json
 import re
 import unittest
 from pathlib import Path
-
+from unittest import mock
 
 from weishaupt2mqtt import engine as engine_module
 from weishaupt2mqtt import report_core as rc
@@ -61,7 +61,8 @@ class TestReportList(unittest.TestCase):
 
     def test_writes_and_free_bytes_are_refused(self) -> None:
         for telegram in ("085023057be6fd0703", "0850140100", "fe070009000d05471418110326", "080901038af402",
-                         "080903038af402", "0850220400d8501000", "08502203005010", "35502203d85010"):
+                         "080903038af402", "0850220400d8501000", "08502203005010", "35502203d85010",
+                         "3850230500d8501000", "1c5023057be6fd0703", "54502203d85010", "10502203d85010"):
             self.assertFalse(rc.allowed(telegram), telegram)
             with self.assertRaises(CommandRefused):
                 check_report_hex(f"hex {telegram}")
@@ -71,8 +72,17 @@ class TestReportList(unittest.TestCase):
 
 # LIST_VERSION -> list_fingerprint(): the same table as the companion's tests/test_report_requests.py. A list changed
 # without its version raised, or one copy changed and not the other, fails here or there.
-FINGERPRINTS = {2: "0d03679007ee81c0"}
+FINGERPRINTS = {2: "0d03679007ee81c0", 3: "5e460cbd406fc3c1"}
 COMPANION_COPY = Path(__file__).resolve().parents[2] / "ha-weishaupt" / "custom_components" / "weishaupt" / "report_core.py"
+
+
+MODULES = ("50", "51", "52", "53", "54", "55", "56", "57")
+# every address of every target: an oil boiler, four other boilers, the WRSol, eight room units, eight heating modules
+LARGEST = [rc.Slave("08", "Kromschroeder", "W", "0500", "5103", ("ob",)),
+           rc.Slave("15", "TEM", "19146", "2522", "1112", ("sol",)),
+           *(rc.Slave(a, "Kromschroeder", "W", "0315", "0301") for a in ("18", "38", "78", "f8")),
+           *(rc.Slave(a, "Kromschroeder", "W", "0110", "0301")
+             for a in ("35", "75", "f5", "1c", "3c", "7c", "fc", "24", *MODULES))]
 
 
 class TestReportListIsTheCompanions(unittest.TestCase):
@@ -91,16 +101,21 @@ class TestReportListIsTheCompanions(unittest.TestCase):
         wrsol = {r.body for r in rc.REQUESTS if r.target == "wrsol"}
         self.assertEqual(len(wrsol), 26)
         self.assertTrue({"0900038af402", "09000328f502", "09000300fc04", "09000330f40c"} <= wrsol)
-        slaves = [rc.Slave("08", "Kromschroeder", "W", "0500", "5103", ("ob",)),
-                  rc.Slave("18", "Kromschroeder", "W", "0315", "0301"),
-                  rc.Slave("15", "TEM", "19146", "2522", "1112")]
-        slaves += [rc.Slave(a, "Kromschroeder", "W") for a in ("35", "75", "f5", "50", "51", "52", "53")]
-        planned = rc.plan(slaves)
-        self.assertEqual(len(planned), 99)
+        planned = rc.plan(LARGEST)
+        self.assertEqual(len(planned), 201)
+        self.assertEqual({a for t in rc.TARGETS.values() for a in t.addresses} - {s.address for s in LARGEST}, set())
         self.assertEqual(rc.cap(planned), (planned, []))
-        kept, left = rc.cap(planned, 60)
-        self.assertEqual((len(kept), len(left)), (60, 39))
-        self.assertFalse({a for a, _ in left} & {"50", "51", "52", "53"})  # the short lists stay whole
+        self.assertEqual(rc.MAX_REQUESTS, 225)
+        kept, left = rc.cap(planned, 120)
+        self.assertEqual((len(kept), len(left)), (120, 81))
+        self.assertFalse({a for a, _ in left} & set(MODULES))  # the short lists stay whole
+
+    def test_every_planned_request_of_the_largest_installation_is_a_read(self) -> None:
+        for address, request in rc.plan(LARGEST):
+            telegram = request.telegram(address)
+            rc.check_read(telegram)
+            check_report_hex(f"hex {telegram}")
+            self.assertIn(telegram[2:6], {"0704", "5022", "5000", "5003", "0900", "0902"})
 
 
 class TestReportEngine(unittest.IsolatedAsyncioTestCase):
@@ -137,6 +152,54 @@ class TestReportEngine(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raw["raw_reads"], "enabled")
         self.assertTrue(all(c.split()[0] in ("find", "read", "hex") for c in client.sent))
         self.assertNotIn("hex 08500003dfb21b", client.sent)  # read through its definition
+
+
+class LargestClient(ReportClient):
+    """The largest installation, with 24 other slaves: the cap is reached. Every raw read is answered, and takes 2 s of
+    the test's clock, as the gap between two requests does."""
+
+    def __init__(self) -> None:
+        super().__init__(hex_enabled=True)
+        self.clock = 1000.0
+        self.after_each = None
+
+    async def info(self):
+        text = "version: ebusd 26.1\nsignal: acquired\n"
+        for s in LARGEST:
+            text += (f'address {s.address}: slave, scanned "MF={s.manufacturer};ID={s.ident};SW={s.software};'
+                     f'HW={s.hardware}"\n')
+        others = [f"{high:x}{low}" for low in "bd" for high in range(12)]
+        return parse_info(text + "".join(f"address {a}: slave\n" for a in others))
+
+    async def report_hex(self, telegram: str) -> str:
+        check_report_hex(f"hex {telegram}")
+        self.sent.append(f"hex {telegram}")
+        self.clock += 2.0
+        await self.after_each()
+        return "10" + "ff" * 16
+
+
+class TestLargestReport(unittest.IsolatedAsyncioTestCase):
+    async def test_the_bridge_stays_online_and_the_answer_is_published(self) -> None:
+        """More than seven minutes of reading: the reading loop waits, which is no stall of it, and the answer is far under
+        the size a message may have."""
+        helper = TestWeishaupt2Mqtt()
+        _, pub, engine, bridge = await helper._make_bridge()
+        await bridge.publish_startup()
+        client = LargestClient()
+        engine.client = client
+        engine._monotonic = lambda: client.clock
+        engine.touch()
+        client.after_each = bridge.publish_health
+        with mock.patch.object(engine_module, "REPORT_GAP", 0.0):
+            await bridge.handle_message("weishaupt/bridge/config/set", '{"report": true}')
+            await bridge._report_task
+        self.assertGreater(client.clock - 1000.0, engine_module.STALL_AFTER)
+        self.assertEqual([body for topic, body, _ in pub.messages if topic == "weishaupt/bridge/state"], ["online"])
+        report = pub.last("weishaupt/bridge/result")["report"]
+        self.assertEqual((report["list_version"], report["sent"]), (3, rc.MAX_REQUESTS))
+        self.assertLess(pub.largest, bridge.config.mqtt_max_payload)
+        self.assertLess(len(json.dumps(pub.last("weishaupt/bridge/result"))), 200_000)
 
 
 class TestReportHoldsTheReadingLoop(unittest.IsolatedAsyncioTestCase):

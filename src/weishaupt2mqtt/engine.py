@@ -1529,6 +1529,7 @@ class WeishauptEngine:
             if wait > 0:
                 await asyncio.sleep(wait)
             last[0] = time.monotonic()
+            self.touch()  # the reading loop waits for the report, up to eight minutes and more: that is no stall
 
         report = await report_core.collect(ebusd, slaves, definitions, slot)
         # the hypotheses of the definitions (4.0.0 and later): with the experimental reads, each of a device on this

@@ -212,7 +212,7 @@ Published at startup and whenever any field changes (looked at after each readin
   | `ebusd_unreachable` | ebusd does not answer on its command port |
   | `no_bus_signal` | ebusd runs but hears nothing: adapter not reached, or bus down |
   | `reading_failed` | the last reading pass ended on an error; `health.detail` names the step and the error. The loop goes on and the next pass that works clears it |
-  | `reading_stalled` | the reading loop did nothing for five minutes |
+  | `reading_stalled` | the reading loop did nothing for five minutes (from 0.6.9 not while an installation report is read) |
 
   `health.since` is the time of the last change of `reason`.
 - `clock.writable`: ebusd loaded the write definition of the date and time broadcast and has
@@ -454,14 +454,23 @@ Accepted keys (one or more per payload, optional `correlation_id`):
 - `report` (`true`, alone with an optional `correlation_id`): reads the installation report's fixed
   list once (`src/weishaupt2mqtt/report_core.py`, the same file as the companion's): read requests only
   (`07 04`, `50 22`, `50 00` in a read area, `50 03` display slots, `09 00` / `09 02`), to the devices
-  of the scan each one is for, one every 2 s, 120 at most (99 on the largest installation the list
-  targets; past the cap, the device with the longest list gives up its last requests first). A request ebusd has a definition of is read
+  of the scan each one is for, one every 2 s, 225 at most (201 on the largest installation the list
+  targets: five boilers, a WRSol, eight room units, eight heating modules; past the cap, the device with the longest
+  list gives up its last requests first). From 0.6.9 this is list 3: the boilers at `38`, `78` and `f8`, the room units
+  or heating modules at `1c`, `3c`, `7c`, `fc` and `24`, and the modules at `54` to `57` are asked too, with the same
+  requests as the others of their kind; list 2 (120 at most, 99 planned) asked them for their identification only. A request ebusd has a definition of is read
   through it (`read -f`, then the bytes of that telegram from `find -e -h -vvv`); any other goes out as
   `hex`, which the internal ebusd takes only with the add-on option `report_raw_reads` (it then starts
   with `--enablehex`; off by default). Nothing of the request but `true` is used: no bytes can be
-  given. The read takes two to four minutes in the background; then `bridge/result` carries
+  given. The read takes two to four minutes in the background on most installations, up to eight on the largest,
+  and longer with the experimental reads on (below), 2 s for each: fifteen minutes when the largest has them all. A client
+  must wait that long (the integration 2.15.0 waits ten minutes, 2.16.0 fifteen, then says that the bridge did not
+  answer). The answer is up to 70 kB, 750 kB with the experimental reads: over `mqtt_max_payload` it is not
+  published. The reading loop waits meanwhile; from 0.6.9 `bridge/state` stays `online` while it does (before, a report of
+  more than five minutes gave `reading_stalled`). Then `bridge/result` carries
   `report`: `list_version`, `list_fingerprint` (a hash of the list, from list 2 on: the companion
-  compares it with its own copy's), `raw_reads` (`enabled`, `disabled` or `not needed`), `planned`, `sent`,
+  compares it with its own copy's: an integration with another list takes the report all the same, and its issue
+  summary says that the two lists differ), `raw_reads` (`enabled`, `disabled` or `not needed`), `planned`, `sent`,
   `not_sent_over_cap` (`<address>:<id>` of each request left out), `devices` (the scan) and `requests` (per request: `id`, `label`, `address`,
   `telegram`, `via` `definition` or `hex`, `definition`, `sent`, `answer` = the slave's bytes `NN data`,
   `decoded`, `error`, `at`). Refused with `invalid_payload` for anything but `true` or with other keys,

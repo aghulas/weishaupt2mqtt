@@ -18,9 +18,9 @@ What is sent, and how:
   decoded come from the same answer; this works with any ebusd, without `--enablehex`.
 - Otherwise the request goes out as `hex <ZZ PB SB NN data>`, which ebusd answers only when started with
   `--enablehex`. Without it, the report says so (`raw_reads`), sends no other `hex`, and keeps the rest.
-- One request every `gap` seconds at least (2 by default), MAX_REQUESTS at most: two to four minutes on a full
-  installation. Run once, when the user asks. MAX_REQUESTS is above what the list plans for the largest
-  installation its targets allow (every address of every target, the WRSol at 15) with a dozen other slaves; past
+- One request every `gap` seconds at least (2 by default), MAX_REQUESTS at most: two to four minutes on most
+  installations, up to eight on the largest. Run once, when the user asks. MAX_REQUESTS is above what the list plans for the largest
+  installation its targets allow (every address of every target, the WRSol at 15) with two dozen other slaves; past
   it, `cap()` leaves out the last requests of the device that has the most, never a whole device, and the report
   lists what it left out (`not_sent_over_cap`).
 
@@ -41,8 +41,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Protocol
 
-LIST_VERSION = 2  # raise with every change of REQUESTS or TARGETS; the bridge's copy must carry the same
-MAX_REQUESTS = 120  # 99 for the largest installation the targets allow, one identification per other slave
+LIST_VERSION = 3  # raise with every change of REQUESTS or TARGETS; the bridge's copy must carry the same
+MAX_REQUESTS = 225  # 201 for the largest installation the targets allow, one identification per other slave
 DEFAULT_GAP = 2.0  # seconds between two requests that go to the bus
 MASTER_ADDRESSES = frozenset({0x00, 0x10, 0x30, 0x70, 0xf0, 0x01, 0x11, 0x31, 0x71, 0xf1, 0x03, 0x13, 0x33, 0x73,
                               0xf3, 0x07, 0x17, 0x37, 0x77, 0xf7, 0x0f, 0x1f, 0x3f, 0x7f, 0xff})
@@ -150,12 +150,13 @@ class Target:
 KROMSCHROEDER = frozenset({"kromschroeder", "kromschröder"})
 TARGETS = {
     "any": Target(frozenset()),
-    "boiler": Target(frozenset({"08", "18"}), KROMSCHROEDER),
+    "boiler": Target(frozenset({"08", "18", "38", "78", "f8"}), KROMSCHROEDER),
     "oil_boiler": Target(frozenset({"08"}), KROMSCHROEDER, circuits=frozenset({"ob"}), hardware=frozenset({"5103"})),
     "manager": Target(frozenset({"15"}), KROMSCHROEDER),
     "wrsol": Target(frozenset({"15"}), frozenset({"tem"})),
-    "room": Target(frozenset({"35", "75", "f5"}), KROMSCHROEDER),
-    "module": Target(frozenset({"50", "51", "52", "53"}), KROMSCHROEDER),
+    # a room unit or a heating module: both answer the reads of a room unit
+    "room": Target(frozenset({"35", "75", "f5", "1c", "3c", "7c", "fc", "24"}), KROMSCHROEDER),
+    "module": Target(frozenset({"50", "51", "52", "53", "54", "55", "56", "57"}), KROMSCHROEDER),
 }
 
 

@@ -67,6 +67,11 @@ of a boiler, and when a device goes silent. The guards of the writes do not chan
   up to three times in all.
 - **A boiler answer that ebusd or the bridge discards is asked for again at once**, once. Counters and settings of a boiler
   whose answer was wrong were missing, or as old as before, until the next hourly pass.
+- **The installation report reads more of a large installation.** It asked the boilers 3 to 5, the room units 4 to 8 and the
+  heating modules at `54` to `57` for their identification only. They now get the same reads as the others (list 3, reads
+  only). Most reports take as long as before, two to four minutes; the largest take about eight, and the bridge no longer
+  shows itself `offline` during a report of more than five minutes. The integration 2.15.0 still has list 2: it takes the
+  report as usual, and says in its summary that the lists differ.
 - **The regulations of `bridge/descriptor` have Italian and Polish names** ("Circuito di riscaldamento 1", "Obieg grzewczy
   1"), with the words of the definitions. They were in English in these two languages.
 - **Texts corrected.** README: which settings are at the user level, the years of the holiday dates (writable from the
