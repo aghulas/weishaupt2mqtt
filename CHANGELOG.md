@@ -4,6 +4,27 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where … differs from this contract".
 
+## 0.6.8 (2026-12-26)
+
+Corrections of what stays published when a read or the MQTT connection is cut short. Writes and their guards do not change,
+nor what is asked on the bus while nothing fails.
+
+- **Bus signal lost while the fault memory is read** (the hourly pass): `<circuit>/faults` was published with an empty
+  `history`, and counters without a count, over the good ones, until the next hourly pass. The last good fault memory now
+  stays. Reading resumes within about a minute of the signal: first the settings and weekly programs not read either, then
+  the fault memory, which can take some minutes.
+- **One entry of the fault memory not answered**: the whole `history` was published empty. The memory is now read again up to
+  three times within the next passes, then published with the last reading of that entry, or without it when it has not
+  been read since the bridge started. A fault memory really empty is published empty as before.
+- **ebusd restarted without the bridge noticing**, while the bridge waited to read on (an installation report being read):
+  a weekly program half read was published with the rest of the week empty, over the good one, until the next hourly
+  pass; a fault memory was published empty. The last good ones now stay, and they are read whole once ebusd has loaded
+  the file of the device again, with the settings that were to follow.
+- **MQTT connection lost while changes are published**: the weekly programs, fault memories and settings not sent yet were
+  not published until they changed again or the bridge restarted. On each new connection the bridge now publishes every
+  state, weekly program and fault memory it has read. A broker that restarted without its retained messages gets them
+  back too.
+
 ## 0.6.7 (2026-12-26)
 
 Corrections of what the bridge does while ebusd starts or restarts. Writes and their guards do not change.

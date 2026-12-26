@@ -155,6 +155,11 @@ Published at startup and whenever any field changes (looked at after each readin
   - A setting, program or fault memory at which ebusd stops answering three times is left out until the next hourly
     pass, with a line in the log, and the rest is read.
   - Without a signal on the bus when a full read is due, nothing of it is read; it is read once the signal is back.
+  - From 0.6.8 the same holds when the signal is lost during a full read, and when ebusd restarted during one without the
+    bridge noticing (it waits while an installation report is read): the settings, programs and fault memories not read
+    whole stay as published, and are read once there is a signal, or once ebusd has loaded the file of the device. Up to
+    0.6.7 a weekly program could be published with the rest of the week empty, and a fault memory with an empty `history`,
+    until the next hourly pass.
   - Up to 0.6.6 the settings, programs and fault memories not read yet were missing, or as old as before, until the
     next hourly pass, and an hourly pass before ebusd had loaded its files again published the weekly programs as empty.
 - `boilers_without_definitions` (from 0.6.5): the boiler addresses (`08`, `18`, `38`, `78`, `f8`, in lower-case hex,
@@ -512,9 +517,20 @@ at which it was handed to ebusd, `offset_before` the seconds the clock master wa
 bridge's host (absent when it cannot be told: the last broadcast held was the bridge's own, or an
 old one). A refused or failed one carries `reason` and `detail` instead of `late`.
 
+An entry is sent once: one that the bridge cannot send because its MQTT connection fails is lost, as is the `result` of the
+command. The value written is in `<circuit>/state` after the reconnection when the bridge had read it back before. When the
+connection failed between the write and its read-back, the state shows the value of before until a later hourly pass takes
+the setting from the device again, up to two hours later (a slot of a weekly program: up to a day); `refresh` reads a
+setting at once.
+
 ---
 
 ## Circuit state topics (read)
+
+`<circuit>/state`, `<circuit>/program/<program_id>` and `<circuit>/faults` are published when their content changed and,
+from 0.6.8, once more on each new connection of the bridge to the broker, as last read, with the `_updated` of then: a
+change made while the connection failed is not lost, and a broker that kept no retained message gets them back. Up to
+0.6.7 a program, setting or fault memory not sent when the connection failed was published only once it changed again.
 
 ### `weishaupt/<circuit>/state` (retained)
 
@@ -838,7 +854,11 @@ measured values below are invented for the example:
   `number` is that `<n>` alone. The other keys are the values the automat stored with the entry,
   by the field names of the definitions (`operatingphase`, `load`, `pumpspeed`, `boilertemp`,
   `fluegastemp`, `ionisation`, `returntemp`), scaled as in `<circuit>/state`. The automat stores no
-  time with an entry. `history` is `[]` while a slot has not been read.
+  time with an entry.
+- **An entry not answered.** From 0.6.8 the last good payload stays while the bridge reads the memory again, up to three
+  times within the next reading passes. Then the entry is taken as it was last read, or is missing from `history` when it
+  has not been read since the bridge started; when it is the most recent one, `history[0]` is the one before it. A memory
+  of which no entry was ever read is not published. Up to 0.6.7 `history` was `[]` as soon as one slot was not read.
 - **Order.** The automat writes the slots as a ring and keeps a pointer to the last one written
   (`FaultHistoryPointer`, also a value of `<circuit>/state`). The bridge starts from that slot and
   goes back round the ring. When the pointer is not read, or does not name the end of a slot, the
