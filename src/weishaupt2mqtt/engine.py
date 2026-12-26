@@ -94,23 +94,42 @@ REFUSALS_AT_MOST = 3
 _NOT_SENT = (EbusdNotFound, EbusdInvalidArgument, CommandRefused, EbusdLate)
 # errors that are an answer, not a failure of the bus: asking again at once changes nothing
 _ANSWERS = (EbusdNoData, EbusdNotFound, EbusdInvalidArgument, EbusdInvalidValue, CommandRefused)
+# requests in a row of the installation report without an answer of ebusd, or without a signal, after which it is given up
+REPORT_LOSSES_AT_MOST = 5
 STALL_AFTER = 300.0  # seconds without any reading activity after which the reading loop counts as stalled
 
 
 class _ReportEbusd:
     """What report_core may ask of ebusd: reading commands, and `hex` for a read of its list only (the client
-    refuses anything else before sending). An error comes back as ebusd's text."""
+    refuses anything else before sending). An error comes back as ebusd's text. When ebusd, or the signal on the bus, is
+    gone for `REPORT_LOSSES_AT_MOST` requests in a row, the report ends with that error and the engine knows of it:
+    the reading loop, which waits for the report, does not see it."""
 
-    def __init__(self, client: EbusdClient) -> None:
-        self.client = client
+    def __init__(self, engine: WeishauptEngine) -> None:
+        self.engine, self.client = engine, engine.client
+        self.lost = 0
 
     async def command(self, text: str) -> str:
         try:
             if text.startswith("hex "):
-                return await self.client.report_hex(text.removeprefix("hex "))
-            return await self.client.command(text)
-        except EbusdError as err:
+                answer = await self.client.report_hex(text.removeprefix("hex "))
+            else:
+                answer = await self.client.command(text)
+        except (EbusdConnectionError, EbusdNoSignal) as err:
+            self.lost += 1
+            if self.lost >= REPORT_LOSSES_AT_MOST:
+                if isinstance(err, EbusdNoSignal):
+                    self.engine.signal_lost = True
+                else:
+                    self.engine.ebusd_reachable = False
+                raise
             return f"ERR: {err}"
+        except EbusdError as err:
+            answer = f"ERR: {err}"
+        self.engine.touch()  # the reading loop waits for the report, up to eight minutes and more: that is no stall
+        if not text.startswith("find "):  # answered from ebusd's memory, also without a signal
+            self.lost = 0
+        return answer
 
 
 @dataclass
@@ -1549,7 +1568,7 @@ class WeishauptEngine:
         slaves = [report_core.Slave(a.address, a.manufacturer, a.ident, a.software, a.hardware,
                                     tuple(report_core.circuit_of(f) for f in a.files))
                   for a in self.info.addresses.values() if a.role == "slave" and not a.own]
-        ebusd = _ReportEbusd(self.client)
+        ebusd = _ReportEbusd(self)
         definitions = report_core.parse_read_definitions(await ebusd.command("find -f"))
         last = [0.0]
 
@@ -1558,7 +1577,6 @@ class WeishauptEngine:
             if wait > 0:
                 await asyncio.sleep(wait)
             last[0] = time.monotonic()
-            self.touch()  # the reading loop waits for the report, up to eight minutes and more: that is no stall
 
         report = await report_core.collect(ebusd, slaves, definitions, slot)
         # the hypotheses of the definitions (4.0.0 and later): with the experimental reads, each of a device on this

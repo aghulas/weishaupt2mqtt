@@ -12,7 +12,7 @@ from unittest import mock
 
 from weishaupt2mqtt import engine as engine_module
 from weishaupt2mqtt import report_core as rc
-from weishaupt2mqtt.ebusd import CommandRefused, EbusdError, check_command, check_report_hex, parse_info
+from weishaupt2mqtt.ebusd import CommandRefused, EbusdConnectionError, EbusdError, EbusdNoSignal, check_command, check_report_hex, parse_info
 
 from test_bridge import TestWeishaupt2Mqtt
 
@@ -200,6 +200,57 @@ class TestLargestReport(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((report["list_version"], report["sent"]), (3, rc.MAX_REQUESTS))
         self.assertLess(pub.largest, bridge.config.mqtt_max_payload)
         self.assertLess(len(json.dumps(pub.last("weishaupt/bridge/result"))), 200_000)
+
+
+class LostClient(LargestClient):
+    """ebusd (`error` a connection error) or the signal goes for `losses` requests, from the 20th one on."""
+
+    def __init__(self, error: EbusdError, losses: int) -> None:
+        super().__init__()
+        self.error, self.losses = error, losses
+
+    async def report_hex(self, telegram: str) -> str:
+        if len(self.sent) >= 20 and self.losses:
+            self.losses -= 1
+            raise self.error
+        return await super().report_hex(telegram)
+
+
+class TestReportWithoutEbusd(unittest.IsolatedAsyncioTestCase):
+    async def _report(self, error: EbusdError, losses: int):
+        helper = TestWeishaupt2Mqtt()
+        bus, pub, engine, bridge = await helper._make_bridge()
+        await bridge.publish_startup()
+        client = LostClient(error, losses)
+        engine.client = client
+        client.after_each = bridge.publish_health
+        with mock.patch.object(engine_module, "REPORT_GAP", 0.0):
+            await bridge.handle_message("weishaupt/bridge/config/set", '{"report": true}')
+            await bridge._report_task
+        return bus, pub, engine, bridge, client
+
+    async def test_the_report_ends_and_the_bridge_says_it(self) -> None:
+        for error, reason in ((EbusdConnectionError("cannot connect to ebusd: refused"), "ebusd_unreachable"),
+                              (EbusdNoSignal("no signal"), "no_bus_signal")):
+            with self.subTest(reason=reason):
+                bus, pub, engine, bridge, client = await self._report(error, 1000)
+                result = pub.last("weishaupt/bridge/result")
+                self.assertEqual((result["status"], result["reason"]), ("error", "report_failed"))
+                self.assertIn(str(error), result["detail"])
+                self.assertEqual(1000 - client.losses, engine_module.REPORT_LOSSES_AT_MOST)
+                engine.client = bus
+                bus.down, bus.signal = reason == "ebusd_unreachable", False
+                bridge.tick = 1  # not a pass that asks ebusd for its state in any case
+                await bridge.poll_pass()
+                self.assertEqual(pub.last("weishaupt/bridge/state"), "offline")
+                self.assertEqual(pub.last("weishaupt/bridge/info")["health"]["reason"], reason)
+
+    async def test_a_short_loss_does_not_end_it(self) -> None:
+        _, pub, engine, _, _ = await self._report(EbusdNoSignal("no signal"), engine_module.REPORT_LOSSES_AT_MOST - 1)
+        result = pub.last("weishaupt/bridge/result")
+        self.assertEqual((result["status"], result["report"]["sent"]), ("ok", rc.MAX_REQUESTS))
+        self.assertTrue(engine.ebusd_reachable)
+        self.assertFalse(engine.signal_lost)
 
 
 class TestReportHoldsTheReadingLoop(unittest.IsolatedAsyncioTestCase):

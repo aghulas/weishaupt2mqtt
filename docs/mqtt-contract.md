@@ -467,7 +467,9 @@ Accepted keys (one or more per payload, optional `correlation_id`):
   must wait that long (the integration 2.15.0 waits ten minutes, 2.16.0 fifteen, then says that the bridge did not
   answer). The answer is up to 70 kB, 750 kB with the experimental reads: over `mqtt_max_payload` it is not
   published. The reading loop waits meanwhile; from 0.6.9 `bridge/state` stays `online` while it does (before, a report of
-  more than five minutes gave `reading_stalled`). Then `bridge/result` carries
+  more than five minutes gave `reading_stalled`). When ebusd does not answer five requests in a row, or has no signal on
+  the bus for five in a row, the report ends with `status: "error"`, `reason: "report_failed"`, and `bridge/state` turns
+  `offline` as usual (from 0.6.9). Otherwise `bridge/result` carries
   `report`: `list_version`, `list_fingerprint` (a hash of the list, from list 2 on: the companion
   compares it with its own copy's: an integration with another list takes the report all the same, and its issue
   summary says that the two lists differ), `raw_reads` (`enabled`, `disabled` or `not needed`), `planned`, `sent`,
