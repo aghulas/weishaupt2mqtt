@@ -101,13 +101,19 @@ def range_of_raw(raw: int) -> tuple[int, int] | None:
     return (start, end)
 
 
+def slot_time(text: str) -> str:
+    """A time of a slot as ebusd answers it. TTQ keeps the byte 00 for "no value" and answers `-:-`; in a slot it
+    is an enabled midnight (a disabled one is 80)."""
+    return "00:00" if text == "-:-" else text
+
+
 def raw_of_fields(values: tuple[str, ...]) -> int | None:
     """Register value of a slot from what ebusd answers to its read: `totime;toenabled;fromtime;fromenabled`."""
     if len(values) != 4:
         return None
     try:
-        to_h, to_m = values[0].split(":")
-        from_h, from_m = values[2].split(":")
+        to_h, to_m = slot_time(values[0]).split(":")
+        from_h, from_m = slot_time(values[2]).split(":")
         to_q = _quarter(to_h, to_m, values[0])
         from_q = _quarter(from_h, from_m, values[2])
     except (DayError, TypeError, ValueError):

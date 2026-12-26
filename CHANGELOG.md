@@ -14,6 +14,8 @@ release. What a published version does differently from the contract is kept in
   the bus.
 - **The number of a warning or a fault that a boiler sends in place of its operating phase** is named in `_phase_fault` of
   `<circuit>/state`, also on the WTC-A, whose status had nothing else published that says so.
+- **A weekly program slot starting at 00:00** is read again. ebusd answers that time `-:-`, which the bridge took as
+  unreadable: the range was missing from the published program, and a write of it could not be checked.
 
 ## 0.6.8 (2026-12-26)
 

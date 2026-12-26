@@ -435,6 +435,18 @@ class TestWeishaupt2Mqtt(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res["slots_unchanged"], 2)
         self.assertEqual(len(fake.writes), 1)
 
+    async def test_program_slot_starting_at_midnight(self) -> None:
+        # ebusd answers the byte 00 of an enabled time "-:-": the slot is 00:00-06:30, so nothing is left to write
+        fake, pub, _, bridge = await self._make_bridge(writes_enabled=True)
+        fake.values[("fs1", "HCProgram1Mon1")] = ("06:30", "Enabled", "-:-", "Enabled")
+        await bridge.handle_message(
+            "weishaupt/fs1/program/heating1/set",
+            json.dumps({"days": {"1": ["00:00-06:30"]}, "correlation_id": "p-1"}),
+        )
+        res = pub.last("weishaupt/fs1/result")
+        self.assertEqual((res["status"], res["slots_written"], res["slots_unchanged"]), ("unchanged", 0, 3))
+        self.assertEqual(fake.writes, [])
+
     # ---- the write switches at start: the options decide, never kept across restarts ----------------------
 
     async def test_runtime_enable_does_not_survive_a_restart(self) -> None:
