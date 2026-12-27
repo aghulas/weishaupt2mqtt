@@ -92,6 +92,9 @@ LOSSES_AT_MOST = 3  # times ebusd may stop answering at the same setting, progra
 # times in a row a setting or weekly program the bus fails to read is asked for before the next hourly pass, and a fault
 # memory with an entry not answered before it is taken without it
 REFUSALS_AT_MOST = 3
+# seconds after a write before what it may have changed besides its setting is read: the write tests of 2026-12-27 read it
+# 10 s after the write; how much sooner a device has moved it is not on record
+FOLLOW_AFTER = 10.0
 # errors of a write that say for sure that nothing went out. `no signal` does not: ebusd tries again by itself, and may
 # have sent the first time
 _NOT_SENT = (EbusdNotFound, EbusdInvalidArgument, CommandRefused, EbusdLate)
@@ -231,6 +234,8 @@ class WeishauptEngine:
         # messages of which the device may hold another value than ebusd's memory: read from the device, whatever ebusd
         # holds, until it has answered (`_read_guarded`)
         self._stale: set[str] = set()
+        # settings a write may have changed besides its own -> when they are due to be read (monotonic, `take_followers`)
+        self._followers: dict[str, float] = {}
         # setting, weekly program or `<circuit>/faults` -> how often `_read_again` was asked for it, or `refresh` read a
         # part of it: another number after a read than before says that a write or a refresh came during the read
         self._written: Counter[str] = Counter()
@@ -768,15 +773,26 @@ class WeishauptEngine:
 
     def _may_follow(self, spec: WriteSpec) -> list[str]:
         """The settings a write of `spec` may have changed besides it. Those of present devices that answer from its store
-        (`shared_with`). For a choice, also every other setting of the device, and those that share it: a mode or a type
-        can move values of its own accord, and the metadata does not say which (seen: the holiday years after Standby and
-        back, the slope of the heating curve after another circuit type). They are read, nothing is taken for granted."""
+        (`shared_with`). For a choice, also every other setting of the device, and those of the other device that are one
+        value with them, whichever of the two keeps it: a mode or a type can move values of its own accord, and the
+        metadata does not say which (seen: the holiday years after Standby and back, the slope of the heating curve and the
+        maximum flow temperature after another circuit type and back). They are read, nothing is taken for granted."""
         moved = {spec.key}
         if spec.values is not None:
-            moved |= {m.key for m in self._messages_by_circuit.get(spec.circuit, ()) if m.kind == "setting"}
+            settings = [m for m in self._messages_by_circuit.get(spec.circuit, ()) if m.kind == "setting"]
+            moved |= {m.key for m in settings} | {m.shared_with for m in settings if m.shared_with}
         return [m.key for circuit in self.present_circuits for m in self._messages_by_circuit.get(circuit, ())
                 if m.key != spec.key and (m.key in moved or m.shared_with in moved) and m.kind == "setting"
                 and self._is_setting(m) and not m.experimental and m.key not in self.mismatched]
+
+    def take_followers(self) -> None:
+        """Put what earlier writes may have changed, once it is due, with what is to be read from the device. Read at once,
+        the old value would be taken, and stay until the next hourly pass."""
+        now = self._monotonic()
+        for key in [key for key, due in self._followers.items() if due <= now]:
+            del self._followers[key]
+            if key in self.model.messages:  # not one a room unit had and the module in its place has not
+                self._read_again(key, key)
 
     def _lost_at(self, key: str) -> None:
         """ebusd stopped answering at this one of `unread`. Tried again and again, a read it never answers in time, or
@@ -1610,7 +1626,7 @@ class WeishauptEngine:
                 is_installer=spec.installer,
                 linked=linked_used,
             )
-            confirmed = False
+            confirmed, sent = False, True
             try:
                 await self._counted(spec.register_id,
                                     self.client.write_register(circuit, telegram, spec.ebusd_source))
@@ -1635,11 +1651,15 @@ class WeishauptEngine:
                     confirmed = True
                 else:
                     status = "not_taken"
+            except _NOT_SENT:
+                sent = False
+                raise
             finally:  # also when the command is cut short: the MQTT connection was lost meanwhile
                 if not confirmed:
                     self._read_again(spec.key, spec.key)
-                for other in self._may_follow(spec):
-                    self._read_again(other, other)
+                if sent:
+                    due = self._monotonic() + FOLLOW_AFTER
+                    self._followers.update(dict.fromkeys(self._may_follow(spec), due))
             return {
                 **base,
                 "source": spec.source,

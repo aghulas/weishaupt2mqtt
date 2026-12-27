@@ -1112,12 +1112,13 @@ operating mode is at the user level, so the bridge asks for no confirmation. It 
 `confirmation_required` result, and `write.note` in `bridge/descriptor`.
 
 To keep the holiday dates of a room unit over Standby, a client reads `HolidayStartYear` and `HolidayEndYear` before, and
-writes them again after the unit has left Standby. The bridge does not do it by itself.
+writes them again after the unit has left Standby, then checks that they are read back. The bridge does not do it by itself.
 
 **What a write changes besides its setting** (after 0.6.9). After a write that was sent, the bridge reads again from the
-device, in the next reading pass, the same setting of a present device that shares it (`shared_with`) and, when the setting
-is a value list, every other setting of the device. `<circuit>/state` follows then, not at once with the result. Nothing
-is copied: what is published is what the device answered.
+device, in the first reading pass that starts 10 s or more after it, the same setting of a present device that shares it
+(`shared_with`) and, when the setting is a value list, every other setting of the device, with those another device shares
+with it. `<circuit>/state` follows then, not at once with the result. Nothing is copied: what is published is what the
+device answered.
 
 `NaN`, `Infinity` and `-Infinity` (some JSON parsers take them), and a whole number too large for
 a float, are no value of any setting: they are refused as `out_of_range` before anything is sent.

@@ -12,6 +12,7 @@ import unittest
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import jsonschema
 
@@ -21,7 +22,7 @@ from test_descriptor import SCHEMA_FILE
 from test_write_shapes import BASIC, Bus, Shapes
 from weishaupt2mqtt.bridge import MqttBridge
 from weishaupt2mqtt.config import Config
-from weishaupt2mqtt.ebusd import BusAddress, Definition, EbusdInfo, FieldDefinition
+from weishaupt2mqtt.ebusd import BusAddress, Definition, EbusdError, EbusdInfo, EbusdInvalidArgument, FieldDefinition
 from weishaupt2mqtt.engine import WeishauptEngine
 from weishaupt2mqtt.model import Message, Model
 from weishaupt2mqtt.writes import write_note
@@ -301,7 +302,21 @@ class EverySetting(Next):
         self.assertEqual((await self.send("fs1/HeatingCircuitType", "Universal"))["status"], "ok")
 
 
-class OneValueForTwo(Next):
+class Follow(Next):
+    async def start(self, **more: Any) -> None:  # type: ignore[override]
+        await super().start(**more)
+        self.clock = 5000.0
+        self.engine._monotonic = lambda: self.clock
+        await self.engine.poll_messages(("on_demand",))
+        self.engine.unread.clear()
+
+    async def later(self, seconds: float = 10.0) -> None:
+        self.clock += seconds
+        self.bus.bus_reads.clear()
+        await self.bridge._poll_unread()
+
+
+class OneValueForTwo(Follow):
     async def test_it_is_refused_where_it_is_not_kept(self) -> None:
         await self.start()
         parameters = self.pub.last("weishaupt/bridge/descriptor")["parameters"]
@@ -316,15 +331,13 @@ class OneValueForTwo(Next):
 
     async def test_written_on_one_it_is_read_again_on_the_other(self) -> None:
         await self.start()
-        await self.engine.poll_messages(("on_demand",))
         for key, value in (("fs1/LegionellaSetpoint", 65), ("fs1/InputH1Function", "NormalLevel")):
             other = key.replace("fs1", "fs2")
             name = key.split("/")[1]
             self.assertNotEqual(self.engine.states["fs2"][name], value)
             self.assertEqual((await self.send(key, value))["status"], "ok")
             self.bus.registers[other] = self.bus.registers[key]  # the unit has one register for both
-            self.bus.bus_reads.clear()
-            await self.bridge._poll_unread()
+            await self.later()
             self.assertIn(other, self.bus.bus_reads)
             self.assertEqual(self.pub.last("weishaupt/fs2/state")[name], value)
             self.assertEqual(self.engine.unread, set())
@@ -332,45 +345,66 @@ class OneValueForTwo(Next):
     async def test_a_value_the_other_does_not_follow_is_shown_as_read(self) -> None:
         await self.start()
         await self.send("fs1/LegionellaSetpoint", 65)
-        await self.bridge._poll_unread()
+        await self.later()
         self.assertEqual(self.engine.states["fs2"]["LegionellaSetpoint"], 20.0)
 
 
-class WhatAChoiceMoves(Next):
+class WhatAChoiceMoves(Follow):
     async def test_the_other_settings_of_the_device_are_read_again_once(self) -> None:
-        """The room unit sets the slope and the flow limit of the new circuit type, and clears the holiday years in Standby."""
+        """After another circuit type and back the slope and a flow limit had moved, after Standby and back the holiday years."""
         await self.start()
-        await self.engine.poll_messages(("on_demand",))
         for key, value, moved in (("fs1/HeatingCircuitType", "Universal", {"GradientCurve": 100, "SupplyMaxTemp": 650}),
                                   ("fs1/OperatingMode", "HeatingProgram1", {"HolidayStartYear": 0, "HolidayEndYear": 0})):
             self.assertEqual((await self.send(key, value))["status"], "ok")
             for name, register in moved.items():
                 self.bus.registers[f"fs1/{name}"] = register
-            self.bus.bus_reads.clear()
-            await self.bridge._poll_unread()
+            await self.later()
             state = self.pub.last("weishaupt/fs1/state")
             for name in moved:
                 self.assertEqual(state[name], float(self.bus.text(f"fs1/{name}")))
             self.assertLessEqual({k.split("/")[0] for k in self.bus.bus_reads}, {"fs1", "fs2"})  # fs2: what fs1 keeps
             self.assertEqual(self.engine.unread, set())
-            self.bus.bus_reads.clear()
-            await self.bridge._poll_unread()
+            await self.later()
             self.assertEqual(self.bus.bus_reads, [])
+
+    async def test_a_value_the_device_moves_after_a_few_seconds_is_not_missed(self) -> None:
+        await self.start()
+        self.assertEqual((await self.send("fs1/HeatingCircuitType", "Universal"))["status"], "ok")
+        await self.later(2)  # a pass that comes at once would take the old value for good
+        self.assertEqual(self.bus.bus_reads, [])
+        self.bus.registers["fs1/GradientCurve"] = 100
+        await self.later(8)
+        self.assertEqual(self.pub.last("weishaupt/fs1/state")["GradientCurve"], float(self.bus.text("fs1/GradientCurve")))
+
+    async def test_what_the_other_device_keeps_for_this_one_is_read_too(self) -> None:
+        await self.start()
+        await self.send("fs2/HeatingCircuitType", "Universal")
+        await self.later()
+        read = set(self.bus.bus_reads)
+        self.assertLessEqual({"fs2/GradientCurve", "fs2/HolidayStartYear", "fs1/HolidayStartYear"}, read)
+        self.assertNotIn("fs1/GradientCurve", read)  # the unit's own for each circuit
+
+    async def test_a_write_that_was_not_sent_moves_nothing(self) -> None:
+        for error, moves in ((EbusdInvalidArgument("x"), False), (EbusdError("read timeout"), True)):
+            await self.start()
+            with mock.patch.object(self.bus, "write_register", side_effect=error):
+                self.assertEqual((await self.send("fs1/HeatingCircuitType", "Universal"))["status"], "error")
+            await self.later()
+            self.assertIn("fs1/HeatingCircuitType", self.bus.bus_reads)
+            self.assertEqual("fs1/GradientCurve" in self.bus.bus_reads, moves, error)
 
     async def test_a_number_moves_no_other(self) -> None:
         await self.start()
-        await self.engine.poll_messages(("on_demand",))
-        self.engine.unread.clear()
         await self.send("em3/MixerParameter", 12)
-        self.assertEqual(self.engine.unread, set())
+        await self.later()
+        self.assertEqual(self.bus.bus_reads, [])
 
     async def test_an_unchanged_or_refused_choice_reads_nothing_again(self) -> None:
         await self.start()
-        await self.engine.poll_messages(("on_demand",))
-        self.engine.unread.clear()
         self.assertEqual((await self.send("fs1/OperatingMode", "Standby"))["status"], "unchanged")
         self.assertEqual((await self.send("fs1/OperatingMode", "BoilerStandby"))["status"], "refused")
-        self.assertEqual(self.engine.unread, set())
+        await self.later()
+        self.assertEqual(self.bus.bus_reads, [])
 
 
 class Notes(Next):
