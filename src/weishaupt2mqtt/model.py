@@ -147,6 +147,9 @@ class WriteConditions:
     # whether the write is an installer write (installer switch, `installer/set` topic, confirmation): from
     # `level` when the document carries write levels (4.0.0 and later), from `risk` "regulation" before
     installer: bool = False
+    # the entries of the field's value list that may be written (raw value -> ebusd name), when they are fewer than
+    # those a read may show (definitions after 4.8.0). None: every entry of the field
+    values: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -473,7 +476,7 @@ def _message(key: str, data: dict[str, Any], write_levels: bool = False) -> Mess
         write["source"], bool(write.get("runtime_checksum")), write["risk"], write.get("proof", ""),
         tuple(write.get("open", ())), write.get("min"), write.get("max"), write.get("step"), write.get("range_source"),
         write.get("below"), write.get("above"), level,
-        level == INSTALL_LEVEL if write_levels else write["risk"] == "regulation")
+        level == INSTALL_LEVEL if write_levels else write["risk"] == "regulation", write.get("values"))
     # a hypothesis is read with the settings, whatever its class: once an hour, from ebusd's cache in between
     poll = "on_demand" if hypothesis is not None else data.get("poll")
     return Message(key, data["circuit"], data["name"], data["address"], data["device"], data["menu"], data["kind"],

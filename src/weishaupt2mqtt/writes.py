@@ -69,7 +69,7 @@ class WriteSpec:
     open: tuple[str, ...]
     bounds_from: str  # "definitions": the range of the field (CSV); "metadata": the range of the write conditions
     range_source: str | None = None  # where the metadata took a range of the write conditions from
-    values: dict[int, str] | None = None  # value list: raw value -> ebusd name (a select), None for a number
+    values: dict[int, str] | None = None  # the entries that may be written: raw value -> ebusd name, None for a number
     value_labels: dict[int, dict[str, str]] | None = None  # raw value -> label per language
     below: str | None = None  # sibling message on the same circuit this setting must stay at or below (0.8.0+)
     above: str | None = None  # sibling message on the same circuit this setting must stay at or above (0.8.0+)
@@ -77,6 +77,14 @@ class WriteSpec:
     # write line's ebusd level "install" (definitions 4.0.0 and later), from the risk class "regulation" before
     installer: bool = False
     level: str | None = None  # the ebusd access level of the write line, when the metadata gives one
+    # every entry a read may give, when they are more than `values`: they decode and name what the device holds, and are
+    # never sent
+    read_values: dict[int, str] | None = None
+
+    @property
+    def names(self) -> dict[int, str] | None:
+        """The value list that decodes a read: raw value -> ebusd name. None for a number."""
+        return self.values if self.read_values is None else self.read_values
 
     @property
     def decimals(self) -> int:
@@ -127,8 +135,8 @@ class WriteSpec:
     def raw_of_text(self, text: str) -> int | None:
         """Register value of what ebusd answers to a read of the setting (a number, or the ebusd name of an entry
         of the value list), None when it is neither."""
-        if self.values is not None:
-            return next((raw for raw, name in self.values.items() if name == text), None)
+        if self.names is not None:
+            return next((raw for raw, name in self.names.items() if name == text), None)
         try:
             number = float(text)
         except ValueError:
@@ -206,8 +214,13 @@ def _spec(message: Message, definitions: list[Definition]) -> tuple[WriteSpec | 
         return None, "ebusd did not load its write definition", ""
     loaded_fields = [f for f in definition.fields if not f.type.startswith("IGN")]
     divisor = fld.divisor or 1
-    if fld.values:
-        expected = ";".join(f"{raw}={name}" for raw, name in sorted(fld.values.items(), key=lambda i: int(i[0])))
+    writable = fld.values
+    if conditions.values is not None:  # fewer entries may be written than a read may show
+        writable = conditions.values
+        if not writable or not writable.items() <= (fld.values or {}).items():
+            return None, "its write list is not a part of its value list", ""
+    if writable:
+        expected = ";".join(f"{raw}={name}" for raw, name in sorted(writable.items(), key=lambda i: int(i[0])))
     else:
         expected = "" if divisor == 1 else str(divisor)
     if (definition.pbsb.lower() != PBSB or definition.zz.lower() != message.address.lower()
@@ -215,13 +228,15 @@ def _spec(message: Message, definitions: list[Definition]) -> tuple[WriteSpec | 
             or len(loaded_fields) != 1 or loaded_fields[0].type != fld.type
             or loaded_fields[0].divisor_or_values != expected):
         return None, "ebusd loaded another write definition", ""
-    if fld.values:  # a choice: its value list is its range
-        values = {int(raw): name for raw, name in fld.values.items()}
+    if fld.values and writable:  # a choice: the list of what may be written is its range
+        values = {int(raw): name for raw, name in writable.items()}
+        read_values = {int(raw): name for raw, name in fld.values.items()}
         labels = {int(raw): label for raw, label in (fld.value_labels or {}).items()}
         spec = WriteSpec(message.key, message.circuit, message.name, message.address.lower(),
                          definition.id[2:].lower(), fld.type, 1, float(min(values)), float(max(values)), 1.0, None,
                          conditions.source, conditions.risk, conditions.proof, tuple(conditions.open), "definitions",
-                         None, values, labels, installer=conditions.installer, level=conditions.level)
+                         None, values, labels, installer=conditions.installer, level=conditions.level,
+                         read_values=read_values if read_values != values else None)
         return spec, "", definition.id[:2].lower()
     # The range of the field (the CSV of the definitions); where the CSV cannot hold one (fractional bounds),
     # the range of the write conditions (metadata from 0.5.5 on). No range: not writable. Nothing here supplies one.

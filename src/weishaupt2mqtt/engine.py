@@ -1240,7 +1240,7 @@ class WeishauptEngine:
 
     @staticmethod
     def _choices(spec: WriteSpec) -> dict[str, Any]:
-        """What a setting takes, for a result: `values`, the ebusd names of its value list in the order of their raw
+        """What a setting takes, for a result: `values`, the ebusd names it may be given in the order of their raw
         values (`ConstantFlow`, `Outside`… from the definitions 3.0.0), or `min` and `max` for a number."""
         if spec.values is not None:
             return {"values": [spec.values[raw] for raw in sorted(spec.values)]}
@@ -1259,21 +1259,31 @@ class WeishauptEngine:
                 for raw, name in spec.values.items():
                     if name.lower() == target_name:
                         return float(raw)
+                self._refuse_read_only_entry(spec, target_name)
                 raise WriteRefused("out_of_range", value=value, **self._ends(spec))
             if isinstance(value, str):
                 for raw, name in spec.values.items():
                     if name == value or name.lower() == value.lower():
                         return float(raw)
+                self._refuse_read_only_entry(spec, value)
                 raise WriteRefused("invalid_payload",
                                    reason=f"unknown value {value!r} for {spec.name}, one of {self._names(spec)}")
             # the raw value of an entry is still taken (a client of the definitions 2.x wrote ControlVariation so)
             if isinstance(value, (int, float)) and value == int(value) and int(value) in spec.values:
                 return float(int(value))
+            self._refuse_read_only_entry(spec, value)
             raise WriteRefused("out_of_range", value=value, **self._ends(spec))
 
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise WriteRefused("invalid_payload", reason=f"expected number for {spec.name}, got {value!r}")
         return float(value)
+
+    def _refuse_read_only_entry(self, spec: WriteSpec, value: str | float) -> None:
+        """Refuse an entry, by name or raw value, that a read may give and that may not be written."""
+        for raw, name in (spec.read_values or {}).items():
+            if name.lower() == value.lower() if isinstance(value, str) else raw == value:
+                raise WriteRefused("not_writable", setting=spec.key,
+                                   reason=f"the value {name} is only read, one of {self._names(spec)} can be written")
 
     @staticmethod
     def _names(spec: WriteSpec) -> str:
@@ -1282,7 +1292,7 @@ class WeishauptEngine:
 
     @staticmethod
     def _ends(spec: WriteSpec) -> dict[str, str]:
-        """The first and the last entry of a value list, by name, for the text of `out_of_range`."""
+        """The first and the last entry that may be written, by name, for the text of `out_of_range`."""
         if not spec.values:
             return {}
         raws = sorted(spec.values)
@@ -1301,8 +1311,8 @@ class WeishauptEngine:
         raise WriteRefused("capability_unknown", reason="probe did not succeed")
 
     def _display_value(self, spec: WriteSpec, raw: int) -> Any:
-        if spec.values is not None:
-            return spec.values.get(raw, raw)
+        if spec.names is not None:
+            return spec.names.get(raw, raw)
         val = spec.value_of(raw)
         return int(val) if spec.decimals == 0 else round(val, spec.decimals)
 
