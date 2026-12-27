@@ -14,6 +14,7 @@ from .engine import WeishauptEngine, _now_iso as _now
 
 _LOGGER = logging.getLogger(__name__)
 STOP_TIMEOUT = 3.0  # seconds the bridge, when stopped, waits for the broker to take its `offline`
+CANCEL_AGAIN = 1.0  # seconds after which a task that goes on although cancelled is cancelled again
 
 
 class MqttPublisher(Protocol):
@@ -705,6 +706,18 @@ def _refused(granted: Any) -> bool:
         return False
 
 
+async def _end(tasks: set[asyncio.Task[None]]) -> None:
+    """Cancel the tasks and wait until all have ended. A task can go on although cancelled: `asyncio.wait_for` of Python
+    3.11, which the MQTT client uses, swallows a cancellation that comes together with the answer. So whoever is still
+    there is cancelled again. A write cut short by the second cancellation counts as one cut short by the first."""
+    pending = tasks
+    while pending:
+        for task in pending:
+            task.cancel()
+        _, pending = await asyncio.wait(pending, timeout=CANCEL_AGAIN)
+    await asyncio.gather(*tasks, return_exceptions=True)  # all done: only takes their exceptions
+
+
 async def run_forever(config: Config) -> None:
     """Connect to ebusd and MQTT broker and run polling + command loops."""
     import aiomqtt
@@ -759,12 +772,9 @@ async def run_forever(config: Config) -> None:
                     try:
                         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                     finally:
-                        if bridge._report_task is not None and not bridge._report_task.done():
-                            bridge._report_task.cancel()
-                            await asyncio.gather(bridge._report_task, return_exceptions=True)
-                        for task in tasks:
-                            task.cancel()
-                        await asyncio.gather(*tasks, return_exceptions=True)
+                        await _end(tasks)
+                        if bridge._report_task is not None:  # after the command loop, which starts it
+                            await _end({bridge._report_task})
                     # None of the three ends by itself: whichever did, say so and start over on a new connection.
                     for task in done:
                         error = task.exception()

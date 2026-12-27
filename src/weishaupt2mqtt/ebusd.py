@@ -250,7 +250,9 @@ class EbusdClient:
             if in_time is not None and not in_time():
                 raise EbusdLate(f"not sent, too late: {text}")
             try:
-                reader, writer = await asyncio.wait_for(asyncio.open_connection(self.host, self.port), self.timeout)
+                # not `wait_for`: on Python 3.11 it swallows a cancellation that comes together with the answer
+                async with asyncio.timeout(self.timeout):
+                    reader, writer = await asyncio.open_connection(self.host, self.port)
             except (OSError, TimeoutError) as err:
                 raise EbusdConnectionError(f"cannot connect to ebusd: {err or type(err).__name__}") from err
             try:
@@ -258,7 +260,8 @@ class EbusdClient:
                 await writer.drain()
                 buf = b""
                 while b"\n\n" not in buf:
-                    chunk = await asyncio.wait_for(reader.read(65536), self.timeout)
+                    async with asyncio.timeout(self.timeout):
+                        chunk = await reader.read(65536)
                     if not chunk:  # ebusd went away: what came before is no answer, nor is nothing at all
                         raise ConnectionResetError("connection closed before the end of the answer")
                     buf += chunk

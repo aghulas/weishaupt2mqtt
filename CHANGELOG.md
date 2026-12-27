@@ -10,6 +10,8 @@ release. What a published version does differently from the contract is kept in
   Only a read refused it before. A device that stopped sending could then be named silent too late, by as long as ebusd
   had been away. A write whose answer is lost is reported as failed (`unavailable`), and counts for the write limits as
   before.
+- After a restart of the broker the bridge always connects again. Rarely, it stayed away until the next value changed,
+  because its reading loop went on although it had been told to stop.
 
 ## 0.6.9 (2026-12-26)
 
