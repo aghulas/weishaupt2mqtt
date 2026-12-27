@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 from .ebusd import Definition
 from .model import Model
-from .writes import PBSB, WCRC_MARKER, WriteSpec
+from .writes import PBSB, WCRC_MARKER, WriteSpec, quarters, slot_time, time_text
 
 SLOTS = 3
 UNUSED = 0x8080
@@ -42,10 +42,10 @@ class DayError(ValueError):
 
 
 def _quarter(hours: str, minutes: str, text: str) -> int:
-    h, m = int(hours), int(minutes)
-    if m % 15 or m > 45 or h > 24 or (h == 24 and m):
+    quarter = quarters(int(hours), int(minutes))
+    if quarter is None:
         raise DayError("quarter", text)
-    return h * 4 + m // 15
+    return quarter
 
 
 def parse_day(text: str) -> list[tuple[int, int]]:
@@ -72,12 +72,8 @@ def parse_day(text: str) -> list[tuple[int, int]]:
     return ranges
 
 
-def _time(quarter: int) -> str:
-    return f"{quarter // 4:02d}:{quarter % 4 * 15:02d}"
-
-
 def format_day(ranges: list[tuple[int, int]]) -> str:
-    return ", ".join(f"{_time(s)}-{_time(e)}" for s, e in ranges) or "-"
+    return ", ".join(f"{time_text(s)}-{time_text(e)}" for s, e in ranges) or "-"
 
 
 def slot_raw(slot: tuple[int, int] | None) -> int:
@@ -100,12 +96,6 @@ def range_of_raw(raw: int) -> tuple[int, int] | None:
     if end & 0x80 or start & 0x80 or start == end:
         return None
     return (start, end)
-
-
-def slot_time(text: str) -> str:
-    """A time of a slot as ebusd answers it. TTQ keeps the byte 00 for "no value" and answers `-:-`; in a slot it
-    is an enabled midnight (a disabled one is 80), and in `LegionellaStartTime` midnight as well."""
-    return "00:00" if text == "-:-" else text
 
 
 def raw_of_fields(values: tuple[str, ...]) -> int | None:

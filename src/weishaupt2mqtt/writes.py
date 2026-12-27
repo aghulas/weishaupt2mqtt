@@ -13,10 +13,11 @@ register per telegram, value low byte first, `<crc>` a CRC-8 (polynomial 0x5C) o
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 
 from .ebusd import Definition
-from .model import Message, Model, single_setting
+from .model import Field, Message, Model, WriteConditions, single_setting
 
 PBSB = "5023"
 WCRC_MARKER = "[WCRC]"
@@ -30,6 +31,11 @@ LINKED: tuple[tuple[str, str], ...] = (
     ("SupplyMinTemp", "SupplyMaxTemp"),
 )
 TYPES = {"UIN": (0, 0xFFFE), "SIN": (-0x7FFF, 0x7FFF)}  # 0xffff and 0x8000 are the replacement values
+# A time of day: one byte of quarters of an hour (the low byte of the register, the high one is 0), "HH:MM" everywhere
+# else. The device answers up to 24:00; what is written goes from 00:00 to 23:45.
+TIME = "TTQ"
+LAST_QUARTER = 95
+_TIME_OF_DAY = re.compile(r"([0-9]{1,2}):([0-9]{2})")
 RISKS = ("comfort", "regulation")  # structural settings are never in the metadata's write conditions
 
 
@@ -48,6 +54,31 @@ def round_half_away(value: float) -> int:
     return int(math.floor(abs(value) + 0.5)) * (1 if value >= 0 else -1)
 
 
+def quarters(hours: int, minutes: int) -> int | None:
+    """Quarters of an hour from midnight to a time from 00:00 to 24:00, None for a time on no quarter or beyond."""
+    if minutes % 15 or minutes > 45 or hours > 24 or (hours == 24 and minutes):
+        return None
+    return hours * 4 + minutes // 15
+
+
+def time_text(quarter: int) -> str:
+    return f"{quarter // 4:02d}:{quarter % 4 * 15:02d}"
+
+
+def hours_minutes(text: str) -> tuple[int, int] | None:
+    """`22:15` or `7:00` as two numbers, on a quarter of an hour or not; None for what is no time."""
+    match = _TIME_OF_DAY.fullmatch(text)
+    if match is None or int(match[2]) > 59:
+        return None
+    return int(match[1]), int(match[2])
+
+
+def slot_time(text: str) -> str:
+    """A time as ebusd answers it. TTQ keeps the byte 00 for "no value" and answers `-:-`; in a slot of a program it
+    is an enabled midnight (a disabled one is 80), and in `LegionellaStartTime` midnight as well."""
+    return "00:00" if text == "-:-" else text
+
+
 @dataclass(frozen=True)
 class WriteSpec:
     """A writable setting, as the metadata describes it and ebusd loaded it."""
@@ -57,7 +88,7 @@ class WriteSpec:
     name: str
     zz: str  # target address
     register: str  # address and sub-address, 4 hex digits ("2500")
-    type: str  # "UIN" or "SIN"
+    type: str  # "UIN", "SIN" or "TTQ" (a time of day, whose value is the number of quarters of an hour)
     divisor: int
     minimum: float
     maximum: float
@@ -85,6 +116,11 @@ class WriteSpec:
     def names(self) -> dict[int, str] | None:
         """The value list that decodes a read: raw value -> ebusd name. None for a number."""
         return self.values if self.read_values is None else self.read_values
+
+    @property
+    def is_time(self) -> bool:
+        """A time of day: a number of quarters of an hour here, "HH:MM" in a command, a result and the state."""
+        return self.type == TIME
 
     @property
     def decimals(self) -> int:
@@ -122,7 +158,7 @@ class WriteSpec:
         """Register value for `value` (the value times the divisor, rounded as ebusd does; the value divided by N
         for a negative divisor -N)."""
         raw = self._to_raw(value)
-        low, high = TYPES[self.type]
+        low, high = (0, LAST_QUARTER) if self.is_time else TYPES[self.type]
         if not low <= raw <= high:
             raise ValueError(f"{value} does not fit the type {self.type}")
         return raw
@@ -133,8 +169,11 @@ class WriteSpec:
         return raw / self.divisor if self.divisor > 1 else float(raw)
 
     def raw_of_text(self, text: str) -> int | None:
-        """Register value of what ebusd answers to a read of the setting (a number, or the ebusd name of an entry
-        of the value list), None when it is neither."""
+        """Register value of what ebusd answers to a read of the setting (a number, the ebusd name of an entry of the
+        value list, or a time), None when it is none of them."""
+        if self.is_time:
+            time = hours_minutes(slot_time(text))
+            return None if time is None else quarters(*time)
         if self.names is not None:
             return next((raw for raw, name in self.names.items() if name == text), None)
         try:
@@ -206,12 +245,14 @@ def _spec(message: Message, definitions: list[Definition]) -> tuple[WriteSpec | 
     if conditions.source not in ("ff", "31"):
         return None, f"source {conditions.source!r}", ""
     fields = [f for f in message.fields if f.shown]
-    if len(fields) != 1 or fields[0].type not in TYPES:
+    if len(fields) != 1 or fields[0].type not in (*TYPES, TIME):
         return None, "not one 16-bit number", ""
     fld = fields[0]
     definition = next((d for d in definitions if d.name == message.name and d.direction == "w"), None)
     if definition is None:
         return None, "ebusd did not load its write definition", ""
+    if fld.type == TIME:
+        return _time_spec(message, conditions, fld, definition)
     loaded_fields = [f for f in definition.fields if not f.type.startswith("IGN")]
     divisor = fld.divisor or 1
     writable = fld.values
@@ -253,6 +294,23 @@ def _spec(message: Message, definitions: list[Definition]) -> tuple[WriteSpec | 
                      conditions.range_source if bounds_from == "metadata" else None,
                      below=conditions.below, above=conditions.above, installer=conditions.installer,
                      level=conditions.level)
+    return spec, "", definition.id[:2].lower()
+
+
+def _time_spec(message: Message, conditions: WriteConditions, fld: Field,
+               definition: Definition) -> tuple[WriteSpec | None, str, str]:
+    """A time of day: its range is that of the day, neither the metadata nor the write line gives one."""
+    if (definition.pbsb.lower() != PBSB or definition.zz.lower() != message.address.lower()
+            or len(definition.id) != 6 or WCRC_MARKER not in definition.comment
+            or [f.type for f in definition.fields] != [TIME, "IGN:1"] or definition.fields[0].divisor_or_values):
+        return None, "ebusd loaded another write definition", ""
+    limits = (fld.values, fld.divisor, fld.minimum, fld.maximum, fld.step, conditions.values, conditions.minimum,
+              conditions.maximum, conditions.step, conditions.below, conditions.above)
+    if any(limit is not None for limit in limits):
+        return None, "a time of day with limits this version does not know", ""
+    spec = WriteSpec(message.key, message.circuit, message.name, message.address.lower(), definition.id[2:].lower(),
+                     TIME, 1, 0.0, float(LAST_QUARTER), 1.0, None, conditions.source, conditions.risk, conditions.proof,
+                     tuple(conditions.open), "definitions", installer=conditions.installer, level=conditions.level)
     return spec, "", definition.id[:2].lower()
 
 

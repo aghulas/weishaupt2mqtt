@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .model import Field, Message
-from .programs import _time, slot_time
+from .writes import slot_time, time_text
 
 
 def now_iso() -> str:
@@ -85,4 +85,4 @@ def decode_message(message: Message, raw_values: tuple[str, ...]) -> tuple[bool,
 
 
 def ranges_to_list(ranges: list[tuple[int, int]]) -> list[str]:
-    return [f"{_time(s)}-{_time(e)}" for s, e in ranges]
+    return [f"{time_text(s)}-{time_text(e)}" for s, e in ranges]

@@ -1,5 +1,5 @@
 """Settings whose write line is not simply the read line of a list or a number: a list that may be written only in part
-(`write.values` of the metadata after 4.8.0).
+(`write.values` of the metadata after 4.8.0), and a time of day.
 
 The metadata is that of the definitions 4.8.0 with the write conditions the next ones give (`WRITES`); the write lines are
 those ebusd lists for them (`find -f -w`). Nothing goes to a bus."""
@@ -32,13 +32,18 @@ WRITES: dict[str, dict[str, Any]] = {
     "ka/DHWLoadingPriority": {**BASIC, "level": "install", "values": {"0": "Priority", "2": "Parallel"}},
     "fs1/OperatingMode": {**BASIC, "values": MODES},
     "em2/OperatingMode": {**BASIC, "values": MODES},
+    "ka/LegionellaStartTime": {**BASIC, "level": "install"},
+    "fs1/LegionellaStartTime": {**BASIC, "level": "install"},
 }
 MODE_LIST = ";".join(f"{raw}={name}" for raw, name in MODES.items())
 LINES = {
     "ka/DHWLoadingPriority": "w,ka,DHWLoadingPriority,[WCRC] priority,,15,5023,d82300,value,m,SIN,0=Priority;2=Parallel,,",
     "fs1/OperatingMode": f"w,fs1,OperatingMode,[WCRC] operating mode,,35,5023,091201,value,m,SIN,{MODE_LIST},,",
+    "ka/LegionellaStartTime": "w,ka,LegionellaStartTime,[WCRC] start,,15,5023,d5f4fd,value,m,TTQ,,,,ign,m,IGN:1,,,",
+    "fs1/LegionellaStartTime": "w,fs1,LegionellaStartTime,[WCRC] start,,35,5023,d5f4fd,value,m,TTQ,,,,ign,m,IGN:1,,,",
     "em2/OperatingMode": f"w,em2,OperatingMode,[WCRC] operating mode,,51,5023,091201,value,m,SIN,{MODE_LIST},,",
 }
+TIMES = ("ka/LegionellaStartTime", "fs1/LegionellaStartTime")
 CIRCUITS = ("ka", "fs1", "em2")
 
 
@@ -60,19 +65,23 @@ def loaded(lines: dict[str, str] | None = None) -> dict[str, list[Definition]]:
 
 
 class Bus(FakeEbusdClient):
-    """Registers that ebusd reads through the lists of the metadata. `answers`: what a read answers instead."""
+    """Registers that ebusd reads through the lists of the metadata, or as a time (`-:-` for the byte 00). `answers`: what a read answers instead."""
 
     def __init__(self, raw: dict[str, Any], lines: dict[str, str] | None = None) -> None:
         super().__init__()
         self.defs = loaded(lines)
         self.metadata = raw
-        self.registers = {"ka/DHWLoadingPriority": 0, "fs1/OperatingMode": 4, "em2/OperatingMode": 12}
+        self.registers = {"ka/DHWLoadingPriority": 0, "fs1/OperatingMode": 4, "em2/OperatingMode": 12,
+                          "ka/LegionellaStartTime": 34, "fs1/LegionellaStartTime": 88}
         self.answers: dict[str, str | EbusdError] = {}
         self.kept = True  # the device takes what is written
         self.bus_reads: list[str] = []
 
     def text(self, key: str) -> str:
         fld, register = self.metadata["messages"][key]["fields"][0], self.registers[key]
+        if fld["type"] == "TTQ":
+            quarter = register & 0xFF
+            return f"{quarter // 4:02d}:{quarter % 4 * 15:02d}" if quarter else "-:-"
         return fld["values"].get(str(register), str(register))
 
     async def read(self, circuit: str, name: str, max_age: int = 60) -> tuple[str, ...]:
@@ -238,3 +247,129 @@ class PartOfAList(Shapes):
         self.now += MIN_INTERVAL
         self.assertEqual((await self.send(key, "Standby"))["reason"], "rate_limit")
         self.assertEqual(len(self.bus.writes), 2)
+
+
+class TimeOfDay(Shapes):
+    async def test_a_time_is_written_in_quarters_of_an_hour_and_read_back(self) -> None:
+        await self.start()
+        for key, before, wanted, after, telegram in (
+                # the first of each as sent on the bus by the write test that proved them
+                ("ka/LegionellaStartTime", "08:30", "08:45", "08:45", "15502305f8f4fd2300"),
+                ("fs1/LegionellaStartTime", "22:00", "21:45", "21:45", "3550230520f4fd5700"),
+                ("fs1/LegionellaStartTime", "21:45", "22:15", "22:15", None),
+                ("fs1/LegionellaStartTime", "22:15", "00:00", "00:00", None),
+                ("fs1/LegionellaStartTime", "00:00", "23:45", "23:45", None),
+                ("fs1/LegionellaStartTime", "23:45", "7:00", "07:00", None)):
+            circuit, name = key.split("/")
+            result = await self.send(key, wanted)
+            self.assertEqual((result["status"], result["before"], result["after"], result["requested"]),
+                             ("ok", before, after, wanted), result)
+            hours, minutes = after.split(":")
+            sent = self.bus.writes[-1]
+            self.assertEqual((sent[0], sent[1][:8], sent[1][10:], sent[2]),
+                             (circuit, f"{'15' if circuit == 'ka' else '35'}502305",
+                              f"f4fd{int(hours) * 4 + int(minutes) // 15:02x}00", "ff"))
+            if telegram is not None:
+                self.assertEqual(sent[1], telegram)
+            self.assertEqual(self.engine.states[circuit][name], after)
+            self.now += MIN_INTERVAL
+
+    async def test_what_is_no_quarter_of_an_hour_of_the_day_is_refused(self) -> None:
+        await self.start()
+        for key in TIMES:
+            for value in (88, 22.25, 0, None, True, "", "-", "-:-", "88", "22:15:00", " 22:15", "22:15\n", "22h15", "22:60",
+                          "2215", "22:5", ["22:15"], {"h": 22}):
+                result = await self.refused(key, value, "invalid_payload")
+                self.assertIn('expected a time "HH:MM"', result["detail"])
+            for value in ("22:10", "00:01", "23:59"):
+                result = await self.refused(key, value, "invalid_step")
+                self.assertEqual(result["detail"], f"{value} is not on a step of 15 minutes from 00:00")
+            for value in ("24:00", "24:15", "99:00"):
+                result = await self.refused(key, value, "out_of_range")
+                self.assertEqual(result["detail"], f"{value} is outside [00:00, 23:45]")
+
+    async def test_not_a_number_is_out_of_range_as_on_every_setting(self) -> None:
+        await self.start()
+        result = await self.refused("ka/LegionellaStartTime", float("nan"), "out_of_range")
+        self.assertEqual(result["requested"], "NaN")
+
+    async def test_the_time_the_device_holds_is_unchanged(self) -> None:
+        await self.start()
+        result = await self.send("fs1/LegionellaStartTime", "22:00")
+        self.assertEqual((result["status"], result["after"], self.bus.writes), ("unchanged", "22:00", []))
+        self.bus.registers["fs1/LegionellaStartTime"] = 0
+        result = await self.send("fs1/LegionellaStartTime", "00:00")
+        self.assertEqual((result["status"], result["after"], self.bus.writes), ("unchanged", "00:00", []))
+
+    async def test_24_00_held_by_the_device_can_be_changed(self) -> None:
+        await self.start()
+        self.bus.registers["fs1/LegionellaStartTime"] = 96
+        result = await self.send("fs1/LegionellaStartTime", "22:15")
+        self.assertEqual((result["status"], result["before"], result["after"]), ("ok", "24:00", "22:15"))
+
+    async def test_without_a_time_read_before_nothing_is_written(self) -> None:
+        await self.start()
+        for answer in ("-", "", "24:15", "22:10", EbusdError("ERR: read timeout")):
+            self.bus.answers["fs1/LegionellaStartTime"] = answer
+            result = await self.send("fs1/LegionellaStartTime", "22:15")
+            self.assertEqual((result["status"], result["reason"]), ("refused", "read_failed"), answer)
+        self.assertEqual((self.bus.writes, self.engine.guard.used_last_hour), ([], 0))
+
+    async def test_a_time_the_device_does_not_keep_is_not_taken(self) -> None:
+        await self.start()
+        self.bus.kept = False
+        result = await self.send("fs1/LegionellaStartTime", "22:15")
+        self.assertEqual((result["status"], result["before"], result["after"]), ("not_taken", "22:00", "22:00"))
+        self.assertEqual(self.engine.guard.used_last_hour, 1)
+
+    async def test_it_is_an_installer_write_that_wants_a_confirmation(self) -> None:
+        await self.start()
+        for key in TIMES:
+            self.assertEqual(self.level(key), "installer")
+            circuit, name = key.split("/")
+            await self.engine.poll_messages(("on_demand",))
+            result = await self.send(key, "22:15", confirm=False)
+            self.assertEqual((result["status"], result["current"], result["min"], result["max"]),
+                             ("confirmation_required", self.bus.text(key), "00:00", "23:45"))
+            await self.bridge.handle_message(f"weishaupt/{circuit}/set", json.dumps({name: "22:15"}))
+            self.assertEqual(self.pub.last(f"weishaupt/{circuit}/result")["reason"], "installer_topic_required")
+        await self.start(installer_writes_enabled=False)
+        await self.refused("ka/LegionellaStartTime", "22:15", "installer_writes_disabled")
+        self.assertEqual(self.bus.writes, [])
+
+    async def test_the_guards_hold(self) -> None:
+        await self.start(max_writes_per_hour=2)
+        key = "ka/LegionellaStartTime"
+        self.assertEqual((await self.send(key, "22:15"))["status"], "ok")
+        self.assertEqual((await self.send(key, "22:30"))["reason"], "register_interval")
+        self.now += MIN_INTERVAL
+        self.assertEqual((await self.send(key, "22:30"))["status"], "ok")
+        self.now += MIN_INTERVAL
+        self.assertEqual((await self.send(key, "22:45"))["reason"], "rate_limit")
+        self.assertEqual(len(self.bus.writes), 2)
+
+    async def test_the_checksum_is_probed_with_a_time_only(self) -> None:
+        only = {key: line for key, line in LINES.items() if key == "ka/LegionellaStartTime"}
+        await self.start(lines=only)
+        self.assertEqual(list(self.engine.specs), ["ka/LegionellaStartTime"])
+        self.assertEqual(self.engine.checksum_capability, "present")
+
+    def test_any_other_write_line_leaves_it_read_only(self) -> None:
+        key = "ka/LegionellaStartTime"
+        for shape in ("TTQ,,,", "TTQ,,,,ign,m,IGN:2,,,", "TTQ,,,,ign,m,IGN:1,,,,more,m,UCH,,,", "UCH,,,,ign,m,IGN:1,,,",
+                      "TTQ,,,,high,m,UCH,,,", "TTQ,4,,,ign,m,IGN:1,,,", "UIN,,,"):
+            lines = {**LINES, key: LINES[key].replace("TTQ,,,,ign,m,IGN:1,,,", shape)}
+            specs, refused, _ = write_specs(Model.from_dict(metadata()), loaded(lines))
+            self.assertNotIn(key, specs, shape)
+            self.assertIn((key, "ebusd loaded another write definition"), [(r.key, r.reason) for r in refused])
+            self.assertIn("fs1/LegionellaStartTime", specs)
+
+    def test_limits_a_time_has_not_leave_it_read_only(self) -> None:
+        key = "ka/LegionellaStartTime"
+        for name, value in (("min", 6), ("max", 20), ("step", 2), ("below", "Other"), ("above", "Other"),
+                            ("values", {"0": "midnight"})):
+            def change(messages: dict[str, Any], name: str = name, value: Any = value) -> None:
+                messages[key]["write"][name] = value
+
+            specs, _, _ = write_specs(Model.from_dict(metadata(change)), loaded())
+            self.assertNotIn(key, specs, name)

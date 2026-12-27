@@ -60,7 +60,7 @@ from .programs import (
     raw_of_fields,
     raws_of_day,
 )
-from .writes import WriteSpec, linked
+from .writes import WriteSpec, hours_minutes, linked, quarters, time_text
 
 _LOGGER = logging.getLogger(__name__)
 # Device types of the boiler automats (`devices[].type` of the metadata): nothing is ever written to them, whatever
@@ -1241,18 +1241,23 @@ class WeishauptEngine:
     @staticmethod
     def _choices(spec: WriteSpec) -> dict[str, Any]:
         """What a setting takes, for a result: `values`, the ebusd names it may be given in the order of their raw
-        values (`ConstantFlow`, `Outside`… from the definitions 3.0.0), or `min` and `max` for a number."""
+        values (`ConstantFlow`, `Outside`… from the definitions 3.0.0), or `min` and `max` for a number or a time."""
         if spec.values is not None:
             return {"values": [spec.values[raw] for raw in sorted(spec.values)]}
+        if spec.is_time:
+            return {"min": time_text(int(spec.minimum)), "max": time_text(int(spec.maximum))}
         return {"min": spec.minimum, "max": spec.maximum}
 
     def _resolve_requested_value(self, spec: WriteSpec, value: Any) -> float:
-        """Normalize a JSON value (number or value-list name) into the float expected by `WriteSpec`."""
+        """Normalize a JSON value (number, value-list name or time) into the float expected by `WriteSpec`."""
         # NaN, Infinity (which json.loads takes) and a whole number too large for a float are no value of any
         # setting: refused before anything else
         if isinstance(value, (int, float)) and not isinstance(value, bool) and not _finite(value):
-            ends = self._ends(spec) if spec.values is not None else {"minimum": spec.minimum, "maximum": spec.maximum}
+            ends = self._ends(spec) if spec.values is not None or spec.is_time else {
+                "minimum": spec.minimum, "maximum": spec.maximum}
             raise WriteRefused("out_of_range", value=_echo(value), **ends)
+        if spec.is_time:
+            return self._requested_time(spec, value)
         if spec.values is not None:
             if isinstance(value, bool):
                 target_name = "on" if value else "off"
@@ -1278,6 +1283,18 @@ class WeishauptEngine:
             raise WriteRefused("invalid_payload", reason=f"expected number for {spec.name}, got {value!r}")
         return float(value)
 
+    def _requested_time(self, spec: WriteSpec, value: Any) -> float:
+        """The quarters of an hour of a requested time, "HH:MM" from 00:00 to 23:45."""
+        time = hours_minutes(value) if isinstance(value, str) else None
+        if time is None:
+            raise WriteRefused("invalid_payload", reason=f'expected a time "HH:MM" for {spec.name}, got {value!r}')
+        if time[0] > 23:
+            raise WriteRefused("out_of_range", value=value, **self._ends(spec))
+        quarter = quarters(*time)
+        if quarter is None:
+            raise WriteRefused("invalid_step", value=value, step="15 minutes", minimum=time_text(int(spec.minimum)))
+        return float(quarter)
+
     def _refuse_read_only_entry(self, spec: WriteSpec, value: str | float) -> None:
         """Refuse an entry, by name or raw value, that a read may give and that may not be written."""
         for raw, name in (spec.read_values or {}).items():
@@ -1292,7 +1309,10 @@ class WeishauptEngine:
 
     @staticmethod
     def _ends(spec: WriteSpec) -> dict[str, str]:
-        """The first and the last entry that may be written, by name, for the text of `out_of_range`."""
+        """The first and the last entry that may be written, by name, or the first and the last time, for the text of
+        `out_of_range`."""
+        if spec.is_time:
+            return {"minimum": time_text(int(spec.minimum)), "maximum": time_text(int(spec.maximum))}
         if not spec.values:
             return {}
         raws = sorted(spec.values)
@@ -1313,6 +1333,8 @@ class WeishauptEngine:
     def _display_value(self, spec: WriteSpec, raw: int) -> Any:
         if spec.names is not None:
             return spec.names.get(raw, raw)
+        if spec.is_time:
+            return time_text(raw)
         val = spec.value_of(raw)
         return int(val) if spec.decimals == 0 else round(val, spec.decimals)
 
