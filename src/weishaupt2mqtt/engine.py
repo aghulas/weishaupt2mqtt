@@ -60,7 +60,7 @@ from .programs import (
     raw_of_fields,
     raws_of_day,
 )
-from .writes import WriteSpec, hours_minutes, linked, quarters, time_text
+from .writes import LinkedSetting, WriteSpec, hours_minutes, linked, quarters, time_text
 
 _LOGGER = logging.getLogger(__name__)
 # Device types of the boiler automats (`devices[].type` of the metadata): nothing is ever written to them, whatever
@@ -1338,16 +1338,16 @@ class WeishauptEngine:
         val = spec.value_of(raw)
         return int(val) if spec.decimals == 0 else round(val, spec.decimals)
 
-    async def _read_linked_bound(self, other: WriteSpec) -> float:
+    async def _read_linked_bound(self, other: LinkedSetting) -> float:
         """Read a sibling setting from the bus and return its current value, or raise WriteRefused('linked_unknown')."""
         try:
             other_vals = await self.client.read_from_bus(other.circuit, other.name)
-            other_raw = other.raw_of_values(other_vals)
         except EbusdError:
-            other_raw = None
-        if other_raw is None:
+            other_vals = ()
+        bound = other.value(other_vals)
+        if bound is None:
             raise WriteRefused("linked_unknown", other=other.key)
-        return other.value_of(other_raw)
+        return bound
 
     def _validate_setting_request(
         self,
@@ -1412,7 +1412,7 @@ class WeishauptEngine:
 
         low_bound, high_bound = spec.minimum, spec.maximum
         linked_used = False
-        must_stay_above, must_stay_below = linked(spec, self.specs)
+        must_stay_above, must_stay_below = linked(spec, self.model)
         if must_stay_above is not None:
             low_bound = max(low_bound, await self._read_linked_bound(must_stay_above))
             linked_used = True

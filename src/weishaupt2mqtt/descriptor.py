@@ -480,7 +480,7 @@ def _field(message: Message, fld: Field, spec: WriteSpec | None, single: bool,
     return out
 
 
-def _write(message: Message, spec: WriteSpec | None, specs: dict[str, WriteSpec], base: str) -> dict[str, Any] | None:
+def _write(model: Model, message: Message, spec: WriteSpec | None, base: str) -> dict[str, Any] | None:
     """The write binding of a setting the metadata proves writable: where the write goes, at which level, and what
     it is held to. It is there for a setting the running bridge refuses all the same (`write_state` says so): the
     topic and the level are those the write would take. None for a message without write conditions, or of a kind
@@ -508,8 +508,9 @@ def _write(message: Message, spec: WriteSpec | None, specs: dict[str, WriteSpec]
         out["proof"] = conditions.proof
     if spec is not None:
         out["target"] = spec.register_id  # the least time between two writes is per register
-        above, below = linked(spec, specs)  # the settings the bridge reads before the write, and holds it to
-        bounds = {name: other.key for name, other in (("above", above), ("below", below)) if other is not None}
+        above, below = linked(spec, model)  # the settings the bridge reads before the write, and holds it to
+        bounds = {name: other.key for name, other in (("above", above), ("below", below))
+                  if other is not None and other.message is not None}
         if bounds:
             out["linked_bounds"] = bounds
     return out
@@ -550,7 +551,7 @@ def _parameter(model: Model, message: Message, config: Config, specs: dict[str, 
     state = write_state(message, spec)
     if state is not None:
         out["write_state"] = state
-    write = _write(message, spec, specs, base)
+    write = _write(model, message, spec, base)
     if write is not None:
         out["write"] = write
     out["fields"] = [_field(message, fld, spec, len(shown) == 1, raw_fields.get(fld.name)) for fld in shown]

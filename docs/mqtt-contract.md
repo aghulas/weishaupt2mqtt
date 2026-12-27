@@ -1113,7 +1113,9 @@ cascade and legionella parameters) **with**
    multiplier: value = register x N, step N, whole numbers; a value off the step is refused as
    `invalid_step` (no new reason), whatever ebusd would do with it.
 2. **Pre-read (`read -f`)**: read the target setting and any linked-bound siblings (`write.below` /
-   `write.above`). Reject if out of narrowed bounds. If `current == requested`, publish
+   `write.above`). Reject if out of narrowed bounds (`linked_bound`), or if a sibling gives no value
+   (`linked_unknown`). A sibling counts also when the bridge may not write it (another access level, a value kept by
+   another device); up to 0.6.9 its bound was then not applied. If `current == requested`, publish
    `status: "unchanged"` without writing.
 3. **Rate limit**: check the hourly write budget (EEPROM wear protection) and the 10 s pause per register. From 0.6.9 a
    write that ended in `error` counts too, as the device may have taken it, also when the connection to ebusd or the bus

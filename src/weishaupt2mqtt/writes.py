@@ -314,21 +314,46 @@ def _time_spec(message: Message, conditions: WriteConditions, fld: Field,
     return spec, "", definition.id[:2].lower()
 
 
-def linked(spec: WriteSpec, specs: dict[str, WriteSpec]) -> tuple[WriteSpec | None, WriteSpec | None]:
+@dataclass(frozen=True)
+class LinkedSetting:
+    """A setting another one is held to. It is only read, so it comes from the metadata: whether this program may write
+    it (its level, a write line ebusd does not list, a value kept by another device) does not matter."""
+
+    key: str  # <circuit>/<name>
+    circuit: str
+    name: str
+    message: Message | None  # None: the metadata names it and does not have it
+
+    def value(self, values: tuple[str, ...]) -> float | None:
+        """The number ebusd answers to a read, None when there is none: the bound is not known then."""
+        shown = [f for f in self.message.fields if f.shown] if self.message is not None else []
+        if len(shown) != 1 or shown[0].type not in TYPES or shown[0].values or not values:
+            return None
+        try:
+            number = float(values[0])
+        except ValueError:
+            return None
+        return number if math.isfinite(number) else None
+
+
+def linked(spec: WriteSpec, model: Model) -> tuple[LinkedSetting | None, LinkedSetting | None]:
     """(setting this one must stay at or above, setting it must stay at or below), on the same circuit.
-    Uses `above` / `below` from the metadata (0.8.0+) when present, falling back to `LINKED` for older metadata."""
+    Uses `above` / `below` from the metadata (0.8.0+) when present, falling back to `LINKED` for older metadata, for the
+    settings it has."""
+    def setting(name: str) -> LinkedSetting:
+        key = f"{spec.circuit}/{name}"
+        return LinkedSetting(key, spec.circuit, name, model.messages.get(key))
+
     if spec.above is not None or spec.below is not None:
-        return (
-            specs.get(f"{spec.circuit}/{spec.above}") if spec.above else None,
-            specs.get(f"{spec.circuit}/{spec.below}") if spec.below else None,
-        )
+        return setting(spec.above) if spec.above else None, setting(spec.below) if spec.below else None
     below = above = None
     for lower, upper in LINKED:
         if spec.name == upper:
-            below = specs.get(f"{spec.circuit}/{lower}")
+            below = setting(lower)
         if spec.name == lower:
-            above = specs.get(f"{spec.circuit}/{upper}")
-    return below, above
+            above = setting(upper)
+    return (below if below is not None and below.message is not None else None,
+            above if above is not None and above.message is not None else None)
 
 
 def capability(matched_correct: str, matched_placeholder: str) -> str:

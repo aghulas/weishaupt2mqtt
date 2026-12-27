@@ -14,6 +14,10 @@ release. What a published version does differently from the contract is kept in
     quarter of an hour, `"00:00"` to `"23:45"`.
   - `bridge/descriptor`: `write.values` (the entries that may be written, when fewer than those shown) and `write.format`
     (`time_of_day`).
+- A setting is held to the settings linked to it also when the bridge may only read those. Before, such a bound was not
+  applied. It matters with your own ebusd that is not granted the level `install`: a flow temperature setpoint of `em2`
+  (writable with the next definitions) could go beyond the flow limits. With any definitions, the normal room temperature
+  of `fs2` can no longer go below its setback temperature, which `fs1` keeps.
 - An answer of ebusd cut short, because ebusd closed the connection, is no longer taken as an answer, whatever was asked.
   Only a read refused it before. A device that stopped sending could then be named silent too late, by as long as ebusd
   had been away. A write whose answer is lost is reported as failed (`unavailable`), and counts for the write limits as

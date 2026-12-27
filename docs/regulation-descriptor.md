@@ -288,7 +288,7 @@ bridge holds the write to it.
 **Linked bounds.** `linked_bounds.below` names a parameter whose value the setting must stay **at or below**;
 `linked_bounds.above` one it must stay **at or above**. The bound in force is the stricter of the fixed bound
 (`min`, `max`) and the linked one: a setback temperature with `max` 21.5 and `below` a normal temperature that
-reads 18 is held to 18.
+reads 18 is held to 18. The parameter it names may be one the bridge only reads (`write_state` other than `open`).
 
 #### Vendor codes and address
 

@@ -84,15 +84,17 @@ class Bus(FakeEbusdClient):
         if fld["type"] == "TTQ":
             quarter = register & 0xFF
             return f"{quarter // 4:02d}:{quarter % 4 * 15:02d}" if quarter else "-:-"
+        if not fld.get("values"):
+            return f"{register / fld['divisor']:.1f}"
         return fld["values"].get(str(register), str(register))
 
     async def read(self, circuit: str, name: str, max_age: int = 60) -> tuple[str, ...]:
         key = f"{circuit}/{name}"
-        if key not in self.registers:
+        if key not in self.registers and key not in self.answers:
             return await super().read(circuit, name, max_age)
         if max_age == 0:
             self.bus_reads.append(key)
-        answer = self.answers.get(key, self.text(key))
+        answer = self.answers[key] if key in self.answers else self.text(key)
         if isinstance(answer, EbusdError):
             raise answer
         return (answer,)
@@ -129,7 +131,7 @@ class Shapes(unittest.IsolatedAsyncioTestCase):
     async def send(self, key: str, value: Any, **more: Any) -> dict[str, Any]:
         """Publish a write on the topic of the setting, confirmed at the installer level; its result."""
         circuit, name = key.split("/")
-        installer = WRITES[key].get("level") == "install"
+        installer = WRITES.get(key, {}).get("level") == "install"
         body = {name: value, **({"confirm": True} if installer else {}), **more}
         await self.bridge.handle_message(f"weishaupt/{circuit}/{'installer/' if installer else ''}set", json.dumps(body))
         return self.pub.last(f"weishaupt/{circuit}/result")
@@ -375,6 +377,67 @@ class TimeOfDay(Shapes):
 
             specs, _, _ = write_specs(Model.from_dict(metadata(change)), loaded())
             self.assertNotIn(key, specs, name)
+
+
+NORMAL, SETBACK = "em2/NormalSupplyTemp", "em2/SetbackSupplyTemp"
+
+
+class BoundsOfSettingsOnlyRead(Shapes):
+    """An ebusd not granted the level `install` lists no write line of SupplyMaxTemp and SupplyMinTemp of em2: they bound
+    the two flow temperature setpoints all the same."""
+
+    async def start(self, **more: Any) -> None:
+        lines = {key: f"w,em2,{key[4:]},[WCRC] flow setpoint,,51,5023,{register},value,m,SIN,10,°C,"
+                 for key, register in ((NORMAL, "392901"), (SETBACK, "dd2a01"))}
+        further = more.pop("change", None)
+
+        def change(messages: dict[str, Any]) -> None:
+            limits = {**BASIC, "min": 8, "max": 85, "step": 0.5}
+            messages[NORMAL]["write"] = {**limits, "above": "SetbackSupplyTemp", "below": "SupplyMaxTemp"}
+            messages[SETBACK]["write"] = {**limits, "above": "SupplyMinTemp", "below": "NormalSupplyTemp"}
+            if further is not None:
+                further(messages)
+
+        await super().start(lines=lines, change=change, **more)
+        self.bus.registers.update({NORMAL: 500, SETBACK: 300})
+        self.bus.answers.update({"em2/SupplyMaxTemp": "60.0", "em2/SupplyMinTemp": "20.0"})
+
+    async def test_they_hold_the_write(self) -> None:
+        await self.start()
+        self.assertEqual(set(self.engine.specs), {NORMAL, SETBACK})
+        for key, value, limits in ((NORMAL, 85, "[30.0, 60.0]"), (NORMAL, 29.5, "[30.0, 60.0]"),
+                                   (SETBACK, 8, "[20.0, 50.0]"), (SETBACK, 50.5, "[20.0, 50.0]")):
+            result = await self.send(key, value)
+            self.assertEqual((result["status"], result["reason"]), ("refused", "linked_bound"), (key, value))
+            self.assertIn(limits, result["detail"])
+        self.assertEqual((self.bus.writes, self.engine.guard.used_last_hour), ([], 0))
+        self.assertEqual((await self.send(NORMAL, 60))["status"], "ok")
+        self.assertEqual((await self.send(SETBACK, 20))["status"], "ok")
+        self.assertEqual(len(self.bus.writes), 2)
+
+    async def test_without_their_value_nothing_is_written(self) -> None:
+        await self.start()
+        for answer in ("-", "", "nan", EbusdError("ERR: read timeout")):
+            self.bus.answers["em2/SupplyMaxTemp"] = answer
+            result = await self.send(NORMAL, 55)
+            self.assertEqual((result["status"], result["reason"]), ("refused", "linked_unknown"), answer)
+            self.assertIn("em2/SupplyMaxTemp", result["detail"])
+        self.assertEqual((self.bus.writes, self.engine.guard.used_last_hour), ([], 0))
+
+    async def test_one_the_metadata_does_not_have_is_not_known(self) -> None:
+        def change(messages: dict[str, Any]) -> None:
+            messages[NORMAL]["write"]["below"] = "NotThere"
+
+        await self.start(change=change)
+        self.assertEqual((await self.send(NORMAL, 55))["reason"], "linked_unknown")
+        self.assertEqual(self.bus.writes, [])
+
+    async def test_the_descriptor_names_them(self) -> None:
+        await self.start()
+        parameters = self.pub.last("weishaupt/bridge/descriptor")["parameters"]
+        self.assertEqual(parameters[NORMAL]["write"]["linked_bounds"],
+                         {"above": SETBACK, "below": "em2/SupplyMaxTemp"})
+        self.assertNotEqual(parameters["em2/SupplyMaxTemp"]["write_state"], "open")
 
 
 class Descriptor(Shapes):

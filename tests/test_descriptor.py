@@ -1339,6 +1339,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         bus, publisher, engine, bridge = await self._bridge(max_writes_per_hour=200)
         document = engine.descriptor()
         self._fill(bus, engine, document)
+        bus.values[("fs2", "RoomSetbackTemp")] = ("16.0",)  # read only, without a range: it bounds RoomNormalTemp
         await bridge.poll_pass()
         states: dict[Any, list[str]] = {}
         levels: dict[str, list[str]] = {"user": [], "installer": []}
@@ -1588,6 +1589,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
                   if "linked_bounds" in p.get("write", {})}
         self.assertEqual(linked["ka/ModulationMin"], {"below": "ka/ModulationMax"})
         self.assertEqual(linked["em3/SupplyMaxTemp"], {"above": "em3/SupplyMinTemp"})
+        self.assertEqual(linked["fs2/RoomNormalTemp"], {"above": "fs2/RoomSetbackTemp"})  # kept by fs1: only read here
         for key, bounds in linked.items():
             self.assertEqual({other.split("/")[0] for other in bounds.values()}, {key.split("/")[0]}, key)
 
