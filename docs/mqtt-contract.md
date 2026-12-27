@@ -145,9 +145,9 @@ Published at startup and whenever any field changes (looked at after each readin
 - `run` (from 0.6.9): the identifier of this start of the bridge (see `bridge/state`). It stays the same over a loss of
   ebusd or of the broker.
 - `definitions_version`: the release of the metadata the bridge reads. The bridge reads 0.6.0 up to, not
-  including, 6.0.0 (after 0.6.9; 0.5.0 to 0.6.9: up to 5.0.0; 0.2.0 to 0.4.7: up to 4.0.0; 0.1.12 and earlier
+  including, 6.0.0 (from 0.7.0; 0.5.0 to 0.6.9: up to 5.0.0; 0.2.0 to 0.4.7: up to 4.0.0; 0.1.12 and earlier
   were made for up to 2.x); another version is logged at start.
-- `mismatched_messages` (after 0.6.9): the messages (`<circuit>/<name>`, sorted) ebusd has with other fields than the
+- `mismatched_messages` (from 0.7.0): the messages (`<circuit>/<name>`, sorted) ebusd has with other fields than the
   metadata, because the two are not of the same release; `[]` when there are none. ebusd gives values without names, so
   the bridge would take them for others. It leaves such a message out instead:
   - It is not read. Its key is not in `<circuit>/state`, nor its entry in `bridge/metadata` and `bridge/descriptor`. A
@@ -929,6 +929,20 @@ P34, `gastype` P11, `pumploadmax` % P43), `ga12/InstallerParameters3` (`loadmin`
 - **ebusd and the metadata must be of the same release**: 54 settings change their number type, and those are read only
   (`read_only`) while the two differ.
 
+#### With the definitions 4.9.0
+
+- **97 more settings can be written**: 184 in all, 56 at the user level and 128 at the installer level. None is lost, and
+  what could be written before is written with the same bytes. An ebusd still on 4.8.0 leaves the 97 read only.
+- **Eleven of them are of a kind that is new** (see "End user level settings"): `LegionellaStartTime` of `ka`, `fs1` and
+  `fs3` is a time of day; `OperatingMode` of `ka`, `fs1`, `fs3`, `em2` and `em3`, and `DHWLoadingPriority`,
+  `OutputMFA1Function` and `OutputVAFunction` of `ka` take only a part of the entries they may show.
+- **`ka/InputH1Function`** has six entries, and two changed place: 2 is `BoilerStandby` (it was `SystemStandby`), 3 is
+  `SystemStandby` (it was `SpecialLevel`), 4 `SpecialLevel`, 5 `BoilerLock`. A script that compares the text must be changed.
+  The numbers are those of a WCM-KA 2.0 or 3.0; its `description` says how a first WCM-KA differs.
+- **Eleven more settings of `fs2` are kept by `fs1`** (`shared_with`): `LegionellaSolar`, `CircWithLegionella`,
+  `DHWLegionellaDay`, `LegionellaCirculationTime`, `LegionellaSetpoint`, the four `SummerTime…`, `WTCDelay` and
+  `InputH1Function`. A command on `fs2` is refused as `shared_with`; write them on `fs1`.
+
 #### With the definitions 5.0.0
 
 Not released yet: this is what is planned, and what the bridge is ready for. The keys follow the metadata, not ebusd.
@@ -1085,15 +1099,15 @@ later; with 2.x it is a number, 0 to 3). The raw value of an entry, a whole numb
 A name that is not an entry is refused as `invalid_payload`, a number that is none as
 `out_of_range`.
 
-Some settings can show more entries than may be written (after 0.6.9, with definitions after 4.8.0): the operating
+Some settings can show more entries than may be written (from 0.7.0, with the definitions 4.9.0): the operating
 mode of a circuit, for example, reads `BoilerStandby`, which cannot be asked for. `write.values` of the message in `bridge/metadata` then lists the
 entries that may be written; without it, all of them may. A request for one of the others, by name or raw value, is
 refused as `not_writable` before any bus traffic, and `detail` names those that may be written. `<circuit>/state`,
 `current` and `before` still give it when the device holds it, and the setting can be changed to an entry that may
 be written.
 
-A setting that is a time of day (field type `TTQ`, such as `LegionellaStartTime`; after 0.6.9, with definitions after
-4.8.0) takes the text `<circuit>/state` publishes, `"HH:MM"`, from `"00:00"` to `"23:45"` in steps
+A setting that is a time of day (field type `TTQ`, such as `LegionellaStartTime`; from 0.7.0, with the definitions
+4.9.0) takes the text `<circuit>/state` publishes, `"HH:MM"`, from `"00:00"` to `"23:45"` in steps
 of 15 minutes: `{"LegionellaStartTime": "22:15", "confirm": true}` on `ka/installer/set`. An hour of one digit is taken
 too. Refused before any bus traffic: anything else than such a text (a number, `null`, `""`, `"-:-"`, seconds) as
 `invalid_payload`, a time on no quarter of an hour (`"22:10"`) as `invalid_step`, never rounded, and `"24:00"` as
@@ -1102,25 +1116,27 @@ time.
 
 A heating module can answer at the address of a room unit (a circuit without a room unit). Where `VersionMajor` of `fs1` to
 `fs3`, read from the device, is 323 or 372 (modules 23.05 and 72.03), the bridge writes neither a setting nor a weekly program
-there (after 0.6.9): `mqtt_level` is `readonly`, `write_state` in the descriptor `closed_here`, and a command is refused as
+there (from 0.7.0): `mqtt_level` is `readonly`, `write_state` in the descriptor `closed_here`, and a command is refused as
 `no_room_unit`. The settings of the module are those of `em2` and `em3`. If the version was not read before, it is read before
 the write; when the device does not answer it, the write goes on.
 
 A setting whose write line in ebusd is not exactly what the metadata says (other entries, another type) is read only:
 `mqtt_level` in `bridge/metadata` is `readonly`.
 
-**`write_note`** (after 0.6.9) of a message in `bridge/metadata` is what a person should know before writing the setting, by
+**`write_note`** (from 0.7.0) of a message in `bridge/metadata` is what a person should know before writing the setting, by
 language: `{"en": "after Standby and back the years of the holiday dates are 0"}` on `OperatingMode` of a room unit, with
-definitions after 4.8.0. The bridge takes it from the write line ebusd loaded, where the definitions say it: it is in the
-language of those files, English with the image, and absent when there is nothing to say, when the setting is not writable,
-or when ebusd and the metadata describe the setting differently. **A client shows it before it sends the write.** The
+the definitions 4.9.0. The bridge takes it from the write line ebusd loaded, where the definitions say it: it is in the
+language of those files, English with the image, and absent when the write line adds nothing to `description`, when the
+setting is not writable, or when ebusd and the metadata describe the setting differently. **A client shows it before it sends
+the write, and `description` too**: most of what a write does besides is said there, in every language of the metadata
+(`HeatingCircuitType`: a change resets the slope and can change the maximum flow temperature). The
 operating mode is at the user level, so the bridge asks for no confirmation. It is also `note` of the
 `confirmation_required` result, and `write.note` in `bridge/descriptor`.
 
 To keep the holiday dates of a room unit over Standby, a client reads `HolidayStartYear` and `HolidayEndYear` before, and
 writes them again after the unit has left Standby, then checks that they are read back. The bridge does not do it by itself.
 
-**What a write changes besides its setting** (after 0.6.9). After a write that was sent, the bridge reads again from the
+**What a write changes besides its setting** (from 0.7.0). After a write that was sent, the bridge reads again from the
 device, in the first reading pass that starts 10 s or more after it, the same setting of a present device that shares it
 (`shared_with`) and, when the setting is a value list, every other setting of the device, with those another device shares
 with it. `<circuit>/state` follows then, not at once with the result. Nothing is copied: what is published is what the
@@ -1153,7 +1169,7 @@ cascade and legionella parameters) **with**
   reason: "installer_writes_disabled"`).
 - If `"confirm": true` is omitted, nothing is sent and `result` returns
   `"status": "confirmation_required"` along with `current`, `requested`, `min`, `max`, and `unit`, and `note` when the
-  setting has a `write_note` (after 0.6.9);
+  setting has a `write_note` (from 0.7.0);
   for a setting with a value list, `values` (the names of the entries that may be written, in the order of
   their raw values) instead of `min` and `max`; for a time of day, `min` `"00:00"` and `max` `"23:45"`.
 - Sending an *End user level* setting on `/installer/set` is refused
@@ -1245,7 +1261,7 @@ Standard `status` values:
 | `not_taken` | Sent and acknowledged on the bus, but read-back returned a different value |
 | `error` | Bus/ebusd error (no signal, timeout, connection lost): the write may have reached the device, see `bridge/journal`; or an error inside the bridge while it handled the command (`reason: "internal_error"`, logged by the bridge) |
 
-Other reasons of `refused`: `no_room_unit` (after 0.6.9, a heating module answers in place of the room unit), `register_interval` (the same register written less than 10 s ago), `read_failed` (the setting
+Other reasons of `refused`: `no_room_unit` (from 0.7.0, a heating module answers in place of the room unit), `register_interval` (the same register written less than 10 s ago), `read_failed` (the setting
 or slot could not be read before the write), `linked_unknown`, `source_not_own`, `capability_unknown`, `not_writable`,
 `clock_unknown`, `clock_late`, and the `bad_day_…` family for a malformed day of a program. A message name the bridge does
 not know is refused as `read_only`.

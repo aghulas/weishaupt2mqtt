@@ -1,8 +1,8 @@
 """What may be written, and the bytes of a write. No Home Assistant dependency.
 
 A setting is writable only when the metadata of the definitions release gives it write conditions (a lot proves
-the write, an evidence record names it) and ebusd loaded its write definition as the release has it. Structural
-settings never have write conditions; anything else in the metadata stays read-only.
+the write, an evidence record names it) and ebusd loaded its write definition as the release has it. Anything else in the
+metadata stays read-only.
 
 The telegram of a write is built here, byte for byte, and sent with `write -c <circuit> -h <bytes>`: ebusd sends it
 only when the bytes match the write definition it loaded for that circuit, the run-time checksum included on a
@@ -36,7 +36,7 @@ TYPES = {"UIN": (0, 0xFFFE), "SIN": (-0x7FFF, 0x7FFF)}  # 0xffff and 0x8000 are 
 TIME = "TTQ"
 LAST_QUARTER = 95
 _TIME_OF_DAY = re.compile(r"([0-9]{1,2}):([0-9]{2})")
-RISKS = ("comfort", "regulation")  # structural settings are never in the metadata's write conditions
+RISKS = ("comfort", "regulation")  # a write of another class is not offered
 
 
 def crc(data: bytes) -> int:

@@ -263,7 +263,7 @@ A parameter is written by publishing to `write.topic` a JSON object with the val
 | `level` | the access level the daemon on the bus asks of a client before it lists or sends this write (ebusd's `install`, definitions 4.0.0 and later). Information: the bridge's own `mqtt_level` is what a client deals with. |
 | `values` | the values that may be written, a list, when they are **fewer** than the keys of the field's `value_labels`. The others are only read: a client shows them and does not offer them. Absent: a write takes every value of `value_labels`. |
 | `format` | the form of the value when it is neither a number nor a value list. `time_of_day`: the text `"HH:MM"`, from `"00:00"` to `"23:45"` in steps of 15 minutes, as the state publishes it. The field then has no `min`, `max` or `step`, which are numbers. The state may give a time that cannot be written (`"24:00"`). |
-| `note` | what a person should know before this write, a text per language. A client shows it before it sends the write, whether `confirm_required` or not. Absent: nothing is said. |
+| `note` | what a person should know before this write, a text per language. A client shows it before it sends the write, whether `confirm_required` or not. Absent: nothing is said beyond the `description` of the parameter, which can itself warn of what a write does. |
 | `confirm_required` | an explicit confirmation is required. |
 | `result_topic` | topic the bridge answers on, not retained, when it answers. A bridge that does not answer leaves it out; the payload is that of the bridge's contract. |
 | `switches` | the state of the moment proper to this parameter: a list of `{topic, key}` whose values are booleans, **all** true when the write is accepted now. They come on top of `bridge.write_switches`. |
@@ -566,7 +566,7 @@ which point. A point is a parameter, or a field of a message of several values (
 | `messages[].write.risk`, `.proof` | `write.mqtt_level`, `.risk`, `.proof` | Before 0.5.0, and from 0.5.0 with metadata that carries no write level (definitions before 4.0.0): `regulation` is installer level, `comfort` user level. |
 | `messages[].write.level` (definitions 4.0.0 and later) | `write.mqtt_level`, `write.level` | from 0.5.0, when the document carries write levels: `install` is installer level, a write without a level user level, whatever its risk (the slope, the frost room temperature and the changeover of the modules and room units, on the panel's user level, are `regulation` and `user`). |
 | `messages[].status: "hypothesis"`, `.hypothesis` (definitions 4.0.0 and later) | `experimental` (`id`, `claim`, `compare`) | only with the experimental reads on (bridge 0.5.0, `EXPERIMENTAL_READS`): the parameter is read only, never in a regulation, its meaning not established. Off, the parameter is not described. |
-| `messages[].write.values` (definitions after 4.8.0) | `write.values` | the names only, in the order of their raw values. |
+| `messages[].write.values` (definitions 4.9.0 and later) | `write.values` | the names only, in the order of their raw values. |
 | `fields[].type` `TTQ` of a setting that is written | `write.format: "time_of_day"` | |
 | the comment of the write definition ebusd loaded, where it goes on after `messages[].description` | `write.note` | in the language of the files ebusd loaded, English with the image. |
 | `<circuit>/result` | `write.result_topic` | |

@@ -150,7 +150,7 @@ class WriteConditions:
     # `level` when the document carries write levels (4.0.0 and later), from `risk` "regulation" before
     installer: bool = False
     # the entries of the field's value list that may be written (raw value -> ebusd name), when they are fewer than
-    # those a read may show (definitions after 4.8.0). None: every entry of the field
+    # those a read may show (definitions 4.9.0 and later). None: every entry of the field
     values: dict[str, str] | None = None
 
 
