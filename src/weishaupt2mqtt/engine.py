@@ -766,6 +766,18 @@ class WeishauptEngine:
         self._stale.update(messages)
         self._written[key] += 1
 
+    def _may_follow(self, spec: WriteSpec) -> list[str]:
+        """The settings a write of `spec` may have changed besides it. Those of present devices that answer from its store
+        (`shared_with`). For a choice, also every other setting of the device, and those that share it: a mode or a type
+        can move values of its own accord, and the metadata does not say which (seen: the holiday years after Standby and
+        back, the slope of the heating curve after another circuit type). They are read, nothing is taken for granted."""
+        moved = {spec.key}
+        if spec.values is not None:
+            moved |= {m.key for m in self._messages_by_circuit.get(spec.circuit, ()) if m.kind == "setting"}
+        return [m.key for circuit in self.present_circuits for m in self._messages_by_circuit.get(circuit, ())
+                if m.key != spec.key and (m.key in moved or m.shared_with in moved) and m.kind == "setting"
+                and self._is_setting(m) and not m.experimental and m.key not in self.mismatched]
+
     def _lost_at(self, key: str) -> None:
         """ebusd stopped answering at this one of `unread`. Tried again and again, a read it never answers in time, or
         that makes it stop, would end every pass and keep the rest from being read: given up until the next full one."""
@@ -1626,6 +1638,8 @@ class WeishauptEngine:
             finally:  # also when the command is cut short: the MQTT connection was lost meanwhile
                 if not confirmed:
                     self._read_again(spec.key, spec.key)
+                for other in self._may_follow(spec):
+                    self._read_again(other, other)
             return {
                 **base,
                 "source": spec.source,
