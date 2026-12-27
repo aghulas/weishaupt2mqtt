@@ -333,19 +333,26 @@ taken too. It changes how the circuit is regulated (constant flow, weather-compe
 room temperature): note the value first. A setting named by the name it had before a release
 renamed it (`HolidayStartThird`) is the setting of its name now; the result says `requested_as`.
 
-With definitions after 4.8.0, two more kinds of settings can be written:
+With definitions after 4.8.0, more settings can be written. Which ones, at which level and with which values is what the
+definitions say (`mqtt_level` and `write` of each message in `bridge/metadata`). Two kinds are new:
 
-- **The operating mode of a circuit** (`OperatingMode` of `fs1` and `em2`, user level) and **the hot water loading
-  priority** (`DHWLoadingPriority` of `ka`, installer level) take only the entries the device's panel offers. The
-  others, `BoilerStandby` and `Sliding`, are still shown when the device holds them; asking for one is refused with
-  `not_writable`.
-- **The start time of the legionella protection** (`LegionellaStartTime` of `ka` and `fs1`, installer level) is a time
-  in quarters of an hour, `"00:00"` to `"23:45"`:
+- **A list that is only partly writable**, such as the operating mode of a circuit (`OperatingMode`, user level). It takes
+  only the entries the definitions allow (`write.values`). The others, `BoilerStandby` for example, are still shown when
+  the device holds them; asking for one is refused with `not_writable`.
+- **A time of day**, such as the start of the legionella protection (`LegionellaStartTime`, installer level): quarters of
+  an hour, `"00:00"` to `"23:45"`.
 
 ```bash
 mosquitto_pub -h <broker-address> -q 1 -t weishaupt/fs1/set -m '{"OperatingMode": "HeatingProgram1"}'
 mosquitto_pub -h <broker-address> -q 1 -t weishaupt/ka/installer/set -m '{"LegionellaStartTime": "22:15", "confirm": true}'
 ```
+
+**Before you set a room unit to `Standby`, note the years of its holiday dates** (`HolidayStartYear`, `HolidayEndYear`).
+After Standby and back they are 0. Write them again once the room unit is back in its mode, and check that they are read
+back. This was seen on room units with software 27.26; the day and the month were kept.
+
+A setting that `fs2` shares with `fs1` is written on `fs1`; on `fs2` it is refused with `shared_with`, and `detail` says
+where it is kept.
 
 ### Switch writes on and off
 

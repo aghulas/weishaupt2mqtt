@@ -17,13 +17,21 @@ release. What a published version does differently from the contract is kept in
   - Give ebusd and the bridge the same release: the messages are read again within minutes, without a restart.
   - With the image, which holds both, there is nothing to do.
 - **Ready for settings the next definitions make writable.** Nothing changes with the definitions 4.8.0.
-  - The operating mode of a circuit (`OperatingMode` of `fs1` and `em2`) and the hot water loading priority
-    (`DHWLoadingPriority` of `ka`) take only the entries the device's panel offers (`write.values` in `bridge/metadata`).
-    `BoilerStandby` and `Sliding` are still shown, and can be changed from; asking for one is refused with `not_writable`.
-  - The start time of the legionella protection (`LegionellaStartTime` of `ka` and `fs1`) is written as `"HH:MM"`, on a
-    quarter of an hour, `"00:00"` to `"23:45"`.
-  - `bridge/descriptor`: `write.values` (the entries that may be written, when fewer than those shown) and `write.format`
-    (`time_of_day`).
+  - Which settings, on which circuit, at which level and with which values comes from the definitions alone.
+  - A list may be writable in part (`write.values` in `bridge/metadata`), such as the operating mode of a circuit or the hot
+    water loading priority of the system manager. The other entries (`BoilerStandby`, `Sliding`) are still shown, and can
+    be changed from; asking for one is refused with `not_writable`.
+  - A time of day, such as the start time of the legionella protection, is written as `"HH:MM"`, on a quarter of an hour,
+    `"00:00"` to `"23:45"`.
+  - What to know before a write is passed on when the definitions say it on the write line: `write_note` of the message in
+    `bridge/metadata`, `write.note` in `bridge/descriptor`, `note` in the `confirmation_required` result. The first one:
+    after Standby and back, the years of the holiday dates of a room unit are 0. In English with the image.
+  - `bridge/descriptor`: `write.values` (the entries that may be written, when fewer than those shown), `write.format`
+    (`time_of_day`) and `write.note`.
+- **After a write, what it may have changed besides the setting is read again** in the next reading pass, instead of up to an
+  hour later: the same setting of a room unit that shares it (`shared_with`), and, after a write of a value list, the other
+  settings of the device. A room unit clears its holiday years in Standby, and sets the slope of the heating curve when
+  the type of the circuit is changed. This also applies with the definitions 4.8.0.
 - A setting is held to the settings linked to it also when the bridge may only read those. Before, such a bound was not
   applied. It matters with your own ebusd that is not granted the level `install`: a flow temperature setpoint of `em2`
   (writable with the next definitions) could go beyond the flow limits. With any definitions, the normal room temperature

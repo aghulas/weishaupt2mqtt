@@ -1086,15 +1086,14 @@ A name that is not an entry is refused as `invalid_payload`, a number that is no
 `out_of_range`.
 
 Some settings can show more entries than may be written (after 0.6.9, with definitions after 4.8.0): the operating
-mode of a circuit (`fs1/OperatingMode`, `em2/OperatingMode`) reads `BoilerStandby`, which the device's panel does not
-offer, and `ka/DHWLoadingPriority` reads `Sliding`. `write.values` of the message in `bridge/metadata` then lists the
+mode of a circuit, for example, reads `BoilerStandby`, which cannot be asked for. `write.values` of the message in `bridge/metadata` then lists the
 entries that may be written; without it, all of them may. A request for one of the others, by name or raw value, is
 refused as `not_writable` before any bus traffic, and `detail` names those that may be written. `<circuit>/state`,
 `current` and `before` still give it when the device holds it, and the setting can be changed to an entry that may
 be written.
 
-A setting that is a time of day (field type `TTQ`: `LegionellaStartTime` of `ka` and `fs1`, after 0.6.9, with
-definitions after 4.8.0) takes the text `<circuit>/state` publishes, `"HH:MM"`, from `"00:00"` to `"23:45"` in steps
+A setting that is a time of day (field type `TTQ`, such as `LegionellaStartTime`; after 0.6.9, with definitions after
+4.8.0) takes the text `<circuit>/state` publishes, `"HH:MM"`, from `"00:00"` to `"23:45"` in steps
 of 15 minutes: `{"LegionellaStartTime": "22:15", "confirm": true}` on `ka/installer/set`. An hour of one digit is taken
 too. Refused before any bus traffic: anything else than such a text (a number, `null`, `""`, `"-:-"`, seconds) as
 `invalid_payload`, a time on no quarter of an hour (`"22:10"`) as `invalid_step`, never rounded, and `"24:00"` as
@@ -1103,6 +1102,22 @@ time.
 
 A setting whose write line in ebusd is not exactly what the metadata says (other entries, another type) is read only:
 `mqtt_level` in `bridge/metadata` is `readonly`.
+
+**`write_note`** (after 0.6.9) of a message in `bridge/metadata` is what a person should know before writing the setting, by
+language: `{"en": "after Standby and back the years of the holiday dates are 0"}` on `OperatingMode` of a room unit, with
+definitions after 4.8.0. The bridge takes it from the write line ebusd loaded, where the definitions say it: it is in the
+language of those files, English with the image, and absent when there is nothing to say, when the setting is not writable,
+or when ebusd and the metadata describe the setting differently. **A client shows it before it sends the write.** The
+operating mode is at the user level, so the bridge asks for no confirmation. It is also `note` of the
+`confirmation_required` result, and `write.note` in `bridge/descriptor`.
+
+To keep the holiday dates of a room unit over Standby, a client reads `HolidayStartYear` and `HolidayEndYear` before, and
+writes them again after the unit has left Standby. The bridge does not do it by itself.
+
+**What a write changes besides its setting** (after 0.6.9). After a write that was sent, the bridge reads again from the
+device, in the next reading pass, the same setting of a present device that shares it (`shared_with`) and, when the setting
+is a value list, every other setting of the device. `<circuit>/state` follows then, not at once with the result. Nothing
+is copied: what is published is what the device answered.
 
 `NaN`, `Infinity` and `-Infinity` (some JSON parsers take them), and a whole number too large for
 a float, are no value of any setting: they are refused as `out_of_range` before anything is sent.
@@ -1130,7 +1145,8 @@ cascade and legionella parameters) **with**
 - If `installer_writes_enabled` is `false`, nothing is sent (`status: "refused",
   reason: "installer_writes_disabled"`).
 - If `"confirm": true` is omitted, nothing is sent and `result` returns
-  `"status": "confirmation_required"` along with `current`, `requested`, `min`, `max`, and `unit`;
+  `"status": "confirmation_required"` along with `current`, `requested`, `min`, `max`, and `unit`, and `note` when the
+  setting has a `write_note` (after 0.6.9);
   for a setting with a value list, `values` (the names of the entries that may be written, in the order of
   their raw values) instead of `min` and `max`; for a time of day, `min` `"00:00"` and `max` `"23:45"`.
 - Sending an *End user level* setting on `/installer/set` is refused
