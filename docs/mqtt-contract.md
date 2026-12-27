@@ -86,6 +86,17 @@ It holds in whatever order the retained topics arrive: a client that connects ag
 and `bridge/state`. A state may lack a message the bridge has not received since it started: it is treated like one of an
 earlier run.
 
+**Whether the bridge is there.** `online` is retained. A broker that is killed sends no last will, and one that keeps its
+messages on disk then gives an old `online` again, also when the bridge never comes back. The bridge is there when any
+message of it other than `offline` arrives unretained: what the broker kept arrives retained. One such message is enough
+until the client loses its own connection, since the broker that passed it on also sends the last will of the bridge. A
+client that has none yet can ask: a JSON object on `bridge/config/set` with only a `correlation_id` (QoS 0, unretained)
+is answered on `bridge/result` with `status: "ok"`, an empty `changed` and the same `correlation_id`, then with
+`bridge/info`. It changes nothing, reads nothing from ebusd or the bus and counts for no write limit. Every version from
+0.1.5 answers it. The bridge handles its commands one after another, so the answer can take a minute or more: ask again
+rather than conclude at once. This does not hold behind a broker linked to another one, which can pass on what it kept as
+if it were new.
+
 A loss of the bus is seen at the next question to ebusd about its state (once a minute with the
 default intervals), and ebusd itself takes some time to give its signal up.
 
@@ -464,6 +475,7 @@ Accepted keys (one or more per payload, optional `correlation_id`):
   when ebusd has no write definition of the broadcast (`not_writable`), or when the connection to
   ebusd was not free within 2 s of second `00` (`clock_late`: a late broadcast would set the
   installation behind, so it is given up).
+- none of them: answered `ok`, nothing done (see "Whether the bridge is there" under `bridge/state`).
 - `refresh` (`"<circuit>/<message>"` or `["<circuit>/<message>", ...]`): forces an on-demand
   `read -f` of the listed message(s) and republishes `<circuit>/state`. From 0.6.9 a slot of a weekly
   program republishes `<circuit>/program/<program_id>`, and an entry of the fault memory

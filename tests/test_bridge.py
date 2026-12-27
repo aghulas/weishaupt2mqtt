@@ -489,6 +489,22 @@ class TestWeishaupt2Mqtt(unittest.IsolatedAsyncioTestCase):
         _, _, engine, _ = await self._make_bridge(writes_enabled=True)
         self.assertTrue(engine.guard.writes_enabled)
 
+    async def test_a_command_that_names_nothing_is_a_question_whether_the_bridge_is_there(self) -> None:
+        """Answered, unretained, by every version: a client tells by it a living bridge from an `online` the broker kept.
+        It changes nothing, counts for nothing and asks ebusd nothing."""
+        for enabled in (True, False):
+            _, pub, engine, bridge = await self._make_bridge(writes_enabled=enabled, installer_writes_enabled=enabled)
+            await bridge.publish_startup()
+            pub.messages.clear()
+            engine.client = None  # type: ignore[assignment]  # any request to ebusd would fail
+            await bridge.handle_message("weishaupt/bridge/config/set", json.dumps({"correlation_id": "q1"}))
+            self.assertEqual([(topic, retain) for topic, _, retain in pub.messages],
+                             [("weishaupt/bridge/result", False), ("weishaupt/bridge/info", True)])
+            result, info = pub.last("weishaupt/bridge/result"), pub.last("weishaupt/bridge/info")
+            self.assertEqual((result["correlation_id"], result["status"], result["changed"]), ("q1", "ok", {}))
+            self.assertEqual((info["writes"]["enabled"], info["writes"]["installer_enabled"]), (enabled, enabled))
+            self.assertEqual(info["writes"]["used_last_hour"], 0)
+
     async def test_retained_command_is_not_carried_out(self) -> None:
         """Up to 0.4.0 a retained `{"writes_enabled": true}` on `bridge/config/set` turned writes on at each start."""
         fake, pub, engine, bridge = await self._make_bridge(writes_enabled=False, installer_writes_enabled=False)

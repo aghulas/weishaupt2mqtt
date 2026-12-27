@@ -12,6 +12,8 @@ release. What a published version does differently from the contract is kept in
   before.
 - After a restart of the broker the bridge always connects again. Rarely, it stayed away until the next value changed,
   because its reading loop went on although it had been told to stop.
+- Contract only: how a client tells a living bridge from an `online` that a broker killed and started again had kept
+  (`bridge/state`, "Whether the bridge is there"). The bridge itself is unchanged.
 
 ## 0.6.9 (2026-12-26)
 
