@@ -21,7 +21,7 @@ from test_descriptor import SCHEMA_FILE, level_problems
 from test_oil_boiler import _no_pause
 from weishaupt2mqtt.bridge import MqttBridge
 from weishaupt2mqtt.config import Config
-from weishaupt2mqtt.ebusd import Definition, EbusdError, parse_definitions
+from weishaupt2mqtt.ebusd import Definition, EbusdConnectionError, EbusdError, parse_definitions
 from weishaupt2mqtt.engine import WeishauptEngine
 from weishaupt2mqtt.guard import MIN_INTERVAL
 from weishaupt2mqtt.model import Model
@@ -341,6 +341,13 @@ class TimeOfDay(Shapes):
         await self.refused("ka/LegionellaStartTime", "22:15", "installer_writes_disabled")
         self.assertEqual(self.bus.writes, [])
 
+    async def test_a_write_whose_answer_is_lost_is_an_error_that_counts(self) -> None:
+        await self.start()
+        with mock.patch.object(self.bus, "write_register", side_effect=EbusdConnectionError("no answer from ebusd: cut")):
+            result = await self.send("fs1/LegionellaStartTime", "22:15")
+        self.assertEqual((result["status"], result["reason"], result["requested"]), ("error", "unavailable", "22:15"))
+        self.assertEqual(self.engine.guard.used_last_hour, 1)  # the device may have taken it
+
     async def test_the_guards_hold(self) -> None:
         await self.start(max_writes_per_hour=2)
         key = "ka/LegionellaStartTime"
@@ -417,7 +424,7 @@ class BoundsOfSettingsOnlyRead(Shapes):
 
     async def test_without_their_value_nothing_is_written(self) -> None:
         await self.start()
-        for answer in ("-", "", "nan", EbusdError("ERR: read timeout")):
+        for answer in ("-", "", "nan", EbusdError("ERR: read timeout"), EbusdConnectionError("no answer from ebusd: cut")):
             self.bus.answers["em2/SupplyMaxTemp"] = answer
             result = await self.send(NORMAL, 55)
             self.assertEqual((result["status"], result["reason"]), ("refused", "linked_unknown"), answer)
