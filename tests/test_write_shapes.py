@@ -14,8 +14,10 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import jsonschema
 from test_bridge import FakeEbusdClient, FakePublisher
 from test_definitions_4_8 import RAW_48
+from test_descriptor import SCHEMA_FILE, level_problems
 from test_oil_boiler import _no_pause
 from weishaupt2mqtt.bridge import MqttBridge
 from weishaupt2mqtt.config import Config
@@ -373,3 +375,38 @@ class TimeOfDay(Shapes):
 
             specs, _, _ = write_specs(Model.from_dict(metadata(change)), loaded())
             self.assertNotIn(key, specs, name)
+
+
+class Descriptor(Shapes):
+    async def parameters(self, **start: Any) -> dict[str, Any]:
+        await self.start(**start)
+        document = self.pub.last("weishaupt/bridge/descriptor")
+        jsonschema.validate(document, json.loads(SCHEMA_FILE.read_text(encoding="utf-8")))
+        problems = level_problems(document)
+        self.assertEqual([p for level in (1, 2) for p in problems[level] if "LegionellaStartTime" in p], [])
+        return document["parameters"]
+
+    async def test_a_part_of_a_list_is_given_beside_every_label(self) -> None:
+        parameters = await self.parameters()
+        for key, values in (("ka/DHWLoadingPriority", ["Priority", "Parallel"]), ("fs1/OperatingMode", list(MODES.values())),
+                            ("em2/OperatingMode", list(MODES.values()))):
+            self.assertEqual((parameters[key]["write_state"], parameters[key]["write"]["values"]), ("open", values))
+            self.assertEqual(list(parameters[key]["fields"][0]["value_labels"]),
+                             list(RAW_48["messages"][key]["fields"][0]["values"].values()))
+            self.assertNotIn("format", parameters[key]["write"])
+
+    async def test_a_time_has_a_format_and_no_numeric_bounds(self) -> None:
+        parameters = await self.parameters()
+        for key in TIMES:
+            self.assertEqual((parameters[key]["write_state"], parameters[key]["write"]["format"]), ("open", "time_of_day"))
+            self.assertNotIn("values", parameters[key]["write"])
+            self.assertEqual(parameters[key]["fields"], [{"name": "value", "type": "TTQ"}])
+
+    async def test_no_other_write_carries_them(self) -> None:
+        def change(messages: dict[str, Any]) -> None:
+            messages["ka/DHWLoadingPriority"]["write"].pop("values")
+
+        parameters = await self.parameters(change=change)
+        carrying = {key for key, p in parameters.items() if {"values", "format"} & set(p.get("write", {}))}
+        self.assertEqual(carrying, set(WRITES) - {"ka/DHWLoadingPriority"})
+        self.assertEqual(parameters["ka/DHWLoadingPriority"]["write_state"], "closed_here")

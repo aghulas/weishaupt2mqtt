@@ -1051,6 +1051,25 @@ later; with 2.x it is a number, 0 to 3). The raw value of an entry, a whole numb
 A name that is not an entry is refused as `invalid_payload`, a number that is none as
 `out_of_range`.
 
+Some settings can show more entries than may be written (after 0.6.9, with definitions after 4.8.0): the operating
+mode of a circuit (`fs1/OperatingMode`, `em2/OperatingMode`) reads `BoilerStandby`, which the device's panel does not
+offer, and `ka/DHWLoadingPriority` reads `Sliding`. `write.values` of the message in `bridge/metadata` then lists the
+entries that may be written; without it, all of them may. A request for one of the others, by name or raw value, is
+refused as `not_writable` before any bus traffic, and `detail` names those that may be written. `<circuit>/state`,
+`current` and `before` still give it when the device holds it, and the setting can be changed to an entry that may
+be written.
+
+A setting that is a time of day (field type `TTQ`: `LegionellaStartTime` of `ka` and `fs1`, after 0.6.9, with
+definitions after 4.8.0) takes the text `<circuit>/state` publishes, `"HH:MM"`, from `"00:00"` to `"23:45"` in steps
+of 15 minutes: `{"LegionellaStartTime": "22:15", "confirm": true}` on `ka/installer/set`. An hour of one digit is taken
+too. Refused before any bus traffic: anything else than such a text (a number, `null`, `""`, `"-:-"`, seconds) as
+`invalid_payload`, a time on no quarter of an hour (`"22:10"`) as `invalid_step`, never rounded, and `"24:00"` as
+`out_of_range`. A device that holds 24:00 shows `"24:00"`, and can be given another time. There is no way to clear the
+time.
+
+A setting whose write line in ebusd is not exactly what the metadata says (other entries, another type) is read only:
+`mqtt_level` in `bridge/metadata` is `readonly`.
+
 `NaN`, `Infinity` and `-Infinity` (some JSON parsers take them), and a whole number too large for
 a float, are no value of any setting: they are refused as `out_of_range` before anything is sent.
 `requested` (and `item` in `not_refreshed`) gives `NaN` and `Infinity` back as text (`"NaN"`), so
@@ -1078,8 +1097,8 @@ cascade and legionella parameters) **with**
   reason: "installer_writes_disabled"`).
 - If `"confirm": true` is omitted, nothing is sent and `result` returns
   `"status": "confirmation_required"` along with `current`, `requested`, `min`, `max`, and `unit`;
-  for a setting with a value list, `values` (the names of its entries, in the order of their raw
-  values) instead of `min` and `max`.
+  for a setting with a value list, `values` (the names of the entries that may be written, in the order of
+  their raw values) instead of `min` and `max`; for a time of day, `min` `"00:00"` and `max` `"23:45"`.
 - Sending an *End user level* setting on `/installer/set` is refused
   (`status: "refused", reason: "wrong_level_topic"`).
 - Boiler automat parameters (`bc1` to `bc5`, `ob`, `ga12`, `ga315`, `ga306`, `ga216`, and the automats at places 2 to 5 of

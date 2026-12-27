@@ -333,6 +333,20 @@ taken too. It changes how the circuit is regulated (constant flow, weather-compe
 room temperature): note the value first. A setting named by the name it had before a release
 renamed it (`HolidayStartThird`) is the setting of its name now; the result says `requested_as`.
 
+With definitions after 4.8.0, two more kinds of settings can be written:
+
+- **The operating mode of a circuit** (`OperatingMode` of `fs1` and `em2`, user level) and **the hot water loading
+  priority** (`DHWLoadingPriority` of `ka`, installer level) take only the entries the device's panel offers. The
+  others, `BoilerStandby` and `Sliding`, are still shown when the device holds them; asking for one is refused with
+  `not_writable`.
+- **The start time of the legionella protection** (`LegionellaStartTime` of `ka` and `fs1`, installer level) is a time
+  in quarters of an hour, `"00:00"` to `"23:45"`:
+
+```bash
+mosquitto_pub -h <broker-address> -q 1 -t weishaupt/fs1/set -m '{"OperatingMode": "HeatingProgram1"}'
+mosquitto_pub -h <broker-address> -q 1 -t weishaupt/ka/installer/set -m '{"LegionellaStartTime": "22:15", "confirm": true}'
+```
+
 ### Switch writes on and off
 
 ```bash
@@ -393,7 +407,7 @@ minimum at or below maximum); writes; reads back from the device. The result, on
 |---|---|
 | `ok` | written, and read back with the requested value |
 | `unchanged` | the device already held the value; nothing sent |
-| `confirmation_required` | installer-level setting without `"confirm": true`; nothing sent; the answer carries `current`, `min`, `max`, `unit` |
+| `confirmation_required` | installer-level setting without `"confirm": true`; nothing sent; the answer carries `current`, `min`, `max`, `unit` (`values` instead of `min` and `max` for a value list) |
 | `refused` | blocked before any write; `reason` and `detail` say why |
 | `not_taken` | sent and acknowledged, but the read-back shows another value |
 | `error` | ebusd or the bus failed |
@@ -403,7 +417,7 @@ Refusals you will meet: `writes_disabled`, `installer_writes_disabled`,
 user-level setting sent to `/installer/set`), `out_of_range`, `invalid_step`, `linked_bound`,
 `rate_limit`, `register_interval`, `read_only` (also the answer for a name the bridge does not
 know, and for any setting while the device was not found), `shared_with` (the value is kept by
-another device: write it there), `invalid_payload`.
+another device: write it there), `not_writable` (a value that is only read), `invalid_payload`.
 
 Results and the journal are **not retained**: a subscriber that connects later does not see them.
 Publish commands unretained (no `-r` with `mosquitto_pub`): from 0.4.1 a command the broker keeps

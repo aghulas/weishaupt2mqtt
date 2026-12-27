@@ -390,7 +390,7 @@
         },
         "factory_source": { "type": "string" },
         "value_labels": {
-          "description": "Value list: { \"<value>\": { \"<lang>\": \"<label>\" } }. The keys are the values as the bridge publishes them in the state (a code or a name; \"true\" and \"false\" for a JSON boolean); a write takes the same values.",
+          "description": "Value list: { \"<value>\": { \"<lang>\": \"<label>\" } }. The keys are the values as the bridge publishes them in the state (a code or a name; \"true\" and \"false\" for a JSON boolean); a write takes the same values, or those of write.values when it is there.",
           "type": "object",
           "additionalProperties": { "$ref": "#/$defs/localized" }
         }
@@ -409,6 +409,18 @@
           "description": "What the write touches. Distinct from mqtt_level.",
           "type": "string",
           "enum": ["comfort", "regulation"]
+        },
+        "values": {
+          "description": "The values that may be written, when they are fewer than the keys of the field's value_labels: the others are only read. Absent: a write takes every value of value_labels.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" },
+          "uniqueItems": true
+        },
+        "format": {
+          "description": "Form of the value, when it is neither a number nor a value list. time_of_day: the text \"HH:MM\", 00:00 to 23:45 in steps of 15 minutes; the state publishes the same form.",
+          "type": "string",
+          "enum": ["time_of_day"]
         },
         "confirm_required": { "type": "boolean" },
         "result_topic": {

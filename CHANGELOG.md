@@ -6,6 +6,14 @@ release. What a published version does differently from the contract is kept in
 
 ## Unreleased
 
+- **Ready for settings the next definitions make writable.** Nothing changes with the definitions 4.8.0.
+  - The operating mode of a circuit (`OperatingMode` of `fs1` and `em2`) and the hot water loading priority
+    (`DHWLoadingPriority` of `ka`) take only the entries the device's panel offers (`write.values` in `bridge/metadata`).
+    `BoilerStandby` and `Sliding` are still shown, and can be changed from; asking for one is refused with `not_writable`.
+  - The start time of the legionella protection (`LegionellaStartTime` of `ka` and `fs1`) is written as `"HH:MM"`, on a
+    quarter of an hour, `"00:00"` to `"23:45"`.
+  - `bridge/descriptor`: `write.values` (the entries that may be written, when fewer than those shown) and `write.format`
+    (`time_of_day`).
 - An answer of ebusd cut short, because ebusd closed the connection, is no longer taken as an answer, whatever was asked.
   Only a read refused it before. A device that stopped sending could then be named silent too late, by as long as ebusd
   had been away. A write whose answer is lost is reported as failed (`unavailable`), and counts for the write limits as

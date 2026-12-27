@@ -194,7 +194,7 @@ def level_problems(document: dict[str, Any]) -> dict[int, list[str]]:
             if field.get("kind", parameter["kind"]) == "live" and numeric and field.get("unit") is None \
                     and "unit" in field:
                 out[2].append(f"{key}: no unit on the measured value {field['name']}")  # null: unit unknown
-            if setting and state == "open" and numeric and not {"min", "max", "step"} <= set(field):
+            if setting and state == "open" and numeric and "format" not in (write or {}) and not {"min", "max", "step"} <= set(field):
                 out[2].append(f"{key}: no bounds on a setting the bridge writes")
         # a setting: a parameter of that kind, or one that has a field of that kind (the limits a module reports)
         settings = [f for f in parameter["fields"] if f.get("kind", parameter["kind"]) == "setting"]

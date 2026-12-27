@@ -45,13 +45,14 @@ from .config import Config
 from .guard import MIN_INTERVAL
 from .model import Device, Field, Group, Message, Model, single_setting
 from .programs import SLOTS, Program
-from .writes import RISKS, TYPES, WriteSpec, linked
+from .writes import RISKS, TIME, TYPES, WriteSpec, linked
 
 SCHEMA = 1
 BRIDGE_NAME = "weishaupt2mqtt"
 TOPIC = "bridge/descriptor"
 PROGRAM_FORMAT = "weekly_intervals"
 PROGRAM_STEP_MINUTES = 15
+TIME_FORMAT = "time_of_day"
 # The reading class of a message (`poll` in the metadata) and the interval of the configuration it is read at.
 INTERVALS = {"passive": "poll_passive_interval", "cyclic": "poll_cyclic_interval", "on_demand": "poll_program_interval"}
 PASSIVE_MAX_AGE = 3600  # the age up to which the reading loop takes what ebusd heard (`WeishauptEngine.poll_messages`)
@@ -461,7 +462,7 @@ def _field(message: Message, fld: Field, spec: WriteSpec | None, single: bool,
     minimum: float | None
     maximum: float | None
     step: float | None
-    if spec is not None and single and spec.values is None:
+    if spec is not None and single and spec.values is None and not spec.is_time:
         minimum, maximum, step = spec.minimum, spec.maximum, spec.step  # what the bridge enforces
     else:
         minimum, maximum, step = fld.minimum, fld.maximum, fld.step
@@ -484,8 +485,8 @@ def _write(message: Message, spec: WriteSpec | None, specs: dict[str, WriteSpec]
     it is held to. It is there for a setting the running bridge refuses all the same (`write_state` says so): the
     topic and the level are those the write would take. None for a message without write conditions, or of a kind
     this version does not write as a setting."""
-    conditions = message.write
-    if conditions is None or single_setting(message) is None or message.shared_with:
+    conditions, setting = message.write, single_setting(message)
+    if conditions is None or setting is None or message.shared_with:
         return None
     installer = conditions.installer  # the write line's ebusd level "install" (4.0.0), the risk class before
     out: dict[str, Any] = {
@@ -497,6 +498,10 @@ def _write(message: Message, spec: WriteSpec | None, specs: dict[str, WriteSpec]
         out["risk"] = conditions.risk
     if conditions.level:
         out["level"] = conditions.level
+    if conditions.values and conditions.values != setting.values:  # fewer entries than the state may show
+        out["values"] = [conditions.values[raw] for raw in sorted(conditions.values, key=int)]
+    if setting.type == TIME:
+        out["format"] = TIME_FORMAT
     out["confirm_required"] = installer
     out["result_topic"] = f"{base}/{message.circuit}/result"
     if conditions.proof:
