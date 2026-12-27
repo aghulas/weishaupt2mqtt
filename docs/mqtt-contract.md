@@ -45,6 +45,10 @@ supervision tools — operates the heating installation exclusively through this
 | `weishaupt/<circuit>/result` | pub | no | Outcome of any `/set`, `/program/.../set`, or `/installer/set` command |
 
 QoS 1 is recommended for all command (`/set`) and result (`/result`, `/journal`) topics.
+One exception: a client that waits for the result of a command, and tells it as failed when none comes,
+should send the command with QoS 0, and only while it is connected. With QoS 1 an MQTT library can keep a
+command the broker has not acknowledged and send it after a reconnection: a write already told as failed
+then reaches the bridge late.
 
 Commands (`sub` above) are published **unretained**. A command the broker delivers as retained,
 kept from before the bridge's connection, is not carried out: the bridge logs a warning and
