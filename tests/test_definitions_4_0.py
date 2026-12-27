@@ -185,7 +185,7 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
     # ---- the document --------------------------------------------------------------------------------------
 
     def test_accepted_and_counted(self) -> None:
-        self.assertEqual(ACCEPTED_DEFINITIONS, ((0, 6), (5, 0)))
+        self.assertEqual(ACCEPTED_DEFINITIONS, ((0, 6), (6, 0)))
         self.assertTrue(accepts(self.raw["definitions"]["version"]))
         model = Model.from_dict(self.raw)
         self.assertTrue(model.write_levels)
@@ -221,9 +221,9 @@ class Definitions40Case(unittest.IsolatedAsyncioTestCase):
 
     def test_pre_releases_are_accepted(self) -> None:
         """A pre-release of the definitions (`4.0.0-rc.1`, the add-on's option definitions_preview) is read as its
-        release; one of the next major is not."""
+        release; one of a major the bridge does not know is not."""
         self.assertTrue(accepts("4.0.0-rc.1") and accepts("4.1.0-rc.2"))
-        self.assertFalse(accepts("5.0.0-rc.1"))
+        self.assertFalse(accepts("6.0.0-rc.1"))
         raw = json.loads(json.dumps(self.raw))
         raw["definitions"]["version"] = "4.0.0-rc.1"
         self.assertEqual(Model.from_dict(raw).version, "4.0.0-rc.1")

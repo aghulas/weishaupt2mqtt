@@ -41,7 +41,9 @@ METADATA_FILE = Path(__file__).parent / "metadata.json"
 # panel's installer level, `level` "NOT_YET_CONFIRMED" on every line of a hypothesis, see `HYPOTHESIS_LEVEL`), moves
 # the holiday dates and level to comfort and the manager's hot-water setpoint to regulation, and ships the
 # hypotheses on the stable release. Schema 1 still: the keys are new, nothing is renamed.
-ACCEPTED_DEFINITIONS = (0, 6), (5, 0)  # first version accepted, first version no longer accepted
+# 5.0 renames fields (`renamed_from`) and gives `HcMode` one more, in the middle: what ebusd reads is compared with the
+# metadata (`comparison`), and a message whose values would be taken for others is not read.
+ACCEPTED_DEFINITIONS = (0, 6), (6, 0)  # first version accepted, first version no longer accepted
 # A broadcast message that the definitions decode as a message of a device on an installation where that device is
 # there: ebusd then fills the device's message and leaves the broadcast one empty. Not a rename (`renamed_from`
 # cannot say it: the broadcast message is still the one of a boiler without a system manager), so it is held here.

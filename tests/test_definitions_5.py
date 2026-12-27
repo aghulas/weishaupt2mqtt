@@ -33,7 +33,7 @@ from weishaupt2mqtt.bridge import MqttBridge
 from weishaupt2mqtt.config import Config
 from weishaupt2mqtt.ebusd import Definition, EbusdConnectionError, EbusdNotFound, FieldDefinition, parse_definitions
 from weishaupt2mqtt.engine import WeishauptEngine
-from weishaupt2mqtt.model import Model
+from weishaupt2mqtt.model import Model, accepts
 
 WTC_A_STATUS = ("ga12/Status", "ga315/Status")
 ACTIONS = {"3": "CirculationOff", "4": "CirculationOn", "5": "HeatingOff", "6": "HeatingOn"}
@@ -141,6 +141,10 @@ class Case(unittest.IsolatedAsyncioTestCase):
 
 
 class OneRelease(Case):
+    def test_versions(self) -> None:
+        self.assertEqual([accepts(v) for v in ("4.9.0", "5.0.0-rc.1", "5.0.0", "5.12.3", "6.0.0-rc.1", "6.0.0")],
+                         [True, True, True, True, False, False])
+
     async def test_no_release_differs_from_itself(self) -> None:
         for raw in (RAW_48, RAW_5, definitions_5(shown=True)):
             for files in (REFERENCE, CASCADE, WTC_A, WTC_A_12, EARLY_WTC_A, OIL):
