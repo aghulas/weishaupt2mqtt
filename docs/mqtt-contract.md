@@ -939,7 +939,8 @@ Not released yet: this is what is planned, and what the bridge is ready for. The
 | `HcMode` of `em1`…`em8` | no such field | `dhwsettemp` (°C), before `opmode`, published when the metadata does not hide it |
 
 `HcMode` has a field more in the middle. While ebusd and the metadata are on either side of 5.0.0, it is in
-`mismatched_messages` and not read. The renamed fields are read either way.
+`mismatched_messages` and not read. The renamed fields are read either way, under the names of the metadata; where an
+ebusd of 4.x gives a number, the name the list of the metadata has for it is published (`on`, not `1`).
 
 ### `weishaupt/<circuit>/program/<program_id>` (retained)
 

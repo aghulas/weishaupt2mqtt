@@ -6,7 +6,8 @@ release. What a published version does differently from the contract is kept in
 
 ## Unreleased
 
-- **Ready for the definitions 5.0.0.** The bridge accepts the definitions up to, not including, 6.0.0.
+- **Ready for the definitions 5.0.0.** The bridge accepts the definitions up to, not including, 6.0.0. A field they
+  rename and give a list of values is published with the names of the list, also while ebusd still gives the number.
 - **A message ebusd reads with other fields than the metadata is left out and named, instead of being read shifted.** This
   is for an ebusd and a bridge on different releases of the definitions. In 5.0.0 `HcMode` of the heating modules gets a
   field in the middle: with only one of the two updated, its later values would have been taken for others.

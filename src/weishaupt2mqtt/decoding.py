@@ -35,6 +35,10 @@ def parse_scalar(field: Field, raw_text: str) -> Any:
     if not text or text == "-":
         return None
     if field.values is not None:
+        # a field that got its list when it was renamed: an ebusd of the release before gives the number. Only there, as
+        # a list may name a value by a number that is the key of another
+        if field.renamed_from is not None and text not in field.values.values():
+            return field.values.get(text, text)
         return text
     try:
         num = float(text)

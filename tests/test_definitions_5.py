@@ -31,9 +31,10 @@ from test_oil_boiler import REFERENCE, _no_pause
 from weishaupt2mqtt import comparison
 from weishaupt2mqtt.bridge import MqttBridge
 from weishaupt2mqtt.config import Config
+from weishaupt2mqtt.decoding import parse_scalar
 from weishaupt2mqtt.ebusd import Definition, EbusdConnectionError, EbusdNotFound, FieldDefinition, parse_definitions
 from weishaupt2mqtt.engine import WeishauptEngine
-from weishaupt2mqtt.model import Model, accepts
+from weishaupt2mqtt.model import Field, Model, accepts
 
 WTC_A_STATUS = ("ga12/Status", "ga315/Status")
 ACTIONS = {"3": "CirculationOff", "4": "CirculationOn", "5": "HeatingOff", "6": "HeatingOn"}
@@ -225,6 +226,35 @@ class TwoReleases(Case):
                 pub, engine, _ = await self._start(metadata, Ebusd(ebusd, files))
                 self.assertEqual(set(engine.mismatched), {"em1/HcMode"})
                 self.assertEqual(pub.last(f"{BASE}/{circuit}/state")["Status"][name], "on")
+
+    async def test_a_renamed_field_has_the_names_of_its_list(self) -> None:
+        """An ebusd before 5.0.0 gives the number of a field that had no list yet."""
+        metadata = definitions_5(shown=True)
+        for message in metadata["messages"].values():
+            for fld in message["fields"]:
+                if fld["name"] in ("action", "error"):
+                    fld["skip"] = False
+        for ebusd, action, error in ((RAW_48, "6", "1"), (metadata, "HeatingOn", "on")):
+            with self.subTest(ebusd["definitions"]["version"]):
+                bus = Ebusd(ebusd, WTC_A_12)
+                for key, new, value in (("fs1/PowerDemand", "action", action), ("ga12/Status", "error", error)):
+                    at = [f["name"] for f in metadata["messages"][key]["fields"]].index(new)
+                    held = list(bus.recorded[key])
+                    held[at] = value
+                    bus.recorded[key] = tuple(held)
+                pub, _, _ = await self._start(metadata, bus)
+                self.assertEqual(pub.last(f"{BASE}/fs1/state")["PowerDemand"]["action"], "HeatingOn")
+                self.assertEqual(pub.last(f"{BASE}/ga12/state")["Status"]["error"], "on")
+
+    def test_which_numbers_are_named(self) -> None:
+        def field(values: dict[str, str], renamed_from: str | None = "ukn2") -> Field:
+            return Field("action", "UCH", 0, "live", values=values, renamed_from=renamed_from)
+
+        self.assertEqual([parse_scalar(field(ACTIONS), text) for text in ("3", "HeatingOn", "2", "-", "")],
+                         ["CirculationOff", "HeatingOn", "2", None, None])
+        self.assertEqual(parse_scalar(field(ACTIONS, None), "3"), "3")
+        # a name that is a number is the name, not the key of another
+        self.assertEqual(parse_scalar(field({"1": "2", "2": "4"}), "2"), "2")
 
     async def test_back_once_both_are_of_one_release(self) -> None:
         bus = Ebusd(RAW_48, REFERENCE)
