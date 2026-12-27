@@ -73,6 +73,10 @@ class EbusdNotLoaded(EbusdNotFound):
     (told by the engine, which asks ebusd what it holds)."""
 
 
+class EbusdOtherFields(EbusdError):
+    """ebusd has other fields for the message than the metadata: its values are not read (told by the engine, `comparison`)."""
+
+
 class EbusdInvalidArgument(EbusdError):
     """ebusd refused the arguments (for `write -h`: a definition matched, of another circuit)."""
 

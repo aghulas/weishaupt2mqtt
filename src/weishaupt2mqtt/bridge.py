@@ -44,6 +44,7 @@ class MqttBridge:
         self._metadata: str | None = None  # last `bridge/metadata` published (the index of the parts)
         self._parts: dict[str, str] = {}  # the parts `bridge/metadata/<circuit>/<n>` published on this connection
         self._cleared: set[tuple[str, str]] = set()  # weekly programs cleared (`_clear_module_programs`)
+        self._mismatched: set[str] = set()  # messages left out of the metadata published (`_publish_mismatched`)
         self._stated: set[str] = set()  # circuits whose `<circuit>/state` was published on this connection
         # `<circuit>/state` retained by the broker from an earlier run, while this connection has not published it
         self._retained: dict[str, dict[str, Any]] = {}
@@ -69,6 +70,7 @@ class MqttBridge:
         self._stated = set()
         self._retained = {}
         self._cleared = set()
+        self._mismatched = set(self.engine.mismatched)
         # the states of an earlier connection of this run (none at the start of the bridge), before `online` as in
         # `publish_health`
         await self._judge_states()
@@ -80,9 +82,9 @@ class MqttBridge:
         await self._publish_read()
 
     async def _clear_module_programs(self) -> None:
-        """Clear the retained weekly programs of a room unit where a heating module answers now, also those of an earlier
-        run: once per connection, and again when a room unit was back meanwhile."""
-        gone = set(self.engine.programs_of_modules())
+        """Clear the retained weekly programs of a room unit where a heating module answers now, and those ebusd has with
+        other fields, also those of an earlier run: once per connection, and again when a program was back meanwhile."""
+        gone = {*self.engine.programs_of_modules(), *self.engine.programs_left_out()}
         for circuit, program_id in sorted(gone - self._cleared):
             await self.pub.publish(self.topic(f"{circuit}/program/{program_id}"), "", retain=True, qos=1)
         self._cleared = gone
@@ -240,9 +242,22 @@ class MqttBridge:
             await self.publish_metadata()
             await self.publish_descriptor()
             await self._clear_module_programs()
+        await self._publish_mismatched()
         self._first_read += [circuit for circuit in new if circuit not in self._first_read]
         if engine.boilers_without_definitions != uncovered or engine.ebusd_reachable != reachable:
             await self.publish_health()  # now: a pass can be long
+
+    async def _publish_mismatched(self) -> None:
+        """What describes the messages, when ebusd was found to have others with other fields, or no more: also in the
+        middle of a pass (`WeishauptEngine._in_order`)."""
+        now = set(self.engine.mismatched)
+        if now == self._mismatched:
+            return
+        self._mismatched = now
+        await self.publish_bridge_info()
+        await self.publish_metadata()
+        await self.publish_descriptor()
+        await self._clear_module_programs()
 
     async def _poll_programs(self, circuits: list[str] | None = None) -> None:
         changed = (
@@ -391,6 +406,7 @@ class MqttBridge:
             self.tick += 1
             engine.touch()
             engine.read_error = "; ".join(errors) or None
+        await self._publish_mismatched()
         await self.publish_health()
 
     async def poll_loop(self) -> None:
@@ -447,11 +463,13 @@ class MqttBridge:
         """Republish the retained state of an earlier run without the keys under a name the metadata no longer gives
         them (`Model.former_names`), every other key as it was. A device whose reads fail keeps its retained state;
         what it holds under `HolidayStartThird`, or a `broadcast/KaStatus` that `ka/Status` or `ob/Status` takes
-        over, is not shown as current next to the values under their new names."""
+        over, is not shown as current next to the values under their new names. Nor is a message no longer read because
+        ebusd has it with other fields."""
         state = self._retained.get(circuit)
         if state is None or circuit in self._stated:
             return
         stale = self.engine.model.former_names(circuit, state, self.engine.present_circuits, self.engine.manager_status)
+        stale += [name for name in state if f"{circuit}/{name}" in self.engine.mismatched and name not in stale]
         if not stale:
             return
         for name in stale:

@@ -597,8 +597,9 @@ system manager) is read every minute; up to 0.6.0 it was never read.
 With 3.5.0 the heating modules' `HcMode` is read with its corrected layout: `supplyhcsettemp` in
 whole degrees and 1/256, `roomtemp` in whole degrees (-100, published as `null`, when the room unit
 has no sensor). The keys are the same; the values shift slightly. Run the bridge with the
-definitions it ships with: it takes the values in the order ebusd answers them and does not check
-that ebusd loaded the same release. 3.5.0 also adds two
+definitions it ships with: it takes the values in the order ebusd answers them. After 0.6.9 it compares the names of
+the fields, and leaves out a message that differs (`mismatched_messages` of `bridge/info`, and the log); this change of
+3.5.0 kept the names, so it does not show there. 3.5.0 also adds two
 read-only settings of the automat 03.15, `ga315/InstallerParameters2` (P20) and
 `InstallerParameters3` (P30).
 

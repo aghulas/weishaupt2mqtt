@@ -661,7 +661,8 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
     `max_per_hour`: the hourly write limit in force; `manager_status`: ebusd lists the manager's status next to an
     automat with a status of its own (`Model.superseded`). `raw_metadata` gives what `Model` does not keep (checksum,
     review status, menu sources, manual codes). Nothing of the moment goes in: not the write switches, not the
-    writes left within the hour. `left_out`: keys of messages not described (the hypotheses ebusd does not list).
+    writes left within the hour. `left_out`: keys of messages not described (the hypotheses ebusd does not list,
+    the messages it has with other fields).
     `system_manager`: whether one is on the bus. Without, no program of a room unit is stored only."""
     base = config.base_topic.strip("/")
     present = set(circuits)
@@ -690,7 +691,8 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
     # Its parameters come first, for all the devices: a loop may follow a value of another device. A broadcast
     # message ebusd leaves empty here (`broadcast/KaStatus` beside a system manager or an oil boiler, definitions
     # 3.0.0) is not read, and not described: the message that takes it over is, on its device.
-    superseded = model.superseded(present, manager_status) | set(left_out)
+    left_out = set(left_out)
+    superseded = model.superseded(present, manager_status) | left_out
     for device in model.devices.values():
         circuits = {c.circuit for c in device.circuits} & present
         messages = [m for m in model.messages.values()
@@ -713,7 +715,7 @@ def build(model: Model, raw_metadata: dict[str, Any], config: Config, *, circuit
                                                  raw_messages.get(message.key))
         followed: dict[str, list[str]] = {loop.id: [] for loop in own}
         for group in model.groups.values():
-            if group.family != "program" or group.circuit not in circuits:
+            if group.family != "program" or group.circuit not in circuits or not left_out.isdisjoint(group.members):
                 continue
             # a program the device stores without following it is listed, and is not a program of a loop; nor is
             # one whose loop is not described, none of its values being read

@@ -6,6 +6,13 @@ release. What a published version does differently from the contract is kept in
 
 ## Unreleased
 
+- **A message ebusd reads with other fields than the metadata is left out and named, instead of being read shifted.** This
+  is for an ebusd and a bridge on different releases of the definitions. In 5.0.0 `HcMode` of the heating modules gets a
+  field in the middle: with only one of the two updated, its later values would have been taken for others.
+  - `bridge/info` lists these messages in `mismatched_messages` (new, `[]` when there are none), and the log says what
+    differs. Everything else is read as before. They are not written either.
+  - Give ebusd and the bridge the same release: the messages are read again within minutes, without a restart.
+  - With the image, which holds both, there is nothing to do.
 - **Ready for settings the next definitions make writable.** Nothing changes with the definitions 4.8.0.
   - The operating mode of a circuit (`OperatingMode` of `fs1` and `em2`) and the hot water loading priority
     (`DHWLoadingPriority` of `ka`) take only the entries the device's panel offers (`write.values` in `bridge/metadata`).
