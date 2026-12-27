@@ -44,7 +44,7 @@ class MqttBridge:
         self._metadata: str | None = None  # last `bridge/metadata` published (the index of the parts)
         self._parts: dict[str, str] = {}  # the parts `bridge/metadata/<circuit>/<n>` published on this connection
         self._cleared: set[tuple[str, str]] = set()  # weekly programs cleared (`_clear_module_programs`)
-        self._mismatched: set[str] = set()  # messages left out of the metadata published (`_publish_mismatched`)
+        self._mismatched: set[str] = set()  # as published: messages left out of the metadata, circuits without a room unit (`_publish_mismatched`)
         self._stated: set[str] = set()  # circuits whose `<circuit>/state` was published on this connection
         # `<circuit>/state` retained by the broker from an earlier run, while this connection has not published it
         self._retained: dict[str, dict[str, Any]] = {}
@@ -70,7 +70,7 @@ class MqttBridge:
         self._stated = set()
         self._retained = {}
         self._cleared = set()
-        self._mismatched = set(self.engine.mismatched)
+        self._mismatched = {*self.engine.mismatched, *self.engine.not_room_units()}
         # the states of an earlier connection of this run (none at the start of the bridge), before `online` as in
         # `publish_health`
         await self._judge_states()
@@ -249,8 +249,8 @@ class MqttBridge:
 
     async def _publish_mismatched(self) -> None:
         """What describes the messages, when ebusd was found to have others with other fields, or no more: also in the
-        middle of a pass (`WeishauptEngine._in_order`)."""
-        now = set(self.engine.mismatched)
+        middle of a pass (`WeishauptEngine._in_order`). The same when a heating module was found in place of a room unit."""
+        now = {*self.engine.mismatched, *self.engine.not_room_units()}
         if now == self._mismatched:
             return
         self._mismatched = now

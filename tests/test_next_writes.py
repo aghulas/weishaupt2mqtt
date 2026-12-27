@@ -407,6 +407,59 @@ class WhatAChoiceMoves(Follow):
         self.assertEqual(self.bus.bus_reads, [])
 
 
+class ModuleInPlaceOfARoomUnit(Next):
+    """The contract of the definitions: a client offers no write on `fs2` or `fs3` where the version register of the device
+    itself is that of a heating module, 323 (23.05) or 372 (72.03). 196 and 327 are room units."""
+
+    async def test_it_is_not_written_and_not_offered(self) -> None:
+        for version in (323, 372):
+            await self.start()
+            self.assertEqual(self.pub.last("weishaupt/bridge/descriptor")["parameters"]["fs3/OperatingMode"]["write_state"], "open")
+            self.bus.registers["fs3/VersionMajor"], self.bus.registers["fs2/VersionMajor"] = version, 327
+            await self.bridge.poll_pass()
+            messages = self.pub.metadata("weishaupt")["messages"]
+            self.assertEqual({m["mqtt_level"] for m in messages.values() if m["circuit"] == "fs3"}, {"readonly"})
+            self.assertNotIn("write_note", messages["fs3/OperatingMode"])
+            self.assertEqual((messages["fs2/HeatingCircuitType"]["mqtt_level"], messages["em3/OperatingMode"]["mqtt_level"]),
+                             ("installer", "user"))
+            parameters = self.pub.last("weishaupt/bridge/descriptor")["parameters"]
+            self.assertEqual({p["write_state"] for k, p in parameters.items() if k in SETTINGS and k.startswith("fs3/")},
+                             {"closed_here"})
+            for key, value in (("fs3/OperatingMode", "Standby"), ("fs3/HeatingCircuitType", "Universal")):
+                result = await self.send(key, value)
+                self.assertEqual((result["status"], result["reason"]), ("refused", "no_room_unit"), key)
+                self.assertIn(str(version), result["detail"])
+            self.assertEqual(self.bus.writes, [])
+            self.assertEqual((await self.send("fs2/HeatingCircuitType", "Universal"))["status"], "ok")
+            self.assertEqual((await self.send("em3/OperatingMode", "HeatingProgram1"))["status"], "ok")
+            # a room unit is put there again
+            self.bus.registers["fs3/VersionMajor"] = 327
+            await self.engine.poll_messages(("on_demand",))
+            await self.bridge.poll_pass()
+            self.assertEqual(self.pub.metadata("weishaupt")["messages"]["fs3/OperatingMode"]["mqtt_level"], "user")
+            self.assertEqual((await self.send("fs3/OperatingMode", "HeatingProgram1"))["status"], "ok")
+
+    async def test_the_version_is_read_before_the_first_write_if_it_was_not(self) -> None:
+        await self.start()
+        self.bus.registers["fs3/VersionMajor"] = 372
+        result = await self.send("fs3/HeatingCircuitType", "Universal", confirm=False)
+        self.assertEqual((result["status"], result["reason"]), ("refused", "no_room_unit"))
+        self.assertEqual((self.bus.bus_reads, self.bus.writes), (["fs3/VersionMajor"], []))
+
+    async def test_a_version_not_answered_refuses_nothing(self) -> None:
+        await self.start()
+        self.bus.answers["fs3/VersionMajor"] = EbusdError("read timeout")
+        self.assertEqual((await self.send("fs3/HeatingCircuitType", "Universal"))["status"], "ok")
+
+    async def test_nor_is_a_weekly_program(self) -> None:
+        await self.start()
+        self.bus.registers["fs3/VersionMajor"] = 372
+        self.engine.programs["fs3/hc1"] = mock.Mock()
+        result = await self.engine.write_program("fs3", "hc1", {"1": ["06:00-22:00"]})
+        self.assertEqual((result["status"], result["reason"]), ("refused", "no_room_unit"))
+        self.assertEqual(self.bus.writes, [])
+
+
 class Notes(Next):
     async def test_what_the_write_line_adds_is_given_to_the_clients(self) -> None:
         await self.start()

@@ -405,7 +405,7 @@ installation:
 | `write_state` | Meaning for this bridge |
 |---|---|
 | `open` | The definitions prove the write and ebusd loaded its write definition: the bridge accepts it on `write.topic`. |
-| `closed_here` | The definitions prove the write, but the bridge refuses it on this installation: ebusd did not load its write definition, the setting has no range (`read_only`), or ebusd does not compute the run-time checksum and `allow_stock_ebusd` is off (`stock_ebusd_not_allowed`). `write` is the binding it would take. |
+| `closed_here` | The definitions prove the write, but the bridge refuses it on this installation: ebusd did not load its write definition, the setting has no range (`read_only`), a heating module answers in place of the room unit (`no_room_unit`), or ebusd does not compute the run-time checksum and `allow_stock_ebusd` is off (`stock_ebusd_not_allowed`). `write` is the binding it would take. |
 | `unknown` | A setting without write conditions in the definitions: read-only by nature or never proven, they do not say. No `write`. Every setting of a boiler is one. |
 | `read_only` | A setting the device reads from the store of another one (`shared_with` in the metadata): it is changed there. No `write`. |
 
@@ -1100,6 +1100,12 @@ too. Refused before any bus traffic: anything else than such a text (a number, `
 `out_of_range`. A device that holds 24:00 shows `"24:00"`, and can be given another time. There is no way to clear the
 time.
 
+A heating module can answer at the address of a room unit (a circuit without a room unit). Where `VersionMajor` of `fs1` to
+`fs3`, read from the device, is 323 or 372 (modules 23.05 and 72.03), the bridge writes neither a setting nor a weekly program
+there (after 0.6.9): `mqtt_level` is `readonly`, `write_state` in the descriptor `closed_here`, and a command is refused as
+`no_room_unit`. The settings of the module are those of `em2` and `em3`. If the version was not read before, it is read before
+the write; when the device does not answer it, the write goes on.
+
 A setting whose write line in ebusd is not exactly what the metadata says (other entries, another type) is read only:
 `mqtt_level` in `bridge/metadata` is `readonly`.
 
@@ -1239,7 +1245,7 @@ Standard `status` values:
 | `not_taken` | Sent and acknowledged on the bus, but read-back returned a different value |
 | `error` | Bus/ebusd error (no signal, timeout, connection lost): the write may have reached the device, see `bridge/journal`; or an error inside the bridge while it handled the command (`reason: "internal_error"`, logged by the bridge) |
 
-Other reasons of `refused`: `register_interval` (the same register written less than 10 s ago), `read_failed` (the setting
+Other reasons of `refused`: `no_room_unit` (after 0.6.9, a heating module answers in place of the room unit), `register_interval` (the same register written less than 10 s ago), `read_failed` (the setting
 or slot could not be read before the write), `linked_unknown`, `source_not_own`, `capability_unknown`, `not_writable`,
 `clock_unknown`, `clock_late`, and the `bad_day_…` family for a malformed day of a program. A message name the bridge does
 not know is refused as `read_only`.

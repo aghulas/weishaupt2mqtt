@@ -33,6 +33,10 @@ release. What a published version does differently from the contract is kept in
   value list, the other settings of the device. After Standby and back, the holiday years of a room unit were 0; after
   another type of the circuit and back, the slope of the heating curve had changed, and on one circuit the maximum flow
   temperature too. This also applies with the definitions 4.8.0.
+- **A heating module that answers at the address of a room unit is no longer written there** (a circuit without a room unit).
+  It is told by its own version register: `VersionMajor` 323 or 372 on `fs1` to `fs3`. Its settings and weekly programs are
+  shown as read only, and a command is refused with `no_room_unit`. Use the settings of `em2` or `em3`. This also applies with
+  the definitions 4.8.0. No such installation was at hand: tested with a simulated one only.
 - A setting is held to the settings linked to it also when the bridge may only read those. Before, such a bound was not
   applied. It matters with your own ebusd that is not granted the level `install`: a flow temperature setpoint of `em2`
   (writable with the next definitions) could go beyond the flow limits. With any definitions, the normal room temperature

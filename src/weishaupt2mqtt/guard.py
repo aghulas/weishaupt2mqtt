@@ -18,6 +18,7 @@ REASONS = {
     "confirmation_required": "{setting} is an installer-level setting: include '\"confirm\": true'",
     "read_only": "{setting} is read-only",
     "shared_with": "{setting} is stored on {target}: write there instead",
+    "no_room_unit": "a heating module answers in place of the room unit of {circuit} (VersionMajor {version}): not written there",
     "not_writable": "{setting} is not writable: {reason}",
     "stock_ebusd_not_allowed": "ebusd does not compute the run-time checksum (enable allow_stock_ebusd for non-boiler controllers)",
     "capability_unknown": "ebusd checksum capability could not be verified ({reason})",

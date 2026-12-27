@@ -72,6 +72,11 @@ BOILER_TYPES = frozenset({"boiler", "oil_boiler", "gas_boiler_a", "gas_boiler_a_
 BOILER_CIRCUITS = frozenset({"bc1", "bc2", "ob", "ga12", "ga315"})
 PROGRAM_FAMILIES = ("program", "dhw_program", "circ_program")  # of the groups that are weekly programs
 MANAGER_CIRCUIT = "ka"  # the system manager
+# `VersionMajor` of the heating modules 23.05 and 72.03: one that answers it at the address of a room unit is no room unit,
+# and is not written there (contract of the definitions, "A client offers no write"; the metadata does not carry it). The
+# scan is no proof: ebusd may file that of the module under the address of a real room unit.
+MODULE_VERSIONS = frozenset({323, 372})
+VERSION = "VersionMajor"
 MANAGER_MAKER = "Kromschroeder"  # as ebusd names it in the scan of the device
 CLOCK_KEY = "broadcast/Datetime"
 CLOCK_REGISTER = "fe:0700"  # key of the clock broadcast in the write guard
@@ -656,6 +661,7 @@ class WeishauptEngine:
         present = set(self.present_circuits)
         unlisted = self.unlisted_hypotheses() | self.without_their_device() | self.mismatched.keys()
         messages: dict[str, Any] = {}
+        no_unit = self.not_room_units()
         for key, msg in self.raw_metadata.get("messages", {}).items():
             if msg.get("circuit") not in present or key in unlisted:
                 continue
@@ -664,7 +670,7 @@ class WeishauptEngine:
                 entry["mqtt_level"] = "readonly"
                 entry["experimental"] = True
             else:
-                spec = self.specs.get(key)
+                spec = self.specs.get(key) if msg.get("circuit") not in no_unit else None
                 entry["mqtt_level"] = ("installer" if spec.installer else "user") if spec is not None else "readonly"
                 if spec is not None and spec.note:
                     entry["write_note"] = dict(spec.note)
@@ -693,11 +699,36 @@ class WeishauptEngine:
         slaves = {a.address for a in self.info.addresses.values() if a.role == "slave"} if self.info else set()
         return {key for key, address in NEEDS_DEVICE_AT.items() if address not in slaves}
 
+    def not_room_units(self) -> set[str]:
+        """The circuits of room units where a heating module answers, by the version register of the device itself
+        (`MODULE_VERSIONS`). One not read yet, or not answered, says nothing: the circuit is taken for a room unit."""
+        return {circuit for circuit in self._room_units
+                if self.states.get(circuit, {}).get(VERSION) in MODULE_VERSIONS}
+
+    async def _refuse_module(self, circuit: str) -> None:
+        """Refuse a write to a room unit that is a heating module. Its version is read now if it was not before."""
+        msg = self.model.messages.get(f"{circuit}/{VERSION}")
+        if circuit in self._room_units and msg is not None and VERSION not in self.states.get(circuit, {}):
+            try:
+                raw = await self._read_for_write(circuit, VERSION)
+            except EbusdConnectionError:
+                raise
+            except EbusdError as err:
+                _LOGGER.debug("%s not read before a write: %s", msg.key, err)
+            else:
+                valid, decoded = decode_message(msg, raw)
+                if valid and decoded is not None:
+                    self.states.setdefault(circuit, {})
+                    self._take_value(msg, raw, decoded)
+                    self._unreported.add(circuit)
+        if circuit in self.not_room_units():
+            raise WriteRefused("no_room_unit", circuit=circuit, version=self.states[circuit][VERSION])
+
     def _can_send(self, circuit: str) -> bool:
         """Whether a register write of this circuit can go out on this installation at all (`_telegram_for`): not
-        to the boiler automats, and only through an ebusd that computes the run-time checksum, or a stock one the
-        configuration allows."""
-        if circuit in self.boiler_circuits:
+        to the boiler automats or a heating module in place of a room unit, and only through an ebusd that computes the
+        run-time checksum, or a stock one the configuration allows."""
+        if circuit in self.boiler_circuits or circuit in self.not_room_units():
             return False
         if self.checksum_capability == "present":
             return True
@@ -1205,7 +1236,7 @@ class WeishauptEngine:
         payload = {
             "circuit": circuit,
             "program": prog_id,
-            "writable": prog_key in self.programs and shared_with is None,
+            "writable": prog_key in self.programs and shared_with is None and circuit not in self.not_room_units(),
             "shared_with": shared_with,
             "stored_only": self.stored_only(group),
             "days": days_map,
@@ -1604,6 +1635,8 @@ class WeishauptEngine:
             base["requested_as"] = asked
 
         try:
+            if key in self.specs and self.guard.writes_enabled:
+                await self._refuse_module(circuit)
             validated = self._validate_setting_request(
                 circuit, name, requested, topic_level=topic_level, confirm=confirm, base=base
             )
@@ -1746,6 +1779,7 @@ class WeishauptEngine:
         try:
             self.guard.check_level(is_installer=False)
             parsed_days = self._parse_program_days(days_payload)
+            await self._refuse_module(circuit)
             to_write, unchanged_count = await self._diff_program_slots(circuit, prog, parsed_days)
             if not to_write:
                 return {**base, "status": "unchanged", "slots_written": 0, "slots_unchanged": unchanged_count}
