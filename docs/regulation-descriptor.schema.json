@@ -422,6 +422,10 @@
           "type": "string",
           "enum": ["time_of_day"]
         },
+        "note": {
+          "description": "What a person should know before this write. A client shows it before it sends the write, whether confirm_required or not.",
+          "$ref": "#/$defs/localized"
+        },
         "confirm_required": { "type": "boolean" },
         "result_topic": {
           "description": "Topic the bridge answers a write on (not retained), when it answers. The payload is the bridge's.",

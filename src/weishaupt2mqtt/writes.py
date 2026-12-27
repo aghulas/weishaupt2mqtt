@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .ebusd import Definition
 from .model import Field, Message, Model, WriteConditions, single_setting
@@ -111,6 +111,8 @@ class WriteSpec:
     # every entry a read may give, when they are more than `values`: they decode and name what the device holds, and are
     # never sent
     read_values: dict[int, str] | None = None
+    # what the write line says beyond the description of the setting, for whoever is about to write it (`write_note`)
+    note: dict[str, str] | None = None
 
     @property
     def names(self) -> dict[int, str] | None:
@@ -205,6 +207,20 @@ class WriteSpec:
         return telegram[:8] + placeholder + telegram[10:]
 
 
+def write_note(message: Message, comment: str) -> dict[str, str] | None:
+    """What the comment of the write line ebusd loaded adds to the description of the setting, by its language: "after
+    Standby and back the years of the holiday dates are 0" from `operating mode; after Standby…`. The metadata gives the
+    comment of the read line alone. None when the comment does not go on after the description: it says the same, or it is
+    of another release and says what the metadata cannot be compared with."""
+    text = comment.replace(WCRC_MARKER, "", 1).strip()
+    for language, description in (message.description or {}).items():
+        rest = text[len(description):] if description and text.startswith(description) else ""
+        note = rest.lstrip()
+        if note.startswith(";") and (note := note[1:].strip()):
+            return {language: note}
+    return None
+
+
 @dataclass(frozen=True)
 class NotWritable:
     key: str
@@ -228,16 +244,18 @@ def write_specs(model: Model, loaded: dict[str, list[Definition]]) -> tuple[dict
         if single_setting(message) is None:
             refused.append(NotWritable(message.key, "not offered by this version (several fields)", False))
             continue
-        spec, reason, placeholder = _spec(message, loaded.get(message.circuit, []))
-        if spec is None:
+        definition = next((d for d in loaded.get(message.circuit, []) if d.name == message.name and d.direction == "w"),
+                          None)
+        spec, reason, placeholder = _spec(message, definition)
+        if spec is None or definition is None:
             refused.append(NotWritable(message.key, reason))
         else:
-            specs[message.key] = spec
+            specs[message.key] = replace(spec, note=write_note(message, definition.comment))
             placeholders[message.key] = placeholder
     return specs, refused, placeholders
 
 
-def _spec(message: Message, definitions: list[Definition]) -> tuple[WriteSpec | None, str, str]:
+def _spec(message: Message, definition: Definition | None) -> tuple[WriteSpec | None, str, str]:
     conditions = message.write
     assert conditions is not None
     if conditions.risk not in RISKS:
@@ -248,7 +266,6 @@ def _spec(message: Message, definitions: list[Definition]) -> tuple[WriteSpec | 
     if len(fields) != 1 or fields[0].type not in (*TYPES, TIME):
         return None, "not one 16-bit number", ""
     fld = fields[0]
-    definition = next((d for d in definitions if d.name == message.name and d.direction == "w"), None)
     if definition is None:
         return None, "ebusd did not load its write definition", ""
     if fld.type == TIME:

@@ -507,6 +507,8 @@ def _write(model: Model, message: Message, spec: WriteSpec | None, base: str) ->
     if conditions.proof:
         out["proof"] = conditions.proof
     if spec is not None:
+        if spec.note:
+            out["note"] = dict(spec.note)
         out["target"] = spec.register_id  # the least time between two writes is per register
         above, below = linked(spec, model)  # the settings the bridge reads before the write, and holds it to
         bounds = {name: other.key for name, other in (("above", above), ("below", below))

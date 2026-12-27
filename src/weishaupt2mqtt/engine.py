@@ -661,6 +661,8 @@ class WeishauptEngine:
             else:
                 spec = self.specs.get(key)
                 entry["mqtt_level"] = ("installer" if spec.installer else "user") if spec is not None else "readonly"
+                if spec is not None and spec.note:
+                    entry["write_note"] = dict(spec.note)
             messages[key] = entry
         meta = {key: value for key, value in self.raw_metadata.items() if key != "alternates"}
         meta["messages"] = messages
@@ -1501,6 +1503,7 @@ class WeishauptEngine:
                 "current": self.states.get(circuit, {}).get(name),
                 **self._choices(spec),
                 "unit": spec.unit,
+                **({"note": dict(spec.note)} if spec.note else {}),
             }
 
         if spec.ebusd_source is None and self.own_address and self.own_address != "31":
