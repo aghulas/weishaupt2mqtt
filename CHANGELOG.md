@@ -15,9 +15,18 @@ written. Writes stay off by default. The bridge is also ready for the definition
   older work as before with this bridge: they show the 97 settings and do not offer to change them. One text is lost there:
   the function of input H1 of the system manager is "unknown" when it is `BoilerStandby` or `BoilerLock`.
 - **Your own ebusd instead of the one in the image**: update its definitions to 4.9.0 together with the metadata of the
-  bridge. While it is on 4.8.0, the 97 settings are read only. It must be started with `--accesslevel=install`, as before.
+  bridge. While it is on 4.8.0, the 97 settings are read only, and `ka/InputH1Function` is shown under the names of 4.8.0,
+  two of which mean another choice in 4.9.0 (next point); nothing signals that. It must be started with
+  `--accesslevel=install`, as before. A bridge that runs without a container takes the metadata from the file you give it
+  in `WEISHAUPT_METADATA_PATH`; the one in the repository is that of the definitions 1.3.1.
 - **An automation that compares the text of `ka/InputH1Function`** must be changed: 2 is now `BoilerStandby` (it was
-  `SystemStandby`), 3 `SystemStandby` (it was `SpecialLevel`), 4 `SpecialLevel`, 5 `BoilerLock`.
+  `SystemStandby`), 3 `SystemStandby` (it was `SpecialLevel`), 4 `SpecialLevel`, 5 `BoilerLock`. These are the choices of a
+  WCM-KA 2.0 or 3.0 (5 on the 3.0 only). **On a first WCM-KA**, 2 is the standby of the system and 3 the special level:
+  there `BoilerStandby` is shown for the one and sets it, `SystemStandby` for the other. ebusd does not tell the managers
+  apart.
+- **With `experimental_reads` on**: `AutomatDHWSetpoint` of the gas boilers WTC-GB (`bc1` to `bc5`) is no longer published.
+  On `bc1` to `bc4` it is established, and a second path to a value of `PowerDemand`, which the bridge reads. New:
+  `wrsol/YieldTotalLow`.
 
 **Definitions 4.9.0**, also in the image
 

@@ -516,7 +516,7 @@ which point. A point is a parameter, or a field of a message of several values (
   `supplytemp` of that status for a WTC-A. No setpoint and no actuator, as above. Nothing of it is written.
 - **A device of a type the bridge does not know** is described with its parameters and no regulation.
 - **Hot water is a loop of the manager**: the setpoint in force (`DHWSetValue`), the setpoint one changes
-  (`DHWSetpoint`, user level), the sensor (`DHWTemp`), and the two programs the manager keeps on its own circuit
+  (`DHWSetpoint`, installer level from the definitions 4.0.0 on), the sensor (`DHWTemp`), and the two programs the manager keeps on its own circuit
   (`em1/dhw`, `em1/circulation`). Its pump is a field of the status of each boiler.
 - **Which values belong to a regulation.** The live values, states and settings of the circuit, for a device of
   one loop. The manager has three: the menus of its type of device tell them apart (`dhw`; `process`, `boilers`,
@@ -560,7 +560,7 @@ which point. A point is a parameter, or a field of a message of several values (
 | `fields[].divisor`, `fields[].absent`, `fields[].absent_below` | *(not carried)* | the state is scaled and gives `null` (from 0.2.1 also below `absent_below`); `step` is 1 / divisor for a 16-bit number without a step. |
 | `fields[].min/max/step`, else `write.min/max/step` | `fields[].min/max/step` | for a writable setting, those of its write spec. |
 | write conditions and a write spec | `write_state: "open"` | |
-| write conditions, no write spec, or a write ebusd cannot send | `write_state: "closed_here"` | ebusd loaded no write definition, the setting has no range, or ebusd has no run-time checksum and the configuration does not allow a stock one. |
+| write conditions, no write spec, or a write ebusd cannot send | `write_state: "closed_here"` | ebusd loaded no write definition, the setting has no range, a heating module answers in place of the room unit, or ebusd has no run-time checksum and the configuration does not allow a stock one. |
 | a setting without write conditions | `write_state: "unknown"` | the definitions give an unproven setting and a read-only one the same absence. Every setting of a boiler is one. |
 | a setting with `shared_with` | `write_state: "read_only"` | the device reads it from the store of another one: it is changed there. |
 | `messages[].write.risk`, `.proof` | `write.mqtt_level`, `.risk`, `.proof` | Before 0.5.0, and from 0.5.0 with metadata that carries no write level (definitions before 4.0.0): `regulation` is installer level, `comfort` user level. |
@@ -586,11 +586,12 @@ settings the definitions give no code: 155 parameters with the definitions 1.3.1
 boilers carry theirs (152 of the 162 of kind `setting`, and the three `HcMode`, for the limits a module reports);
 23 with the definitions 2.0.0. `factory_value` is given nowhere.
 
-**Settings.** The descriptor carries 195 values of kind `setting` (162 parameters, and the fields of kind
+**Settings.** With the definitions 1.3.1, the descriptor carries 195 values of kind `setting` (162 parameters, and the fields of kind
 `setting` of the parameters of several values). `bridge/metadata` has 198: the three more are the fields of the
 date and time broadcast. Of the five values of `write_state`, with every write definition loaded: 83 `open`, 9
 `closed_here`, 68 `unknown`, 2 `read_only`; never `unproven`, which the definitions do not tell from read-only by
-nature. A field of kind `setting` in a parameter of another kind (the flow limits a module reports in `HcMode`)
+nature. With the definitions 4.9.0, on the same devices: 184 `open`, 51 `unknown`, 19 `read_only`, no `closed_here`.
+A field of kind `setting` in a parameter of another kind (the flow limits a module reports in `HcMode`)
 has no `write_state`: it is read there, and written as the setting of its own. Of the 17 programs, the 5 of room
 unit 2 are `read_only` (kept by room unit 1); the 12 others are `open` or `closed_here`, each after the write
 definitions ebusd loaded for its slots.
@@ -1643,7 +1644,7 @@ Still open:
   the two as regulations that do not name each other.
 - **No time of reading in the state.** The state of this bridge carries the time of the last change of a circuit
   (`_updated`), not the time each value was read, and a read that fails leaves the former value in place.
-- **68 settings of unknown write state**, until the definitions tell a read-only setting from an unproven one.
+- **Settings of unknown write state** (68 with the definitions 1.3.1, 51 with 4.9.0), until the definitions tell a read-only setting from an unproven one.
 - **The payload of a result** is each bridge's; the format names the topic only.
 - **A program the installation does not follow can be open.** The bridge accepts to write a `stored_only`
   program as soon as ebusd loaded the write definitions of its slots; `stored_only` is what tells a client the

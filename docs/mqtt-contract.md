@@ -938,10 +938,14 @@ P34, `gastype` P11, `pumploadmax` % P43), `ga12/InstallerParameters3` (`loadmin`
   `OutputMFA1Function` and `OutputVAFunction` of `ka` take only a part of the entries they may show.
 - **`ka/InputH1Function`** has six entries, and two changed place: 2 is `BoilerStandby` (it was `SystemStandby`), 3 is
   `SystemStandby` (it was `SpecialLevel`), 4 `SpecialLevel`, 5 `BoilerLock`. A script that compares the text must be changed.
-  The numbers are those of a WCM-KA 2.0 or 3.0; its `description` says how a first WCM-KA differs.
+  The numbers are those of a WCM-KA 2.0 or 3.0; its `description` says how a first WCM-KA differs. An ebusd still on 4.8.0
+  gives its own names, `SystemStandby` for 2 and `SpecialLevel` for 3, and they are published as they are: the bridge
+  compares the names of the fields, not those of the values, so `mismatched_messages` does not list the setting.
 - **Eleven more settings of `fs2` are kept by `fs1`** (`shared_with`): `LegionellaSolar`, `CircWithLegionella`,
   `DHWLegionellaDay`, `LegionellaCirculationTime`, `LegionellaSetpoint`, the four `SummerTime…`, `WTCDelay` and
   `InputH1Function`. A command on `fs2` is refused as `shared_with`; write them on `fs1`.
+- **Experimental reads**: `AutomatDHWSetpoint` of `bc1` to `bc5` is gone from the states. On `bc1` to `bc4` it is now one of the
+  `alternates`, which the bridge does not read. `wrsol/YieldTotalLow` is new.
 
 #### With the definitions 5.0.0
 
@@ -953,10 +957,13 @@ Not released yet: this is what is planned, and what the bridge is ready for. The
 | `Status` of `ga12` and `ga315` | `ukn2_8`, not published | `error` (`renamed_from`), published when the metadata does not hide it |
 | `PowerDemand` | `ukn2`, not published | `action` (`renamed_from`), published when the metadata does not hide it |
 | `HcMode` of `em1`…`em8` | no such field | `dhwsettemp` (°C), before `opmode`, published when the metadata does not hide it |
+| `InstallerParameters1` to `3` of `ob` to `ob_5` | `fluegasdamper` (P11), `functionmfa1`, `functionmfa2`, `functionva1`, `functionh1`, `functionh2` (P13 to P17) and `pumpcontrolmode` (P46): numbers | the same fields, names of a list |
 
 `HcMode` has a field more in the middle. While ebusd and the metadata are on either side of 5.0.0, it is in
 `mismatched_messages` and not read. The renamed fields are read either way, under the names of the metadata; where an
-ebusd of 4.x gives a number, the name the list of the metadata has for it is published (`on`, not `1`).
+ebusd of 4.x gives a number, the name the list of the metadata has for it is published (`on`, not `1`). This does not hold for the fields of
+`InstallerParameters1` to `3`, which are not renamed: beside metadata of 5.0.0, the number of an ebusd of 4.x is published
+as a text (`"1"`).
 
 ### `weishaupt/<circuit>/program/<program_id>` (retained)
 

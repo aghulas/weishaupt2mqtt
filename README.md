@@ -140,8 +140,13 @@ later; the install must be the editable one, `-e`, for the bridge to find its me
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate && pip install -e .
-EBUSD_HOST=<ebusd-address> MQTT_HOST=<broker-address> python3 -m weishaupt2mqtt
+EBUSD_HOST=<ebusd-address> MQTT_HOST=<broker-address> \
+  WEISHAUPT_METADATA_PATH=<path>/weishaupt-metadata-<version>.json python3 -m weishaupt2mqtt
 ```
+
+`weishaupt-metadata-<version>.json` is a file of the release of the definitions that ebusd has loaded: take the same version.
+Without `WEISHAUPT_METADATA_PATH` the bridge takes `data/metadata.json` of this repository, which is that of the definitions
+1.3.1: with it, what later definitions added is neither read nor written.
 
 ## First start
 
@@ -420,7 +425,7 @@ minimum at or below maximum); writes; reads back from the device. The result, on
 |---|---|
 | `ok` | written, and read back with the requested value |
 | `unchanged` | the device already held the value; nothing sent |
-| `confirmation_required` | installer-level setting without `"confirm": true`; nothing sent; the answer carries `current`, `min`, `max`, `unit` (`values` instead of `min` and `max` for a value list) |
+| `confirmation_required` | installer-level setting without `"confirm": true`; nothing sent; the answer carries `current`, `min`, `max`, `unit` (`values` instead of `min` and `max` for a value list), and `note` where the definitions say what to know before the write |
 | `refused` | blocked before any write; `reason` and `detail` say why |
 | `not_taken` | sent and acknowledged, but the read-back shows another value |
 | `error` | ebusd or the bus failed |
@@ -430,7 +435,8 @@ Refusals you will meet: `writes_disabled`, `installer_writes_disabled`,
 user-level setting sent to `/installer/set`), `out_of_range`, `invalid_step`, `linked_bound`,
 `rate_limit`, `register_interval`, `read_only` (also the answer for a name the bridge does not
 know, and for any setting while the device was not found), `shared_with` (the value is kept by
-another device: write it there), `not_writable` (a value that is only read), `invalid_payload`.
+another device: write it there), `no_room_unit` (a heating module, `VersionMajor` 323 or 372, answers at the address of
+the room unit `fs1`, `fs2` or `fs3`: use the settings of `em2` or `em3`), `not_writable` (a value that is only read), `invalid_payload`.
 
 Results and the journal are **not retained**: a subscriber that connects later does not see them.
 Publish commands unretained (no `-r` with `mosquitto_pub`): from 0.4.1 a command the broker keeps
@@ -629,7 +635,7 @@ automat's own warning and fault list (`wtc-ob-faults`): the descriptor's fault b
 carries its codes and labels in `catalogue`, as the history's `number` names them.
 
 3.9.0 adds 25 read-only settings the vendor tool reads on its screens (system manager, heating
-modules `em2` / `em3`, room units), none of them writable. It gives the room units' holiday years
+modules `em2` / `em3`, room units), none of them writable before the definitions 4.9.0, which open 20 of them. It gives the room units' holiday years
 `HolidayStartYear` and `HolidayEndYear` the range 0 to 99 (the year on two digits, 0 = no period):
 with it the bridge offers the six for writing, at the installer level; without a range it refused
 them ("no range"). And it limits `ka/CalorifierSwitchDiff` to 1–7 K (1–20 before), the vendor
