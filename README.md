@@ -385,7 +385,7 @@ is `SwitchOnRuntime` (`fs1`, `fs2`, `fs3`, installer level): since 2.0.0 it is i
 of 15 (`15` writes register value 1); until 1.6.0 it was the raw number, 0 to 10, in `min`. A value that is not a
 multiple of the step (3 or 50, say) is refused with `invalid_step` before anything is sent: ebusd itself would
 round it silently. The values published on `weishaupt/<circuit>/state` and in a result are whole numbers of
-minutes. The bridge accepts definitions 0.6.0 up to, not including, 5.0.0 (0.5.0; 0.2.0 to 0.4.7: up to 4.0.0; 0.1.12
+minutes. The bridge accepts definitions 0.6.0 up to, not including, 6.0.0 (0.5.0 to 0.6.9: up to 5.0.0; 0.2.0 to 0.4.7: up to 4.0.0; 0.1.12
 and earlier were made for up to 2.x). For another release than the default one, build the image with
 `--build-arg DEFS_VERSION=<version> --build-arg DEFS_SHA256=<sha256 of weishaupt-ebusd-config-<version>.tar.gz> --build-arg DEFS_METADATA_SHA256=<sha256 of weishaupt-metadata-<version>.json>`,
 the two SHA-256 taken from `sha256sums-<version>.txt` of that release (the image bundles the metadata of the
@@ -516,7 +516,8 @@ Watch the time shown on a room unit after the first use.
 
 ## Definitions 4.0: access levels and hypotheses
 
-The bridge 0.5.0 and later reads the definitions 0.6.0 up to, not including, 5.0.0. From 4.0.0 the definitions put ebusd
+The bridge 0.5.0 and later reads the definitions 0.6.0 up to, not including, 5.0.0 (after 0.6.9: 6.0.0). From 4.0.0
+the definitions put ebusd
 **access levels** on some lines, and ebusd neither lists nor writes nor reads a line whose level its client was not
 granted:
 
@@ -597,8 +598,9 @@ system manager) is read every minute; up to 0.6.0 it was never read.
 With 3.5.0 the heating modules' `HcMode` is read with its corrected layout: `supplyhcsettemp` in
 whole degrees and 1/256, `roomtemp` in whole degrees (-100, published as `null`, when the room unit
 has no sensor). The keys are the same; the values shift slightly. Run the bridge with the
-definitions it ships with: it takes the values in the order ebusd answers them and does not check
-that ebusd loaded the same release. 3.5.0 also adds two
+definitions it ships with: it takes the values in the order ebusd answers them. After 0.6.9 it compares the names of
+the fields, and leaves out a message that differs (`mismatched_messages` of `bridge/info`, and the log); this change of
+3.5.0 kept the names, so it does not show there. 3.5.0 also adds two
 read-only settings of the automat 03.15, `ga315/InstallerParameters2` (P20) and
 `InstallerParameters3` (P30).
 

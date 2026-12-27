@@ -124,6 +124,7 @@ Published at startup and whenever any field changes (looked at after each readin
   "boilers_without_definitions": [],
   "module_circuits": [],
   "manager_status": false,
+  "mismatched_messages": [],
   "experimental_reads": {"enabled": false, "hypotheses": 23, "listed": 0},
   "install_level_missing": false,
   "writes": {
@@ -144,8 +145,25 @@ Published at startup and whenever any field changes (looked at after each readin
 - `run` (from 0.6.9): the identifier of this start of the bridge (see `bridge/state`). It stays the same over a loss of
   ebusd or of the broker.
 - `definitions_version`: the release of the metadata the bridge reads. The bridge reads 0.6.0 up to, not
-  including, 5.0.0 (0.5.0 and later; 0.2.0 to 0.4.7: up to 4.0.0; 0.1.12 and earlier were made for up to
-  2.x); another version is logged at start.
+  including, 6.0.0 (after 0.6.9; 0.5.0 to 0.6.9: up to 5.0.0; 0.2.0 to 0.4.7: up to 4.0.0; 0.1.12 and earlier
+  were made for up to 2.x); another version is logged at start.
+- `mismatched_messages` (after 0.6.9): the messages (`<circuit>/<name>`, sorted) ebusd has with other fields than the
+  metadata, because the two are not of the same release; `[]` when there are none. ebusd gives values without names, so
+  the bridge would take them for others. It leaves such a message out instead:
+  - It is not read. Its key is not in `<circuit>/state`, nor its entry in `bridge/metadata` and `bridge/descriptor`. A
+    value kept from before is taken out. All the other messages are read as usual.
+  - It is not written: a command is refused `read_only`, with the difference in `detail`. A setting held to it is refused
+    `linked_unknown`. `refresh` answers `read_failed`.
+  - A weekly program with one such slot is left out whole, and its retained topic is cleared. A fault memory is left out
+    when all its entries differ.
+  - The log names each message with the first value that differs. To correct it, give ebusd and the bridge the same
+    release. The bridge looks again every minute, and reads the messages again once they match.
+
+  A field with a former name (`renamed_from`), fields one of the two has more at the end, a hidden field with another
+  name, and another number type are no difference. Nor is a message ebusd does not list. The definitions of ebusd are
+  compared at start, after ebusd was away, every hour, and when an answer has another number of values than expected.
+  That holds for the reads of a write too: a difference found there refuses the command before anything is sent, with
+  `read_failed` (the setting or a slot itself) or `linked_unknown` (a setting it is held to).
 - `experimental_reads` (from 0.5.0): the hypotheses of the definitions (4.0.0 and later, messages of
   `status: "hypothesis"` whose lines carry the ebusd level `NOT_YET_CONFIRMED`). `enabled`: the option
   `EXPERIMENTAL_READS` (add-on option `experimental_reads`); `hypotheses`: how many the definitions carry
@@ -861,8 +879,9 @@ hour and published on `bc1/state`, `bc2/state`…; up to 0.4.2 it was never read
 byte later. `supplyhcsettemp` is in whole degrees and 1/256 (three decimals, e.g. `49.301`),
 `roomtemp` in signed whole degrees; a room unit without a sensor sends exactly -100, published as
 `null` (`absent_below` -50 as before). Same keys in `<em>/state` as with 3.4. The bridge takes the
-values in the order ebusd answers them: an ebusd running other definitions than the metadata's
-publishes its own decoding under these keys, so both must be of the same release.
+values in the order ebusd answers them: an ebusd running definitions before 3.5 beside later metadata
+publishes its own decoding under these keys, so both must be of the same release. The names of the fields are the
+same, so `mismatched_messages` does not show it.
 
 **Two settings of the automat 03.15** (`ga315`, menu `specialist`), read with the settings and never
 written: `InstallerParameters2` (`outsidetempcorrection`, K, P20) and `InstallerParameters3`
@@ -909,6 +928,21 @@ P34, `gastype` P11, `pumploadmax` % P43), `ga12/InstallerParameters3` (`loadmin`
   have fewer fields than they had as experimental reads.
 - **ebusd and the metadata must be of the same release**: 54 settings change their number type, and those are read only
   (`read_only`) while the two differ.
+
+#### With the definitions 5.0.0
+
+Not released yet: this is what is planned, and what the bridge is ready for. The keys follow the metadata, not ebusd.
+
+| State | Up to 4.x | From 5.0.0 |
+|---|---|---|
+| `Status` of `ga12` and `ga315` | `burnerrunning` | `burnerheating` (`renamed_from`), the same value |
+| `Status` of `ga12` and `ga315` | `ukn2_8`, not published | `error` (`renamed_from`), published when the metadata does not hide it |
+| `PowerDemand` | `ukn2`, not published | `action` (`renamed_from`), published when the metadata does not hide it |
+| `HcMode` of `em1`…`em8` | no such field | `dhwsettemp` (°C), before `opmode`, published when the metadata does not hide it |
+
+`HcMode` has a field more in the middle. While ebusd and the metadata are on either side of 5.0.0, it is in
+`mismatched_messages` and not read. The renamed fields are read either way, under the names of the metadata; where an
+ebusd of 4.x gives a number, the name the list of the metadata has for it is published (`on`, not `1`).
 
 ### `weishaupt/<circuit>/program/<program_id>` (retained)
 

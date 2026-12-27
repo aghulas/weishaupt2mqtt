@@ -16,7 +16,7 @@ import jsonschema
 from test_bridge import FakePublisher
 from weishaupt2mqtt.bridge import MqttBridge
 from weishaupt2mqtt.config import Config
-from weishaupt2mqtt.ebusd import BusAddress, Definition, EbusdInfo, EbusdNoData, EbusdNotFound
+from weishaupt2mqtt.ebusd import BusAddress, Definition, EbusdInfo, EbusdNoData, EbusdNotFound, FieldDefinition
 from weishaupt2mqtt.engine import WeishauptEngine
 from weishaupt2mqtt.model import Model, loaded_circuits
 from weishaupt2mqtt.writes import WriteSpec
@@ -73,7 +73,8 @@ class FixtureEbusd:
     async def definitions(self, circuit: str, write: bool = False) -> list[Definition]:
         if circuit not in self.circuits or write:
             return []  # ebusd holds no file of a circuit it did not load; these definitions have no write line here
-        return [Definition("u" if m.passive else "r", circuit, m.name, "", ())
+        return [Definition("u" if m.passive else "r", circuit, m.name, "", tuple(
+            FieldDefinition(f.name, "s", f.type, "", f.unit or "") for f in m.fields))
                 for m in self.model.messages.values() if m.circuit == circuit and (m.read or m.passive)]
 
     async def probe_write(self, telegram: str) -> str:

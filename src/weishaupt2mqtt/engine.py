@@ -8,13 +8,13 @@ import re
 import time
 import uuid
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from . import __version__, clock, descriptor, discovery, faults, hypotheses, report_core
+from . import __version__, clock, comparison, descriptor, discovery, faults, hypotheses, report_core
 from .config import Config
 from .decoding import (
     decode_message,
@@ -37,6 +37,7 @@ from .ebusd import (
     EbusdNoSignal,
     EbusdNotFound,
     EbusdNotLoaded,
+    EbusdOtherFields,
 )
 from .guard import WriteGuard, WriteRefused
 from .model import (
@@ -95,7 +96,7 @@ REFUSALS_AT_MOST = 3
 # have sent the first time
 _NOT_SENT = (EbusdNotFound, EbusdInvalidArgument, CommandRefused, EbusdLate)
 # errors that are an answer, not a failure of the bus: asking again at once changes nothing
-_ANSWERS = (EbusdNoData, EbusdNotFound, EbusdInvalidArgument, EbusdInvalidValue, CommandRefused)
+_ANSWERS = (EbusdNoData, EbusdNotFound, EbusdOtherFields, EbusdInvalidArgument, EbusdInvalidValue, CommandRefused)
 # requests in a row of the installation report without an answer of ebusd, or without a signal, after which it is given up
 REPORT_LOSSES_AT_MOST = 5
 STALL_AFTER = 300.0  # seconds without any reading activity after which the reading loop counts as stalled
@@ -204,6 +205,13 @@ class WeishauptEngine:
         # installer settings whose write line it hides (not granted `install`), hypotheses it lists
         self.install_hidden: list[str] = []
         self.hypotheses_listed: list[str] = []
+
+        # messages ebusd has with other fields than the metadata -> the difference (`comparison`): not read, not described
+        self.mismatched: dict[str, str] = {}
+        self._to_compare: set[str] = set()  # circuits to compare at the next look at the devices
+        self._compared_at = 0.0  # when all of them were last to be compared (monotonic)
+        # message -> number of values of an answer, not that of its fields, found to be in order all the same (`_in_order`)
+        self._sizes: dict[str, int] = {}
 
         self._heard: dict[str, _Heard] = {}  # passive message -> when ebusd last received it
         self._heard_taken = 0.0  # when ebusd was last asked for that (monotonic)
@@ -413,6 +421,8 @@ class WeishauptEngine:
     async def _load_definitions(self) -> None:
         """Take the write definitions ebusd loaded for the present circuits, then probe the checksum if unknown."""
         await self._take_modules()
+        self._to_compare, self._compared_at = set(self.present_circuits), self._monotonic()
+        await self._compare(self.present_circuits)
         loaded: dict[str, list[Any]] = {}
         for circuit in self.present_circuits:
             try:
@@ -441,6 +451,74 @@ class WeishauptEngine:
         if self.checksum_capability == "unknown":
             self.checksum_capability = await discovery.probe_checksum(self.client, self.specs, self.placeholders)
 
+    async def _compare(self, circuits: Iterable[str]) -> None:
+        """Compare what ebusd reads of these circuits with the metadata, and take out the values of the messages that
+        differ (`mismatched`). A circuit ebusd lists nothing of keeps what was found before, and is looked at again."""
+        found, compared = await comparison.compare(self.client, self.model, list(circuits))
+        self._to_compare -= compared
+        self._sizes = {key: n for key, n in self._sizes.items() if key.split("/", 1)[0] not in compared}
+        before, self.mismatched = self.mismatched, found | {
+            key: why for key, why in self.mismatched.items()
+            if key.split("/", 1)[0] not in compared and key in self.model.messages}
+        new, over = self.mismatched.keys() - before.keys(), before.keys() - self.mismatched.keys()
+        if new:
+            _LOGGER.warning(
+                "ebusd has other fields than the metadata of the definitions %s for %d messages: not read, their values "
+                "would be taken for others. Give ebusd and the bridge the same release of the definitions. %s",
+                self.model.version, len(new), "; ".join(f"{key}: {self.mismatched[key]}" for key in sorted(new)))
+        if over:
+            _LOGGER.info("ebusd has the fields of the metadata again, read again: %s", ", ".join(sorted(over)))
+        for key in new:
+            circuit, name = key.split("/", 1)
+            state = self.states.get(circuit, {})
+            if name in state:
+                del state[name]
+                for about in ("_phase_fault", "_silent"):
+                    if name in state.get(about, {}):
+                        state[about] = {k: v for k, v in state[about].items() if k != name}
+                self._unreported.add(circuit)
+        for circuit, prog_id in self.programs_left_out():
+            self.programs_state.get(circuit, {}).pop(prog_id, None)
+            self._unreported.discard(f"{circuit}/{prog_id}")
+        for message in [self.model.messages[key] for key in over if key in self.model.messages]:
+            if message.kind == "program_slot":
+                self.unread.add(f"{message.circuit}/{message.group}")
+            elif message.family in ("fault_history", "fault_counter"):
+                self.unread.add(f"{message.circuit}/faults")
+            elif self._is_setting(message):
+                self.unread.add(message.key)
+
+    def programs_left_out(self) -> list[tuple[str, str]]:
+        """`(circuit, program)` of the weekly programs with a slot of `mismatched`: not read, not described."""
+        return [(circuit, prog_id) for circuit, groups in self._groups_by_circuit.items()
+                for prog_id, group in groups.items() if not self.mismatched.keys().isdisjoint(group.members)]
+
+    async def _in_order(self, msg: Message, raw: tuple[str, ...]) -> tuple[str, ...]:
+        """`raw`, the values ebusd gave for `msg`, once sure that they are in the order of its fields. Another number of
+        values than fields may be an ebusd that restarted unnoticed with other definitions: they are compared at once."""
+        if len(raw) == len(msg.fields) or self._sizes.get(msg.key) == len(raw):
+            return raw
+        self._to_compare.add(msg.circuit)
+        try:
+            await self._compare([msg.circuit])
+        except EbusdConnectionError:
+            self.ebusd_reachable = False
+            raise
+        self._refuse_mismatched(msg.key)
+        if msg.circuit not in self._to_compare:  # it was compared: not asked for again while the number stays
+            self._sizes[msg.key] = len(raw)
+        return raw
+
+    async def _read_for_write(self, circuit: str, name: str) -> tuple[str, ...]:
+        """A read from the device before or after a write, its values in the order of the metadata (`_in_order`)."""
+        raw = await self.client.read_from_bus(circuit, name)
+        msg = self.model.messages.get(f"{circuit}/{name}")
+        return raw if msg is None else await self._in_order(msg, raw)
+
+    def _refuse_mismatched(self, key: str) -> None:
+        if key in self.mismatched:
+            raise EbusdOtherFields(f"ebusd has other fields than the metadata: {self.mismatched[key]}")
+
     def _hypotheses_here(self) -> list[Hypothesis]:
         present = set(self.present_circuits)
         return [h for h in self.model.hypotheses.values() if h.circuit in present]
@@ -461,6 +539,7 @@ class WeishauptEngine:
         if not self.ebusd_reachable:
             _LOGGER.info("ebusd answers again")
             self._no_file_since = {}  # it may have restarted, and scan anew
+            self._to_compare = set(self.present_circuits)  # or run other definitions
         self.ebusd_reachable = True
         self.signal_lost = False  # `info` says whether there is one now
         try:
@@ -473,6 +552,12 @@ class WeishauptEngine:
                 _LOGGER.info("Discovered new circuits: %s (total %s)", new_circuits, self.present_circuits)
             elif self.checksum_capability == "unknown":
                 self.checksum_capability = await discovery.probe_checksum(self.client, self.specs, self.placeholders)
+            if self._monotonic() - self._compared_at >= self.config.poll_program_interval:
+                # a restart of ebusd the bridge did not notice, with other names for as many values
+                self._to_compare, self._compared_at = set(self.present_circuits), self._monotonic()
+            to_compare = self._to_compare | {key.split("/", 1)[0] for key in self.mismatched}
+            if to_compare and not new_circuits:
+                await self._compare(self._of_present(sorted(to_compare)))
         except EbusdConnectionError as err:
             _LOGGER.warning("ebusd does not answer: %s", err)
             self.ebusd_reachable = False
@@ -530,6 +615,8 @@ class WeishauptEngine:
             # circuits where a heating module answers at the room unit's address: the few messages it has only
             "module_circuits": list(self.module_circuits),
             "manager_status": self.manager_status,
+            # ebusd has other fields for them than the metadata (another release): not read
+            "mismatched_messages": sorted(self.mismatched),
             # the hypotheses of the definitions (4.0.0 and later): read and published marked experimental only when
             # on; `listed`: those ebusd holds (granted NOT_YET_CONFIRMED) on the devices of this bus
             "experimental_reads": {
@@ -559,9 +646,10 @@ class WeishauptEngine:
         whole document of the definitions 3.3.0 (958 messages) is over 2 MB, the default packet limit of a Mosquitto
         2.1 broker, which closes the connection of a client that sends more. `alternates` (definitions 4.1.0: second
         paths to established values, at the ebusd level `service` the bridge is not given) is left out too: the bridge
-        reads none of them. Every other part is the document's."""
+        reads none of them. So are the messages of `mismatched`, with the groups that need them. Every other part is the
+        document's."""
         present = set(self.present_circuits)
-        unlisted = self.unlisted_hypotheses() | self.without_their_device()
+        unlisted = self.unlisted_hypotheses() | self.without_their_device() | self.mismatched.keys()
         messages: dict[str, Any] = {}
         for key, msg in self.raw_metadata.get("messages", {}).items():
             if msg.get("circuit") not in present or key in unlisted:
@@ -578,6 +666,12 @@ class WeishauptEngine:
         meta["messages"] = messages
         if isinstance(self.raw_metadata.get("groups"), list):
             meta["groups"] = [group for group in self.raw_metadata["groups"] if group.get("circuit") in present]
+            if self.mismatched:
+                programs = {f"{circuit}/{prog_id}" for circuit, prog_id in self.programs_left_out()}
+                members = {id(group): [key for key in group["members"] if key not in self.mismatched]
+                           for group in meta["groups"]}
+                meta["groups"] = [{**group, "members": members[id(group)]} for group in meta["groups"]
+                                  if members[id(group)] and f"{group['circuit']}/{group['id']}" not in programs]
         return meta
 
     def unlisted_hypotheses(self) -> set[str]:
@@ -613,13 +707,14 @@ class WeishauptEngine:
             and not (spec.ebusd_source is None and self.own_address and self.own_address != "31")
         }
         programs = {key: program for key, program in self.programs.items() if self._can_send(program.circuit)}
+        left_out = self.unlisted_hypotheses() | self.without_their_device() | self.mismatched.keys()
         return descriptor.build(
             self.model,
             self.raw_metadata,
             self.config,
             circuits=self.present_circuits,
             manager_status=self.manager_status,
-            left_out=self.unlisted_hypotheses() | self.without_their_device(),
+            left_out=left_out,
             specs=specs,
             programs=programs,
             max_per_hour=self.guard.max_per_hour,
@@ -778,14 +873,15 @@ class WeishauptEngine:
         """`read(circuit, name)` of `msg` by its name; when ebusd does not know that name (it runs older definitions
         than the metadata), where the message was read before (`Model.fallbacks`: its former name, or the broadcast
         it was decoded as). The values are taken by position under the names of the metadata. The reading loop
-        and `refresh` read alike."""
+        and `refresh` read alike. EbusdOtherFields for a message of `mismatched`."""
+        self._refuse_mismatched(msg.key)
         try:
-            return await read(msg.circuit, msg.name)
+            return await self._in_order(msg, await read(msg.circuit, msg.name))
         except EbusdNotFound:
             for key in self.model.fallbacks(msg):
                 circuit, name = key.split("/", 1)
                 try:
-                    return await read(circuit, name)
+                    return await self._in_order(msg, await read(circuit, name))
                 except EbusdNotFound:
                     continue
             raise
@@ -989,6 +1085,8 @@ class WeishauptEngine:
                 for name, decoded in unit.items():
                     if f"{circuit}/{name}" not in self.model.messages:  # a module was found meanwhile in its place
                         continue
+                    if f"{circuit}/{name}" in self.mismatched:  # found so after it was read
+                        continue
                     if name not in circuit_state or circuit_state[name] != decoded:
                         circuit_state[name] = decoded
                         circuit_changed = True
@@ -1072,6 +1170,8 @@ class WeishauptEngine:
             return False
         if prog_id not in self._groups_by_circuit.get(circuit, {}):  # a module was found meanwhile in place of the unit
             return False
+        if (circuit, prog_id) in self.programs_left_out():  # found so while it was read
+            return False
         payload = {
             "circuit": circuit,
             "program": prog_id,
@@ -1126,6 +1226,9 @@ class WeishauptEngine:
         for circuit in self._of_present(circuits):
             for prog_id, group in self._groups_by_circuit.get(circuit, {}).items():
                 key = f"{circuit}/{prog_id}"
+                if (circuit, prog_id) in self.programs_left_out():
+                    self._answered(key)
+                    continue
                 if not unread or key in self.unread:
                     try:
                         if await self._poll_single_program(circuit, prog_id, group):
@@ -1182,7 +1285,7 @@ class WeishauptEngine:
                     self._stale.update(entry.key for entry in entries)
             except (EbusdConnectionError, EbusdNoSignal, EbusdNotLoaded):
                 raise
-            except (EbusdNoData, EbusdNotFound):
+            except (EbusdNoData, EbusdNotFound, EbusdOtherFields):
                 continue
             except EbusdError as err:
                 _LOGGER.debug("Read %s failed: %s", msg.key, err)
@@ -1191,6 +1294,8 @@ class WeishauptEngine:
                     raw_map[msg.key] = self._fault_reads[msg.key]
         if self._written[f"{circuit}/faults"] != refreshed:  # an entry read before may be the former one
             return await self._poll_circuit_faults(circuit)
+        if self.mismatched.keys() >= {entry.key for entry in entries}:  # nothing of the memory is read: it is not empty
+            return False
         if refused is None:
             self._refusals.pop(circuit, None)
         else:
@@ -1340,8 +1445,10 @@ class WeishauptEngine:
 
     async def _read_linked_bound(self, other: LinkedSetting) -> float:
         """Read a sibling setting from the bus and return its current value, or raise WriteRefused('linked_unknown')."""
+        if other.key in self.mismatched:
+            raise WriteRefused("linked_unknown", other=other.key)
         try:
-            other_vals = await self.client.read_from_bus(other.circuit, other.name)
+            other_vals = await self._read_for_write(other.circuit, other.name)
         except EbusdError:
             other_vals = ()
         bound = other.value(other_vals)
@@ -1369,6 +1476,9 @@ class WeishauptEngine:
         spec = self.specs.get(key)
         if spec is None or circuit in self.boiler_circuits:
             return {**base, "status": "refused", "reason": "read_only"}
+        if key in self.mismatched:  # what it holds before and after the write could not be read
+            return {**base, "status": "refused", "reason": "read_only",
+                    "detail": f"ebusd has other fields than the metadata: {self.mismatched[key]}"}
 
         is_installer = spec.installer
         if is_installer and topic_level != "installer":
@@ -1402,7 +1512,7 @@ class WeishauptEngine:
     ) -> tuple[int, Any, float, float, bool]:
         """Read current value of `spec` and any linked bounds from the bus."""
         try:
-            before_vals = await self.client.read_from_bus(spec.circuit, spec.name)
+            before_vals = await self._read_for_write(spec.circuit, spec.name)
         except EbusdError as err:
             raise WriteRefused("read_failed", setting=spec.key, reason=str(err)) from err
         before_raw = spec.raw_of_values(before_vals)
@@ -1491,7 +1601,7 @@ class WeishauptEngine:
                                     self.client.write_register(circuit, telegram, spec.ebusd_source))
 
                 try:
-                    after_vals = await self.client.read_from_bus(circuit, name)
+                    after_vals = await self._read_for_write(circuit, name)
                     after_raw = spec.raw_of_values(after_vals)
                 except EbusdError as err:
                     return {
@@ -1562,7 +1672,7 @@ class WeishauptEngine:
             for slot_key, target_raw in zip(prog.slots[day_num], target_raws):
                 slot_spec = self.slot_specs[slot_key]
                 try:
-                    cur_vals = await self.client.read_from_bus(circuit, slot_spec.name)
+                    cur_vals = await self._read_for_write(circuit, slot_spec.name)
                 except EbusdError as err:
                     raise WriteRefused("read_failed", setting=slot_spec.key, reason=str(err)) from err
                 if slot_spec.raw_of_values(cur_vals) == target_raw:
@@ -1590,7 +1700,7 @@ class WeishauptEngine:
         }
 
         prog = self.programs.get(prog_key)
-        if prog is None:
+        if prog is None or (circuit, program_id) in self.programs_left_out():
             existing = self.programs_state.get(circuit, {}).get(program_id)
             if existing and existing.get("shared_with"):
                 return {**base, "status": "refused", "reason": "shared_with", "detail": f"stored on {existing['shared_with']}"}
@@ -1615,7 +1725,7 @@ class WeishauptEngine:
                     unsure = slot_spec.key
                     await self._counted(slot_spec.register_id,
                                         self.client.write_register(circuit, telegram, slot_spec.ebusd_source))
-                    after_vals = await self.client.read_from_bus(circuit, slot_spec.name)
+                    after_vals = await self._read_for_write(circuit, slot_spec.name)
                     if slot_spec.raw_of_values(after_vals) != target_raw:
                         return {
                             **base,
@@ -1711,7 +1821,8 @@ class WeishauptEngine:
             circuit, msg_name = msg.circuit, msg.name
             part = None
             if msg.kind == "program_slot":
-                if msg.group not in self._groups_by_circuit.get(circuit, {}):
+                if msg.group not in self._groups_by_circuit.get(circuit, {}) \
+                        or (circuit, msg.group) in self.programs_left_out():
                     not_refreshed.append({"item": item, "reason": "read_failed",
                                           "detail": "a slot of a weekly program that is not published"})
                     continue
