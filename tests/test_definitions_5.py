@@ -21,6 +21,7 @@ from unittest import mock
 
 import jsonschema
 
+from test_bridge import _hc1_slot_defs
 from test_definitions_3 import SCHEMA
 from test_definitions_3_3 import RawPublisher
 from test_definitions_3_7 import BASE
@@ -330,6 +331,7 @@ class OtherMessages(Case):
     async def _with(self, *other: str, **more: Any) -> tuple[Other, RawPublisher, WeishauptEngine, MqttBridge]:
         bus = Other(RAW_48, REFERENCE)
         bus.other = other
+        bus.lines = {**bus.lines, "fs1": bus.lines["fs1"] + _hc1_slot_defs()}
         return bus, *await self._start(RAW_48, bus, writes_enabled=True, installer_writes_enabled=True, **more)
 
     async def test_a_setting(self) -> None:
@@ -350,6 +352,40 @@ class OtherMessages(Case):
         bus.other = ()
         await engine.refresh_devices()
         self.assertEqual((engine.mismatched, engine.unread), ({}, {"fs1/RoomNormalTemp"}))
+
+    async def test_a_write_after_ebusd_restarted_unnoticed(self) -> None:
+        """The write is the first to meet the other fields: the values before it are not taken from the wrong one."""
+        for other, reason in (("fs1/RoomNormalTemp", "read_failed"), ("fs1/RoomSetbackTemp", "linked_unknown"),
+                              ("fs1/HCProgram1Tue2", "read_failed")):
+            with self.subTest(other):
+                bus, _, engine, _ = await self._with()
+                self.assertEqual(engine.mismatched, {})
+                self.assertIn("fs1/heating1", engine.programs)
+                bus.other = (other,)
+                bus.recorded[other] = ("7", *bus.recorded[other])
+                if "HCProgram" in other:
+                    answer = await engine.write_program("fs1", "heating1", {"2": ["06:00-08:00", "10:00-12:00"]})
+                else:
+                    answer = await engine.write_setting("fs1", "RoomNormalTemp", 21.5, topic_level="user")
+                self.assertEqual((answer["status"], answer["reason"]), ("refused", reason))
+                self.assertEqual(bus.writes, [])
+                self.assertEqual(list(engine.mismatched), [other])
+
+    async def test_a_read_back_with_other_fields(self) -> None:
+        bus, _, engine, _ = await self._with()
+        write = bus.write_register
+
+        async def restarted(circuit: str, telegram: str, source: str | None) -> str:
+            answer = await write(circuit, telegram, source)
+            bus.other = ("fs1/RoomNormalTemp",)
+            bus.recorded["fs1/RoomNormalTemp"] = ("7", *bus.recorded["fs1/RoomNormalTemp"])
+            return answer
+
+        bus.write_register = restarted  # type: ignore[method-assign]
+        answer = await engine.write_setting("fs1", "RoomNormalTemp", 21.5, topic_level="user")
+        self.assertEqual(answer["status"], "error")
+        self.assertIn("read_back_failed: ebusd has other fields", answer["reason"])
+        self.assertEqual(len(bus.writes), 1)
 
     async def test_a_weekly_program(self) -> None:
         bus, pub, engine, bridge = await self._with("fs1/HCProgram1Tue2")

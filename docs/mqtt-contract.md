@@ -162,6 +162,8 @@ Published at startup and whenever any field changes (looked at after each readin
   A field with a former name (`renamed_from`), fields one of the two has more at the end, a hidden field with another
   name, and another number type are no difference. Nor is a message ebusd does not list. The definitions of ebusd are
   compared at start, after ebusd was away, every hour, and when an answer has another number of values than expected.
+  That holds for the reads of a write too: a difference found there refuses the command before anything is sent, with
+  `read_failed` (the setting or a slot itself) or `linked_unknown` (a setting it is held to).
 - `experimental_reads` (from 0.5.0): the hypotheses of the definitions (4.0.0 and later, messages of
   `status: "hypothesis"` whose lines carry the ebusd level `NOT_YET_CONFIRMED`). `enabled`: the option
   `EXPERIMENTAL_READS` (add-on option `experimental_reads`); `hypotheses`: how many the definitions carry

@@ -509,6 +509,12 @@ class WeishauptEngine:
             self._sizes[msg.key] = len(raw)
         return raw
 
+    async def _read_for_write(self, circuit: str, name: str) -> tuple[str, ...]:
+        """A read from the device before or after a write, its values in the order of the metadata (`_in_order`)."""
+        raw = await self.client.read_from_bus(circuit, name)
+        msg = self.model.messages.get(f"{circuit}/{name}")
+        return raw if msg is None else await self._in_order(msg, raw)
+
     def _refuse_mismatched(self, key: str) -> None:
         if key in self.mismatched:
             raise EbusdOtherFields(f"ebusd has other fields than the metadata: {self.mismatched[key]}")
@@ -1442,7 +1448,7 @@ class WeishauptEngine:
         if other.key in self.mismatched:
             raise WriteRefused("linked_unknown", other=other.key)
         try:
-            other_vals = await self.client.read_from_bus(other.circuit, other.name)
+            other_vals = await self._read_for_write(other.circuit, other.name)
         except EbusdError:
             other_vals = ()
         bound = other.value(other_vals)
@@ -1506,7 +1512,7 @@ class WeishauptEngine:
     ) -> tuple[int, Any, float, float, bool]:
         """Read current value of `spec` and any linked bounds from the bus."""
         try:
-            before_vals = await self.client.read_from_bus(spec.circuit, spec.name)
+            before_vals = await self._read_for_write(spec.circuit, spec.name)
         except EbusdError as err:
             raise WriteRefused("read_failed", setting=spec.key, reason=str(err)) from err
         before_raw = spec.raw_of_values(before_vals)
@@ -1595,7 +1601,7 @@ class WeishauptEngine:
                                     self.client.write_register(circuit, telegram, spec.ebusd_source))
 
                 try:
-                    after_vals = await self.client.read_from_bus(circuit, name)
+                    after_vals = await self._read_for_write(circuit, name)
                     after_raw = spec.raw_of_values(after_vals)
                 except EbusdError as err:
                     return {
@@ -1666,7 +1672,7 @@ class WeishauptEngine:
             for slot_key, target_raw in zip(prog.slots[day_num], target_raws):
                 slot_spec = self.slot_specs[slot_key]
                 try:
-                    cur_vals = await self.client.read_from_bus(circuit, slot_spec.name)
+                    cur_vals = await self._read_for_write(circuit, slot_spec.name)
                 except EbusdError as err:
                     raise WriteRefused("read_failed", setting=slot_spec.key, reason=str(err)) from err
                 if slot_spec.raw_of_values(cur_vals) == target_raw:
@@ -1719,7 +1725,7 @@ class WeishauptEngine:
                     unsure = slot_spec.key
                     await self._counted(slot_spec.register_id,
                                         self.client.write_register(circuit, telegram, slot_spec.ebusd_source))
-                    after_vals = await self.client.read_from_bus(circuit, slot_spec.name)
+                    after_vals = await self._read_for_write(circuit, slot_spec.name)
                     if slot_spec.raw_of_values(after_vals) != target_raw:
                         return {
                             **base,
