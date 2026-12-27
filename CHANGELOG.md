@@ -4,6 +4,13 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where earlier versions differ from this contract".
 
+## Unreleased
+
+- An answer of ebusd cut short, because ebusd closed the connection, is no longer taken as an answer, whatever was asked.
+  Only a read refused it before. A device that stopped sending could then be named silent too late, by as long as ebusd
+  had been away. A write whose answer is lost is reported as failed (`unavailable`), and counts for the write limits as
+  before.
+
 ## 0.6.9 (2026-12-26)
 
 The bridge for the definitions 4.8.0. It also corrects what is shown after a failed read or write, after a new fault of a

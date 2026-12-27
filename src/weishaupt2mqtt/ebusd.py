@@ -18,7 +18,9 @@ Formats as answered by ebusd 26.1 (recorded in tests/data/ebusd-golden.json):
   checksum of the fork, john30/ebusd#1825: the checksum byte too), refuses the command when none matches
   (`ERR: element not found`) or when it belongs to another circuit (`ERR: invalid argument`), and otherwise sends
   the telegram and answers the bytes of the acknowledgement (`00`);
-- an error is a line starting with `ERR: `.
+- an error is a line starting with `ERR: `;
+- a blank line ends every answer, also one after which ebusd closes the connection. Only the `ERR: shutdown` of an
+  ebusd that stops has none: it did not carry out the command.
 """
 from __future__ import annotations
 
@@ -257,10 +259,8 @@ class EbusdClient:
                 buf = b""
                 while b"\n\n" not in buf:
                     chunk = await asyncio.wait_for(reader.read(65536), self.timeout)
-                    if not chunk:
-                        if text.startswith("read "):  # ebusd went away while it read: an empty answer is no value
-                            raise ConnectionResetError("connection closed before the end of the answer")
-                        break
+                    if not chunk:  # ebusd went away: what came before is no answer, nor is nothing at all
+                        raise ConnectionResetError("connection closed before the end of the answer")
                     buf += chunk
             except (OSError, TimeoutError) as err:
                 raise EbusdConnectionError(f"no answer from ebusd: {err or type(err).__name__}") from err

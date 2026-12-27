@@ -7,6 +7,7 @@ import json
 import time
 import unittest
 from collections import Counter
+from collections.abc import Awaitable, Callable
 from typing import Any
 from unittest import mock
 
@@ -390,16 +391,57 @@ class LostDuringAFullRead(RestartCase):
 
 
 class AnAnswerCutShort(unittest.IsolatedAsyncioTestCase):
-    async def test_a_connection_closed_during_a_read_is_no_value(self) -> None:
+    """ebusd closes the connection before the blank line that ends an answer."""
+
+    async def _client(self, answer: bytes) -> EbusdClient:
         async def close(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
             await reader.readline()
+            writer.write(answer)
             writer.close()
 
         server = await asyncio.start_server(close, "127.0.0.1", 0)
-        async with server:
-            client = EbusdClient("127.0.0.1", server.sockets[0].getsockname()[1])
+        self.addCleanup(server.close)
+        return EbusdClient("127.0.0.1", server.sockets[0].getsockname()[1])
+
+    async def test_it_is_no_answer_whatever_was_asked(self) -> None:
+        telegram = "3550230500010203e8"
+        asked: dict[str, Callable[[EbusdClient], Awaitable[object]]] = {
+            "read": lambda c: c.read("fs1", "RoomNormalTemp", 60),
+            "info": lambda c: c.info(),
+            "find -f": lambda c: c.definitions("fs1"),
+            "find -p": lambda c: c.last_heard(),
+            "find of the clock": lambda c: c.last_broadcast_of_clock(),
+            "command": lambda c: c.command("find -f"),
+            "probe": lambda c: c.probe_write(telegram),
+            "write": lambda c: c.write_register("fs1", telegram, None),
+            "clock": lambda c: c.write_broadcast("fe070009" + "00" * 9, lambda: True),
+        }
+        cut = b"version: ebusd 26.1\nga315 Status = 00 /  [ZZ=any, lastup=2026-12-27 02:00:00, passive read]\nfs1 X"
+        for answer in (b"", cut, b"ERR: shutdown"):
+            client = await self._client(answer)
+            for name, ask in asked.items():
+                with self.subTest(name, answer=answer), self.assertRaises(EbusdConnectionError):
+                    await ask(client)
+
+    async def test_a_whole_answer_before_the_close_is_one(self) -> None:
+        client = await self._client(b"ga315 Status = 00 /  [ZZ=any, lastup=2026-12-27 02:00:00, passive read]\n\n")
+        self.assertEqual(await client.last_heard(), {"ga315/Status": "2026-12-27 02:00:00"})
+        self.assertEqual(await (await self._client(b"ERR: element not found\n\n")).last_heard(), {})
+
+    async def test_the_time_ebusd_was_last_asked_stays(self) -> None:
+        engine = WeishauptEngine(Config(), client=await self._client(b""))
+        engine.ebusd_reachable, engine._heard_taken = True, 365.0
+        with self.assertRaises(EbusdConnectionError):
+            await engine._take_last_heard()
+        self.assertEqual(engine._heard_taken, 365.0)
+        self.assertFalse(engine.ebusd_reachable)
+
+    async def test_a_write_whose_answer_is_lost_counts_once(self) -> None:
+        engine = WeishauptEngine(Config(), client=await self._client(b""))
+        with mock.patch.object(engine.guard, "record") as record:
             with self.assertRaises(EbusdConnectionError):
-                await client.read("fs1", "RoomNormalTemp", 60)
+                await engine._counted("fs1/x", engine.client.write_register("fs1", "3550230500010203e8", None))
+        record.assert_called_once_with("fs1/x")
 
 
 if __name__ == "__main__":
