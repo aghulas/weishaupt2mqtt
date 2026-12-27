@@ -61,7 +61,8 @@ Plain text. `online` while the bridge is connected to the broker **and values ar
 `ebusd` answers, it has a signal on the bus, and the reading loop works. `offline` in every other
 case: published by the bridge when one of the three fails (the reason is `health` in
 `bridge/info`), and by the broker as MQTT Last Will and Testament (LWT) when the bridge's
-connection drops. The bridge publishes `online` again by itself when reading works again.
+connection drops. The bridge publishes `online` again by itself when reading works again. From 0.6.9
+it also publishes `offline` when it is stopped in order (Ctrl-C).
 
 **Back from `offline` (from 0.6.9).** On the same connection the bridge first publishes again every `<circuit>/state` it
 has read, changed or not, with `_silent` as of that moment, then `online`. On a new connection, or started again, it

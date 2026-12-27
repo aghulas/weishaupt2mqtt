@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from contextlib import suppress
 from typing import Any, Protocol
 
 from . import descriptor, metadata_parts
@@ -12,6 +13,7 @@ from .ebusd import EbusdConnectionError
 from .engine import WeishauptEngine, _now_iso as _now
 
 _LOGGER = logging.getLogger(__name__)
+STOP_TIMEOUT = 3.0  # seconds the bridge, when stopped, waits for the broker to take its `offline`
 
 
 class MqttPublisher(Protocol):
@@ -727,48 +729,54 @@ async def run_forever(config: Config) -> None:
             ) as client:
                 bridge = MqttBridge(config, engine, _AiomqttAdapter(client))
                 bridge.transport_errors = (aiomqtt.MqttError,)
-                for sub in bridge.subscriptions():
-                    if sub not in (bridge.topic("+/state"), bridge.topic(f"{metadata_parts.TOPIC}/+/+")):
-                        await client.subscribe(sub, qos=1)
-                        continue
-                    # Only to clean the retained states and metadata parts of an earlier run: a broker that refuses
-                    # it leaves them as they are, and the bridge goes on.
-                    try:
-                        granted = await client.subscribe(sub, qos=1)
-                    except aiomqtt.MqttError as err:
-                        _LOGGER.warning("No subscription to %s (%s): retained messages left as they are", sub, err)
-                    else:
-                        if _refused(granted):
-                            _LOGGER.warning("The broker refused %s: retained messages left as they are", sub)
-                await bridge.publish_startup()
-
-                async def listen() -> None:
-                    async for message in client.messages:
-                        await bridge.handle_message(str(message.topic), message.payload, retained=message.retain)
-
-                tasks = {
-                    asyncio.create_task(bridge.poll_loop(), name="reading loop"),
-                    asyncio.create_task(bridge.watch_health(), name="health watch"),
-                    asyncio.create_task(listen(), name="command loop"),
-                }
                 try:
-                    done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-                finally:
-                    if bridge._report_task is not None and not bridge._report_task.done():
-                        bridge._report_task.cancel()
-                        await asyncio.gather(bridge._report_task, return_exceptions=True)
-                    for task in tasks:
-                        task.cancel()
-                    await asyncio.gather(*tasks, return_exceptions=True)
-                # None of the three ends by itself: whichever did, say so and start over on a new connection.
-                for task in done:
-                    error = task.exception()
-                    if error is None or not isinstance(error, aiomqtt.MqttError):
-                        _LOGGER.error("The %s ended (%r): restarting on a new connection", task.get_name(), error)
-                        await bridge.publish_offline()
-                    if error is not None:
-                        raise error
-                raise RuntimeError("a loop of the bridge ended")
+                    for sub in bridge.subscriptions():
+                        if sub not in (bridge.topic("+/state"), bridge.topic(f"{metadata_parts.TOPIC}/+/+")):
+                            await client.subscribe(sub, qos=1)
+                            continue
+                        # Only to clean the retained states and metadata parts of an earlier run: a broker that refuses
+                        # it leaves them as they are, and the bridge goes on.
+                        try:
+                            granted = await client.subscribe(sub, qos=1)
+                        except aiomqtt.MqttError as err:
+                            _LOGGER.warning("No subscription to %s (%s): retained messages left as they are", sub, err)
+                        else:
+                            if _refused(granted):
+                                _LOGGER.warning("The broker refused %s: retained messages left as they are", sub)
+                    await bridge.publish_startup()
+
+                    async def listen() -> None:
+                        async for message in client.messages:
+                            await bridge.handle_message(str(message.topic), message.payload, retained=message.retain)
+
+                    tasks = {
+                        asyncio.create_task(bridge.poll_loop(), name="reading loop"),
+                        asyncio.create_task(bridge.watch_health(), name="health watch"),
+                        asyncio.create_task(listen(), name="command loop"),
+                    }
+                    try:
+                        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                    finally:
+                        if bridge._report_task is not None and not bridge._report_task.done():
+                            bridge._report_task.cancel()
+                            await asyncio.gather(bridge._report_task, return_exceptions=True)
+                        for task in tasks:
+                            task.cancel()
+                        await asyncio.gather(*tasks, return_exceptions=True)
+                    # None of the three ends by itself: whichever did, say so and start over on a new connection.
+                    for task in done:
+                        error = task.exception()
+                        if error is None or not isinstance(error, aiomqtt.MqttError):
+                            _LOGGER.error("The %s ended (%r): restarting on a new connection", task.get_name(), error)
+                            await bridge.publish_offline()
+                        if error is not None:
+                            raise error
+                    raise RuntimeError("a loop of the bridge ended")
+                except asyncio.CancelledError:
+                    # Stopped (Ctrl-C): the connection is closed in order, and the broker does not send the will.
+                    with suppress(Exception):
+                        await asyncio.wait_for(bridge.publish_offline(), STOP_TIMEOUT)
+                    raise
         except asyncio.CancelledError:
             raise
         except (aiomqtt.MqttError, OSError) as err:

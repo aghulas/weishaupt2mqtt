@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import unittest
+from collections.abc import AsyncIterator
 from datetime import datetime, timedelta
+from unittest import mock
 
 import test_bridge
 from test_starting_devices import GOOD, STATUS
-from weishaupt2mqtt.bridge import MqttBridge
+from weishaupt2mqtt.bridge import MqttBridge, run_forever
 from weishaupt2mqtt.engine import SILENT_AFTER, _Heard, _received_at
 
 KEY = "ka/Boiler2Status"
@@ -185,6 +187,56 @@ class GivenAgain(unittest.IsolatedAsyncioTestCase):
         self.pub.messages.clear()
         await asyncio.gather(self.bridge.publish_health(), self.bridge.publish_health())
         self.assertEqual(self._published(), [[], "online"])
+
+
+class Stopped(unittest.IsolatedAsyncioTestCase):
+    """`run_forever` cancelled (Ctrl-C): the connection is closed in order, so the broker does not send the will."""
+
+    async def _stopped(self, takes: bool = True) -> list[tuple[str, str]]:
+        sent: list[tuple[str, str]] = []
+        ready = asyncio.Event()
+
+        class Client:
+            def __init__(self, **_: object) -> None:
+                self.messages = self._none()
+
+            async def _none(self) -> AsyncIterator[object]:
+                ready.set()
+                await asyncio.Event().wait()
+                yield
+
+            async def __aenter__(self) -> Client:
+                return self
+
+            async def __aexit__(self, *_: object) -> None:
+                sent.append(("closed", ""))
+
+            async def subscribe(self, *_: object, **__: object) -> list[int]:
+                return [1]
+
+            async def publish(self, topic: str, payload: str, **_: object) -> None:
+                if ready.is_set() and not takes:
+                    await asyncio.Event().wait()
+                sent.append((topic, payload))
+
+        _, _, engine, bridge = await test_bridge.TestWeishaupt2Mqtt()._make_bridge()
+        engine.start = mock.AsyncMock()  # type: ignore[method-assign]
+        with (mock.patch("aiomqtt.Client", Client), mock.patch("weishaupt2mqtt.bridge.STOP_TIMEOUT", 0.05),
+              mock.patch("weishaupt2mqtt.bridge.WeishauptEngine", return_value=engine)):
+            task = asyncio.create_task(run_forever(bridge.config))
+            await asyncio.wait_for(ready.wait(), 5)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 5)
+        return sent
+
+    async def test_offline_is_the_last_word(self) -> None:
+        sent = await self._stopped()
+        self.assertIn(("weishaupt/bridge/state", "online"), sent)
+        self.assertEqual(sent[-2:], [("weishaupt/bridge/state", "offline"), ("closed", "")])
+
+    async def test_a_broker_that_does_not_answer_does_not_hold_it(self) -> None:
+        self.assertEqual((await self._stopped(takes=False))[-1], ("closed", ""))
 
 
 class ReceivedAt(unittest.TestCase):
