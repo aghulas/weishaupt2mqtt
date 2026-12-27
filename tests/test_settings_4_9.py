@@ -447,6 +447,30 @@ class ModuleInPlaceOfARoomUnit(Next):
         self.bus.answers["fs3/VersionMajor"] = EbusdError("read timeout")
         self.assertEqual((await self.send("fs3/HeatingCircuitType", "Universal"))["status"], "ok")
 
+    async def test_a_program_read_before_the_version_is_corrected(self) -> None:
+        """The version read by a later pass, or for a command: the topic then says `writable` as the refusal does."""
+        for by_command in (False, True):
+            await self.start()
+            self.engine.programs.update({"fs1/heating1": mock.Mock(), "fs3/heating1": mock.Mock()})
+            self.bus.registers["fs3/VersionMajor"] = 323
+            self.bus.answers["fs3/VersionMajor"] = EbusdError("read timeout")
+            await self.bridge.poll_pass()
+            topic = "weishaupt/fs3/program/heating1"
+            self.assertIs(self.pub.last(topic)["writable"], True)
+            days = self.pub.last(topic)["days"]
+            del self.bus.answers["fs3/VersionMajor"]
+            if by_command:
+                result = await self.engine.write_program("fs3", "heating1", {"1": ["06:00-22:00"]})
+                self.assertEqual(result["reason"], "no_room_unit")
+            await self.bridge.poll_pass()  # not an hourly one
+            self.assertEqual((self.pub.last(topic)["writable"], self.pub.last(topic)["days"]), (False, days))
+            self.assertIs(self.pub.last("weishaupt/fs1/program/heating1")["writable"], True)
+            # a room unit is put there again
+            self.bus.registers["fs3/VersionMajor"] = 327
+            await self.engine.poll_messages(("on_demand",))
+            await self.bridge.poll_pass()
+            self.assertIs(self.pub.last(topic)["writable"], True)
+
     async def test_nor_is_a_weekly_program(self) -> None:
         await self.start()
         self.bus.registers["fs3/VersionMajor"] = 372

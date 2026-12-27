@@ -554,7 +554,7 @@ class WeishauptEngine:
         self.signal_lost = False  # `info` says whether there is one now
         try:
             await self._take_circuits()
-            self._correct_stored_only()
+            self._correct_programs()
             new_circuits = list(self._new_circuits)
             if new_circuits:
                 await self._load_definitions()
@@ -1091,6 +1091,8 @@ class WeishauptEngine:
         if msg.name not in state or state[msg.name] != decoded:  # a first `null` counts
             state[msg.name] = decoded
             changed = True
+            if msg.name == VERSION and msg.circuit in self._room_units:
+                self._correct_programs()
         return changed
 
     async def poll_messages(self, poll_classes: tuple[str, ...], circuits: list[str] | None = None, *,
@@ -1236,7 +1238,7 @@ class WeishauptEngine:
         payload = {
             "circuit": circuit,
             "program": prog_id,
-            "writable": prog_key in self.programs and shared_with is None and circuit not in self.not_room_units(),
+            "writable": self._program_writable(circuit, prog_id, shared_with),
             "shared_with": shared_with,
             "stored_only": self.stored_only(group),
             "days": days_map,
@@ -1267,17 +1269,23 @@ class WeishauptEngine:
         own. Without one, the unit may handle the hot water itself."""
         return group.stored_only and self.system_manager
 
-    def _correct_stored_only(self) -> None:
-        """`stored_only` of the programs already read, when a system manager is found after them. They are then published
-        with what is left to report."""
+    def _program_writable(self, circuit: str, prog_id: str, shared_with: str | None) -> bool:
+        """`writable` of a weekly program: ebusd holds its write lines, no other device keeps it, and no heating module
+        answers in place of the room unit."""
+        return f"{circuit}/{prog_id}" in self.programs and shared_with is None and circuit not in self.not_room_units()
+
+    def _correct_programs(self) -> None:
+        """`stored_only` and `writable` of the programs already read, when a system manager, or the version of a device at
+        the address of a room unit, is found after them. They are then published with what is left to report."""
         for circuit, programs in self.programs_state.items():
             for prog_id, payload in programs.items():
                 group = self._groups_by_circuit.get(circuit, {}).get(prog_id)
                 if group is None:  # read while a module was found in place of the room unit (`_take_modules`)
                     continue
-                stored_only = self.stored_only(group)
-                if payload["stored_only"] != stored_only:
-                    payload.update({"stored_only": stored_only, "_updated": _now_iso()})
+                now = {"stored_only": self.stored_only(group),
+                       "writable": self._program_writable(circuit, prog_id, payload["shared_with"])}
+                if any(payload[key] != value for key, value in now.items()):
+                    payload.update({**now, "_updated": _now_iso()})
                     self._unreported.add(f"{circuit}/{prog_id}")
 
     async def poll_programs(self, circuits: list[str] | None = None, *, unread: bool = False) -> list[tuple[str, str]]:
