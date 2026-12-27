@@ -1,4 +1,4 @@
-"""The bridge ready for the definitions 5.0.0, which are not released: their metadata is made here from that of 4.8.0,
+"""The bridge ready for the definitions 5.0.0, which are not released: their metadata is made here from that of 4.9.0,
 with the changes planned for them.
 
 - `PowerDemand`: `ukn2` becomes `action`, a value list, hidden. `Status` of the WTC-A 12.00 and 03.15: `ukn2_8` becomes
@@ -27,7 +27,8 @@ from test_definitions_3_3 import RawPublisher
 from test_definitions_3_7 import BASE
 from test_definitions_4_0 import BOTH, INSTALL
 from test_definitions_4_7 import CASCADE
-from test_definitions_4_8 import EARLY_WTC_A, RAW_48, WTC_A, Ebusd48
+from test_definitions_4_8 import EARLY_WTC_A, WTC_A
+from test_definitions_4_9 import RAW_49, Ebusd49
 from test_oil_boiler import REFERENCE, _no_pause
 from weishaupt2mqtt import comparison
 from weishaupt2mqtt.bridge import MqttBridge
@@ -55,7 +56,7 @@ def _rename(fields: list[dict[str, Any]], old: str, new: str, values: dict[str, 
 
 def definitions_5(shown: bool = False) -> dict[str, Any]:
     """The metadata planned for 5.0.0. `shown`: the new field of `HcMode` is public."""
-    raw = copy.deepcopy(RAW_48)
+    raw = copy.deepcopy(RAW_49)
     raw["definitions"]["version"] = "5.0.0-rc.1"
     for key, message in raw["messages"].items():
         fields = message["fields"]
@@ -73,7 +74,7 @@ def definitions_5(shown: bool = False) -> dict[str, Any]:
 RAW_5 = definitions_5()
 
 
-class Ebusd(Ebusd48):
+class Ebusd(Ebusd49):
     """An ebusd on the definitions `raw`: it lists their fields, and answers their values in their order."""
 
     def __init__(self, raw: dict[str, Any], files: dict[str, str], levels: frozenset[str] = INSTALL) -> None:
@@ -148,7 +149,7 @@ class OneRelease(Case):
                          [True, True, True, True, False, False])
 
     async def test_no_release_differs_from_itself(self) -> None:
-        for raw in (RAW_48, RAW_5, definitions_5(shown=True)):
+        for raw in (RAW_49, RAW_5, definitions_5(shown=True)):
             for files in (REFERENCE, CASCADE, WTC_A, WTC_A_12, EARLY_WTC_A, OIL):
                 for levels, experimental in ((frozenset[str](), False), (INSTALL, False), (INSTALL, True), (BOTH, True)):
                     with self.subTest(raw["definitions"]["version"], files=files, levels=levels, experimental=experimental):
@@ -161,7 +162,7 @@ class OneRelease(Case):
                         self.assertEqual(engine._to_compare, set())
                         self.assertEqual(engine.bridge_info()["mismatched_messages"], [])
 
-    async def test_nothing_of_4_8_0_is_published_otherwise(self) -> None:
+    async def test_nothing_of_4_9_0_is_published_otherwise(self) -> None:
         async def nothing(*_: Any) -> tuple[dict[str, str], set[str]]:
             return {}, set()
 
@@ -171,9 +172,9 @@ class OneRelease(Case):
             return json.loads(text)
 
         for files in (REFERENCE, CASCADE, WTC_A):
-            pub, _, _ = await self._start(RAW_48, Ebusd(RAW_48, files, BOTH), experimental_reads=True)
+            pub, _, _ = await self._start(RAW_49, Ebusd(RAW_49, files, BOTH), experimental_reads=True)
             with mock.patch.object(comparison, "compare", nothing):
-                without, _, _ = await self._start(RAW_48, Ebusd(RAW_48, files, BOTH), experimental_reads=True)
+                without, _, _ = await self._start(RAW_49, Ebusd(RAW_49, files, BOTH), experimental_reads=True)
             self.assertEqual(told(pub), told(without))
 
     async def test_5_0_0_is_read(self) -> None:
@@ -191,7 +192,7 @@ class OneRelease(Case):
         self.assertNotIn("dhwsettemp", pub.last(f"{BASE}/em1/state")["HcMode"])
 
     async def test_the_fault_number_of_a_wtc_a(self) -> None:
-        for raw in (RAW_48, RAW_5):
+        for raw in (RAW_49, RAW_5):
             message = Model.from_dict(raw).messages["ga315/Status"]
             values = ["0"] * len(message.fields)
             values[1] = "33"
@@ -202,7 +203,7 @@ class OneRelease(Case):
 
 class TwoReleases(Case):
     async def test_hc_mode_is_left_out_and_named(self) -> None:
-        for metadata, ebusd in ((RAW_5, RAW_48), (RAW_48, RAW_5), (definitions_5(shown=True), RAW_48)):
+        for metadata, ebusd in ((RAW_5, RAW_49), (RAW_49, RAW_5), (definitions_5(shown=True), RAW_49)):
             with self.subTest(metadata["definitions"]["version"]):
                 with self.assertLogs("weishaupt2mqtt.engine", "WARNING") as logs:
                     pub, engine, _ = await self._start(metadata, Ebusd(ebusd, REFERENCE))
@@ -222,7 +223,7 @@ class TwoReleases(Case):
                 self.assertIn("SupplyHCTemp", pub.last(f"{BASE}/em2/state"))
 
     async def test_a_renamed_field_is_read_either_way(self) -> None:
-        for metadata, ebusd, name in ((RAW_5, RAW_48, "burnerheating"), (RAW_48, RAW_5, "burnerrunning")):
+        for metadata, ebusd, name in ((RAW_5, RAW_49, "burnerheating"), (RAW_49, RAW_5, "burnerrunning")):
             for circuit, files in (("ga12", WTC_A_12), ("ga315", {"08": WTC_A["08"], "50": "50.w.em1"})):
                 pub, engine, _ = await self._start(metadata, Ebusd(ebusd, files))
                 self.assertEqual(set(engine.mismatched), {"em1/HcMode"})
@@ -235,7 +236,7 @@ class TwoReleases(Case):
             for fld in message["fields"]:
                 if fld["name"] in ("action", "error"):
                     fld["skip"] = False
-        for ebusd, action, error in ((RAW_48, "6", "1"), (metadata, "HeatingOn", "on")):
+        for ebusd, action, error in ((RAW_49, "6", "1"), (metadata, "HeatingOn", "on")):
             with self.subTest(ebusd["definitions"]["version"]):
                 bus = Ebusd(ebusd, WTC_A_12)
                 for key, new, value in (("fs1/PowerDemand", "action", action), ("ga12/Status", "error", error)):
@@ -258,7 +259,7 @@ class TwoReleases(Case):
         self.assertEqual(parse_scalar(field({"1": "2", "2": "4"}), "2"), "2")
 
     async def test_back_once_both_are_of_one_release(self) -> None:
-        bus = Ebusd(RAW_48, REFERENCE)
+        bus = Ebusd(RAW_49, REFERENCE)
         pub, engine, bridge = await self._start(RAW_5, bus)
         self.assertEqual(set(engine.mismatched), set(MODULES))
         engine.client = Ebusd(RAW_5, REFERENCE)  # type: ignore[assignment]
@@ -273,7 +274,7 @@ class TwoReleases(Case):
 
     async def test_an_ebusd_restarted_unnoticed_with_another_release(self) -> None:
         """No loss of ebusd was seen: the number of the values says it, before one of them is taken."""
-        for metadata, ebusd in ((RAW_5, RAW_48), (RAW_48, RAW_5)):
+        for metadata, ebusd in ((RAW_5, RAW_49), (RAW_49, RAW_5)):
             pub, engine, bridge = await self._start(metadata, Ebusd(metadata, REFERENCE))
             self.assertIn("HcMode", pub.last(f"{BASE}/em1/state"))
             bridge.tick = 1  # a pass that does not look at the devices
@@ -292,8 +293,8 @@ class TwoReleases(Case):
             self.assertTrue(set(MODULES).isdisjoint(self._described(pub)))
 
     async def test_an_ebusd_that_was_away_is_compared_again(self) -> None:
-        bus = Ebusd(RAW_48, REFERENCE)
-        _, engine, bridge = await self._start(RAW_48, bus)
+        bus = Ebusd(RAW_49, REFERENCE)
+        _, engine, bridge = await self._start(RAW_49, bus)
         bus.down = True
         await engine.refresh_devices()
         self.assertFalse(engine.ebusd_reachable)
@@ -302,7 +303,7 @@ class TwoReleases(Case):
         self.assertEqual(set(engine.mismatched), set(MODULES))
 
     async def test_a_file_not_loaded_yet_is_compared_once_it_is(self) -> None:
-        bus = Ebusd(RAW_48, REFERENCE)
+        bus = Ebusd(RAW_49, REFERENCE)
         _, engine, _ = await self._start(RAW_5, bus)
         listed, loaded = bus.definitions, False
 
@@ -318,7 +319,7 @@ class TwoReleases(Case):
         self.assertEqual((set(engine.mismatched), engine._to_compare), (set(MODULES), set()))
 
     async def test_a_state_of_an_earlier_run(self) -> None:
-        pub, _, bridge = await self._start(RAW_5, Ebusd(RAW_48, REFERENCE))
+        pub, _, bridge = await self._start(RAW_5, Ebusd(RAW_49, REFERENCE))
         bridge._stated.discard("em1")
         await bridge.handle_message(f"{BASE}/em1/state", json.dumps({"HcMode": {"pump": "off"}, "OperatingMode": "x"}),
                                     retained=True)
@@ -329,10 +330,10 @@ class OtherMessages(Case):
     """What the plan of 5.0.0 does not touch is held to the same rule."""
 
     async def _with(self, *other: str, **more: Any) -> tuple[Other, RawPublisher, WeishauptEngine, MqttBridge]:
-        bus = Other(RAW_48, REFERENCE)
+        bus = Other(RAW_49, REFERENCE)
         bus.other = other
         bus.lines = {**bus.lines, "fs1": bus.lines["fs1"] + _hc1_slot_defs()}
-        return bus, *await self._start(RAW_48, bus, writes_enabled=True, installer_writes_enabled=True, **more)
+        return bus, *await self._start(RAW_49, bus, writes_enabled=True, installer_writes_enabled=True, **more)
 
     async def test_a_setting(self) -> None:
         bus, pub, engine, _ = await self._with("fs1/RoomNormalTemp")
@@ -405,7 +406,7 @@ class OtherMessages(Case):
         self.assertIn(topic, pub.retained)
 
     async def test_the_fault_memory(self) -> None:
-        entries = next(g["members"] for g in RAW_48["groups"] if (g["circuit"], g["family"]) == ("bc1", "fault_history"))
+        entries = next(g["members"] for g in RAW_49["groups"] if (g["circuit"], g["family"]) == ("bc1", "fault_history"))
         _, pub, engine, _ = await self._with(entries[0])
         self.assertIn("bc1", engine.faults_state)
         (group,) = [g for g in pub.metadata(BASE)["groups"] if (g["circuit"], g["family"]) == ("bc1", "fault_history")]
@@ -424,7 +425,7 @@ u,em1,HcMode,room-controller / heating-module exchange,30,50,5014,,ukn1_1,m,BI0:
 
 class Difference(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
-        self.old, self.new = Model.from_dict(RAW_48), Model.from_dict(RAW_5)
+        self.old, self.new = Model.from_dict(RAW_49), Model.from_dict(RAW_5)
 
     def test_as_ebusd_lists_it(self) -> None:
         (definition,) = parse_definitions(LISTED)

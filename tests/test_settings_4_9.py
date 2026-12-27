@@ -1,8 +1,8 @@
-"""The settings the definitions after 4.8.0 make writable, 85 of a first batch and 12 of a second, each taken as the metadata
+"""The 97 settings the definitions 4.9.0 make writable, 85 of a first batch and 12 of a second, each taken as the metadata
 gives it: no name of a setting is known to the bridge.
 
-The metadata is that of 4.8.0 with the write conditions of `SETTINGS`; the write lines are those ebusd lists for them, with
-the identifiers of the definitions. Nothing goes to a bus."""
+The metadata and the write lines are those of the release (`test_definitions_4_9`); `SETTINGS` is what is expected of them.
+Nothing goes to a bus."""
 
 from __future__ import annotations
 
@@ -17,18 +17,17 @@ from unittest import mock
 import jsonschema
 
 from test_bridge import FakePublisher
-from test_definitions_4_8 import RAW_48
+from test_definitions_4_9 import ADDED, LINES, RAW_49, SHARED, loaded
 from test_descriptor import SCHEMA_FILE
-from test_write_shapes import BASIC, Bus, Shapes
+from test_write_shapes import Bus, Shapes
 from weishaupt2mqtt.bridge import MqttBridge
 from weishaupt2mqtt.config import Config
-from weishaupt2mqtt.ebusd import BusAddress, Definition, EbusdError, EbusdInfo, EbusdInvalidArgument, FieldDefinition
+from weishaupt2mqtt.ebusd import BusAddress, EbusdError, EbusdInfo, EbusdInvalidArgument
 from weishaupt2mqtt.engine import WeishauptEngine
 from weishaupt2mqtt.model import Message, Model
 from weishaupt2mqtt.writes import write_note
 
-ADDRESSES = {"ka": "15", "em2": "51", "em3": "52", "fs1": "35", "fs2": "75", "fs3": "f5"}
-FILES = {"ka": "15.w.ka", "em2": "51.w.em2", "em3": "52.w.em3", "fs1": "35.w.fs1", "fs2": "75.w.fs2", "fs3": "f5.w.fs3"}
+ADDRESSES = {"ka": "15", "em1": "50", "em2": "51", "em3": "52", "fs1": "35", "fs2": "75", "fs3": "f5"}
 MODES = "values=1,3,4,5,11,12,13"
 # circuits, name, identifier of the write line, then its level, its range, what bounds it, the entries that may be written
 FIRST = f"""
@@ -79,17 +78,14 @@ fs1,fs3 LegionellaSetpoint 3d8705 install min=8 max=80 step=0.5 above=DHWSetback
 SECOND = """
 ka OperatingMode 091201 install values=1,5,11
 ka SequenceChange 61edfd install
-ka OutputMFA1Function 1df3fd install
+ka OutputMFA1Function 1df3fd install values=0,1,2,3
 ka OutputMFA2Function 1da4fd install
-ka OutputVAFunction a5f1fd install
+ka OutputVAFunction a5f1fd install values=0,1,2,3
 ka InputH1Function d9effd install
 ka InputN1Signal cdc2fd install
 fs1,fs2,fs3 HeatingCircuitType 197309 install
 fs1,fs3 InputH1Function 7e5b0a install
 """
-# what the room unit of circuits 1 and 2 keeps once
-SHARED = ("LegionellaSolar", "CircWithLegionella", "DHWLegionellaDay", "LegionellaCirculationTime", "LegionellaSetpoint",
-          "SummerTimeStartDay", "SummerTimeStartMonth", "SummerTimeEndDay", "SummerTimeEndMonth", "WTCDelay", "InputH1Function")
 NOTE = "after Standby and back the years of the holiday dates are 0"
 NOTED = ("fs1/OperatingMode", "fs3/OperatingMode")
 
@@ -107,41 +103,17 @@ SETTINGS = settings(FIRST) | settings(SECOND)
 
 
 def metadata(change: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
-    messages = {key: json.loads(json.dumps(m)) for key, m in RAW_48["messages"].items() if m["circuit"] in ADDRESSES}
-    for key, given in SETTINGS.items():
-        (fld,) = messages[key]["fields"]
-        fld.update({name: float(given[name]) for name in ("min", "max", "step") if name in given})
-        write: dict[str, Any] = {**BASIC, **{name: given[name] for name in ("below", "above") if name in given}}
-        if "install" in given:
-            write["level"] = "install"
-        if "values" in given:
-            write["values"] = {raw: fld["values"][raw] for raw in given["values"].split(",")}
-        messages[key]["write"] = write
-    for name in SHARED:
-        messages[f"fs2/{name}"]["shared_with"] = f"fs1/{name}"
-        messages[f"fs2/{name}"].pop("write", None)
+    messages = {key: json.loads(json.dumps(m)) for key, m in RAW_49["messages"].items() if m["circuit"] in ADDRESSES}
     if change is not None:
         change(messages)
-    return {**RAW_48, "messages": messages, "groups": [g for g in RAW_48["groups"] if g["circuit"] in ADDRESSES]}
+    return {**RAW_49, "messages": messages, "groups": [g for g in RAW_49["groups"] if g["circuit"] in ADDRESSES]}
 
 
 class Installation(Bus):
     """Every register of the settings of the metadata, on an installation with all of its devices."""
 
-    def __init__(self, raw: dict[str, Any]) -> None:
-        super().__init__(raw)
-        self.defs = {circuit: [] for circuit in ADDRESSES}
-        for key, given in SETTINGS.items():
-            message, circuit = raw["messages"][key], key.split("/")[0]
-            (fld,) = message["fields"]
-            entries = message["write"].get("values") or fld.get("values") or {}
-            text = ";".join(f"{raw}={entries[raw]}" for raw in sorted(entries, key=int)) or str(fld.get("divisor") or "")
-            fields = [FieldDefinition("value", "m", fld["type"], text, "")]
-            if fld["type"] == "TTQ":
-                fields.append(FieldDefinition("ign", "m", "IGN:1", "", ""))
-            comment = message["description"]["en"] + (f"; {NOTE}" if key in NOTED else "")
-            self.defs[circuit].append(Definition("w", circuit, message["name"], f"[WCRC] {comment}", tuple(fields),
-                                                 zz=ADDRESSES[circuit], pbsb="5023", id=given["id"]))
+    def __init__(self, raw: dict[str, Any], lines: dict[str, str]) -> None:
+        super().__init__(raw, lines)
         self.registers = {}
         for key, message in raw["messages"].items():
             shown = [f for f in message["fields"] if not f.get("skip")]
@@ -157,7 +129,7 @@ class Installation(Bus):
         return EbusdInfo("ebusd 26.1.p20261029", True, {
             "31": BusAddress("31", "master", own=True),
             **{address: BusAddress(address, "slave", manufacturer="Kromschroeder", ident="W",
-                                   files=(f"kromschroeder/{FILES[circuit]}.csv",)) for circuit, address in ADDRESSES.items()}})
+                                   files=(f"kromschroeder/{address}.w.{circuit}.csv",)) for circuit, address in ADDRESSES.items()}})
 
     def text(self, key: str) -> str:
         fld = next(f for f in self.metadata["messages"][key]["fields"] if not f.get("skip"))
@@ -169,14 +141,15 @@ class Installation(Bus):
 
 
 class Next(Shapes):
-    async def start(self, *, change: Callable[[dict[str, Any]], None] | None = None, **more: Any) -> None:  # type: ignore[override]
+    async def start(self, *, change: Callable[[dict[str, Any]], None] | None = None,  # type: ignore[override]
+                    lines: dict[str, str] | None = None, **more: Any) -> None:
         self.raw = metadata(change)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         path = Path(folder.name) / "metadata.json"
         path.write_text(json.dumps(self.raw), encoding="utf-8")
         config = Config(**{"metadata_path": path, "writes_enabled": True, "installer_writes_enabled": True, **more})
-        self.bus, self.pub, self.now = Installation(self.raw), FakePublisher(), 1000.0
+        self.bus, self.pub, self.now = Installation(self.raw, {**LINES, **(lines or {})}), FakePublisher(), 1000.0
         self.engine = WeishauptEngine(config, client=self.bus)  # type: ignore[arg-type]
         self.engine.guard._clock = lambda: self.now
         await self.engine.start()
@@ -196,10 +169,24 @@ class Next(Shapes):
 
 
 class EverySetting(Next):
-    async def test_the_bridge_takes_each_at_its_level(self) -> None:
+    def test_the_release_is_what_is_expected(self) -> None:
         self.assertEqual((len(settings(FIRST)), len(settings(SECOND))), (85, 12))
+        self.assertEqual(set(SETTINGS), ADDED)
+        lines = {f"{d.circuit}/{d.name}": d for found in loaded().values() for d in found}
+        for key, given in SETTINGS.items():
+            message = RAW_49["messages"][key]
+            (fld,), write = message["fields"], message["write"]
+            self.assertEqual((lines[key].id, lines[key].zz), (given["id"], ADDRESSES[message["circuit"]]), key)
+            self.assertEqual(write.get("level", ""), "install" if "install" in given else "", key)
+            self.assertEqual([fld.get(name) for name in ("min", "max", "step")],
+                             [float(given[name]) if name in given else None for name in ("min", "max", "step")], key)
+            self.assertEqual([write.get(name) for name in ("below", "above")], [given.get(name) for name in ("below", "above")],
+                             key)
+            self.assertEqual(",".join(write["values"]) if "values" in write else None, given.get("values"), key)
+
+    async def test_the_bridge_takes_each_at_its_level(self) -> None:
         await self.start()
-        self.assertEqual(set(self.engine.specs), set(SETTINGS))
+        self.assertEqual(set(self.engine.specs), set(LINES))
         for key, given in SETTINGS.items():
             self.assertEqual(self.level(key), "installer" if "install" in given else "user", key)
         document = self.pub.last("weishaupt/bridge/descriptor")
@@ -234,6 +221,8 @@ class EverySetting(Next):
         await self.start()
         numbers = [key for key, given in SETTINGS.items() if "min" in given]
         self.assertGreater(len(numbers), 40)
+        for circuit in ("ka", "fs1", "fs3"):
+            self.bus.registers.update({f"{circuit}/DHWMaxTemp": 550, f"{circuit}/LegionellaSetpoint": 550})
         for key in numbers:
             given, divisor = SETTINGS[key], self.field(key).get("divisor") or 1
             low, high, step = float(given["min"]), float(given["max"]), float(given.get("step", 1 / divisor))
@@ -242,11 +231,14 @@ class EverySetting(Next):
                 self.assertEqual((result["status"], result["reason"]), ("refused", "out_of_range"), (key, value))
             result = await self.send(key, low + step / 3)
             self.assertEqual(result["reason"], "invalid_step", key)
+            linked = "below" in given or "above" in given
+            if linked:  # the neighbours leave it room for one step more
+                held = self.engine.specs[key].value_of(self.bus.registers[key])
+                self.assertEqual((await self.send(key, held + step))["status"], "ok", key)
             for value in (low, low + step, high):
                 result = await self.send(key, value)
-                if "below" in given or "above" in given:  # a neighbour may hold it: tested by itself
-                    self.assertIn(result["status"], ("ok", "unchanged", "refused"))
-                    self.assertEqual(result.get("reason", "linked_bound"), "linked_bound", key)
+                if linked and result["status"] == "refused":  # a neighbour holds it
+                    self.assertEqual(result["reason"], "linked_bound", key)
                     continue
                 self.assertIn(result["status"], ("ok", "unchanged"), (key, value, result))
                 self.assertEqual((result["after"], self.bus.registers[key]), (value, round(value * divisor) & 0xFFFF), key)
@@ -296,7 +288,11 @@ class EverySetting(Next):
         def change(messages: dict[str, Any]) -> None:
             messages["fs3/HeatingCircuitType"]["write"]["values"] = {"1": "FloorHeating", "4": "Convector"}
 
-        await self.start(change=change)
+        key = "fs3/HeatingCircuitType"
+        line = LINES[key].replace("0=FloorBaseHeating;1=FloorHeating;2=Radiator60;3=Radiator70;4=Convector;5=Universal",
+                                  "1=FloorHeating;4=Convector")
+        self.assertNotEqual(line, LINES[key])
+        await self.start(change=change, lines={key: line})
         self.assertEqual((await self.send("fs3/HeatingCircuitType", "Convector"))["status"], "ok")
         self.assertEqual((await self.send("fs3/HeatingCircuitType", "Universal"))["reason"], "not_writable")
         self.assertEqual((await self.send("fs1/HeatingCircuitType", "Universal"))["status"], "ok")
@@ -482,7 +478,7 @@ class Notes(Next):
         self.assertNotIn("note", await self.send("ka/OperatingMode", "Standby", confirm=False))
 
     def test_only_a_comment_that_goes_on_after_the_description_has_one(self) -> None:
-        message: Message = Model.from_dict(RAW_48).messages["fs1/OperatingMode"]
+        message: Message = Model.from_dict(RAW_49).messages["fs1/OperatingMode"]
         assert message.description is not None
         for comment, note in (("[WCRC] operating mode; mind the years", {"en": "mind the years"}),
                               ("[WCRC] mode de fonctionnement ; attention", {"fr": "attention"}),

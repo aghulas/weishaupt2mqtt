@@ -1,8 +1,8 @@
 """Settings whose write line is not simply the read line of a list or a number: a list that may be written only in part
-(`write.values` of the metadata after 4.8.0), and a time of day.
+(`write.values` of the metadata, from 4.9.0), and a time of day.
 
-The metadata is that of the definitions 4.8.0 with the write conditions the next ones give (`WRITES`); the write lines are
-those ebusd lists for them (`find -f -w`). Nothing goes to a bus."""
+The metadata is that of the definitions 4.9.0, and the write lines are those ebusd lists for them (`find -f -w`), for five
+settings. Nothing goes to a bus."""
 
 from __future__ import annotations
 
@@ -16,7 +16,8 @@ from unittest import mock
 
 import jsonschema
 from test_bridge import FakeEbusdClient, FakePublisher
-from test_definitions_4_8 import RAW_48
+from test_definitions_4_9 import LINES as RELEASED
+from test_definitions_4_9 import RAW_49
 from test_descriptor import SCHEMA_FILE, level_problems
 from test_oil_boiler import _no_pause
 from weishaupt2mqtt.bridge import MqttBridge
@@ -29,40 +30,24 @@ from weishaupt2mqtt.writes import write_specs
 
 MODES = {"1": "Standby", "3": "HeatingOperation", "4": "SetbackOperation", "5": "HolidaySummer", "11": "HeatingProgram1",
          "12": "HeatingProgram2", "13": "HeatingProgram3"}
-BASIC = {"source": "ff", "runtime_checksum": True, "risk": "regulation", "proof": "change-observed", "open": []}
-WRITES: dict[str, dict[str, Any]] = {
-    "ka/DHWLoadingPriority": {**BASIC, "level": "install", "values": {"0": "Priority", "2": "Parallel"}},
-    "fs1/OperatingMode": {**BASIC, "values": MODES},
-    "em2/OperatingMode": {**BASIC, "values": MODES},
-    "ka/LegionellaStartTime": {**BASIC, "level": "install"},
-    "fs1/LegionellaStartTime": {**BASIC, "level": "install"},
-}
-MODE_LIST = ";".join(f"{raw}={name}" for raw, name in MODES.items())
-LINES = {
-    "ka/DHWLoadingPriority": "w,ka,DHWLoadingPriority,[WCRC] priority,,15,5023,d82300,value,m,SIN,0=Priority;2=Parallel,,",
-    "fs1/OperatingMode": f"w,fs1,OperatingMode,[WCRC] operating mode,,35,5023,091201,value,m,SIN,{MODE_LIST},,",
-    "ka/LegionellaStartTime": "w,ka,LegionellaStartTime,[WCRC] start,,15,5023,d5f4fd,value,m,TTQ,,,,ign,m,IGN:1,,,",
-    "fs1/LegionellaStartTime": "w,fs1,LegionellaStartTime,[WCRC] start,,35,5023,d5f4fd,value,m,TTQ,,,,ign,m,IGN:1,,,",
-    "em2/OperatingMode": f"w,em2,OperatingMode,[WCRC] operating mode,,51,5023,091201,value,m,SIN,{MODE_LIST},,",
-}
+KEYS = ("ka/DHWLoadingPriority", "fs1/OperatingMode", "em2/OperatingMode", "ka/LegionellaStartTime", "fs1/LegionellaStartTime")
+LINES = {key: RELEASED[key] for key in KEYS}
 TIMES = ("ka/LegionellaStartTime", "fs1/LegionellaStartTime")
 CIRCUITS = ("ka", "fs1", "em2")
 
 
 def metadata(change: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
-    """The metadata of three circuits, with the write conditions of `WRITES`; `change` alters the messages."""
-    messages = {key: dict(m) for key, m in RAW_48["messages"].items() if m["circuit"] in CIRCUITS}
-    for key, write in WRITES.items():
-        messages[key]["write"] = dict(write)
+    """The metadata of three circuits; `change` alters the messages."""
+    messages = {key: json.loads(json.dumps(m)) for key, m in RAW_49["messages"].items() if m["circuit"] in CIRCUITS}
     if change is not None:
         change(messages)
-    return {**RAW_48, "messages": messages, "groups": [g for g in RAW_48["groups"] if g["circuit"] in CIRCUITS]}
+    return {**RAW_49, "messages": messages, "groups": [g for g in RAW_49["groups"] if g["circuit"] in CIRCUITS]}
 
 
 def loaded(lines: dict[str, str] | None = None) -> dict[str, list[Definition]]:
     out: dict[str, list[Definition]] = {circuit: [] for circuit in CIRCUITS}
     for definition in parse_definitions("\n".join((lines or LINES).values())):
-        out[definition.circuit].append(definition)
+        out.setdefault(definition.circuit, []).append(definition)
     return out
 
 
@@ -131,7 +116,7 @@ class Shapes(unittest.IsolatedAsyncioTestCase):
     async def send(self, key: str, value: Any, **more: Any) -> dict[str, Any]:
         """Publish a write on the topic of the setting, confirmed at the installer level; its result."""
         circuit, name = key.split("/")
-        installer = WRITES.get(key, {}).get("level") == "install"
+        installer = RAW_49["messages"][key]["write"].get("level") == "install"
         body = {name: value, **({"confirm": True} if installer else {}), **more}
         await self.bridge.handle_message(f"weishaupt/{circuit}/{'installer/' if installer else ''}set", json.dumps(body))
         return self.pub.last(f"weishaupt/{circuit}/result")
@@ -222,7 +207,7 @@ class PartOfAList(Shapes):
 
     def test_a_shorter_line_the_metadata_does_not_announce_is_refused(self) -> None:
         def change(messages: dict[str, Any]) -> None:
-            for key in WRITES:
+            for key in KEYS:
                 messages[key]["write"].pop("values", None)
 
         specs, _, _ = write_specs(Model.from_dict(metadata(change)), loaded())
@@ -390,22 +375,11 @@ NORMAL, SETBACK = "em2/NormalSupplyTemp", "em2/SetbackSupplyTemp"
 
 
 class BoundsOfSettingsOnlyRead(Shapes):
-    """An ebusd not granted the level `install` lists no write line of SupplyMaxTemp and SupplyMinTemp of em2: they bound
-    the two flow temperature setpoints all the same."""
+    """An ebusd that lists no write line of SupplyMaxTemp and SupplyMinTemp of em2: they bound the two flow temperature
+    setpoints all the same."""
 
     async def start(self, **more: Any) -> None:
-        lines = {key: f"w,em2,{key[4:]},[WCRC] flow setpoint,,51,5023,{register},value,m,SIN,10,°C,"
-                 for key, register in ((NORMAL, "392901"), (SETBACK, "dd2a01"))}
-        further = more.pop("change", None)
-
-        def change(messages: dict[str, Any]) -> None:
-            limits = {**BASIC, "min": 8, "max": 85, "step": 0.5}
-            messages[NORMAL]["write"] = {**limits, "above": "SetbackSupplyTemp", "below": "SupplyMaxTemp"}
-            messages[SETBACK]["write"] = {**limits, "above": "SupplyMinTemp", "below": "NormalSupplyTemp"}
-            if further is not None:
-                further(messages)
-
-        await super().start(lines=lines, change=change, **more)
+        await super().start(lines={key: RELEASED[key] for key in (NORMAL, SETBACK)}, **more)
         self.bus.registers.update({NORMAL: 500, SETBACK: 300})
         self.bus.answers.update({"em2/SupplyMaxTemp": "60.0", "em2/SupplyMinTemp": "20.0"})
 
@@ -462,7 +436,7 @@ class Descriptor(Shapes):
                             ("em2/OperatingMode", list(MODES.values()))):
             self.assertEqual((parameters[key]["write_state"], parameters[key]["write"]["values"]), ("open", values))
             self.assertEqual(list(parameters[key]["fields"][0]["value_labels"]),
-                             list(RAW_48["messages"][key]["fields"][0]["values"].values()))
+                             list(RAW_49["messages"][key]["fields"][0]["values"].values()))
             self.assertNotIn("format", parameters[key]["write"])
 
     async def test_a_time_has_a_format_and_no_numeric_bounds(self) -> None:
@@ -478,5 +452,7 @@ class Descriptor(Shapes):
 
         parameters = await self.parameters(change=change)
         carrying = {key for key, p in parameters.items() if {"values", "format"} & set(p.get("write", {}))}
-        self.assertEqual(carrying, set(WRITES) - {"ka/DHWLoadingPriority"})
+        given = {key for key, m in self.bus.metadata["messages"].items() if "values" in m.get("write", {})}
+        self.assertEqual(carrying, given | set(TIMES))
+        self.assertNotIn("ka/DHWLoadingPriority", carrying)
         self.assertEqual(parameters["ka/DHWLoadingPriority"]["write_state"], "closed_here")

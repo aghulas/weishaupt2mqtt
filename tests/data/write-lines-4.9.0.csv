@@ -1,0 +1,184 @@
+w,ka,BlockingTime,[WCRC] blocking time before a further boiler of the cascade is switched on,,15,5023,4c2500,value,m,SIN,,min,minutes
+w,ka,CalorifierExcessTemp,"[WCRC] calorifier (buffer storage) excess, to make up for the losses of the pipes (parameter 561)",,15,5023,ade3fd,value,m,SIN,10,K,temperature difference
+w,ka,CalorifierSwitchDiff,[WCRC] switching differential of the calorifier,,15,5023,f1e2fd,value,m,SIN,10,K,temperature difference
+w,ka,ChangeOverTime,[WCRC] running time after which the boiler sequence of the cascade changes over,,15,5023,3decfd,value,m,SIN,,h,hours
+w,ka,CircWithLegionella,[WCRC] circulation pump during the legionella protection,,15,5023,f3f313,value,m,SIN,0=off;1=on,,off or on
+w,ka,DeCoupleExcessTemp,[WCRC] de-couple excess over the system setpoint (parameter 551),,15,5023,11e8fd,value,m,SIN,10,K,temperature difference
+w,ka,DeCoupleMaxTemp,[WCRC] de-couple maximum temperature (parameter 553),,15,5023,dde6fd,value,m,SIN,10,°C,temperature
+w,ka,DeCoupleMinTemp,[WCRC] minimum temperature at the de-couple sensor,,15,5023,81e7fd,value,m,SIN,10,°C,temperature
+w,ka,DHWExcessTemp,"[WCRC] hot water excess over its setpoint, as a temperature difference (parameter 576)",,15,5023,142d00,value,m,SIN,10,K,temperature difference
+w,ka,DHWLegionellaDay,[WCRC] day of the legionella protection,,15,5023,5d0101,value,m,SIN,0=off;1=Monday;2=Tuesday;3=Wednesday;4=Thursday;5=Friday;6=Saturday;7=Sunday,,"day of the week, or off"
+w,ka,DHWLoadingPriority,[WCRC] priority of the hot water loading over the heating circuit,,15,5023,d82300,value,m,SIN,0=Priority;2=Parallel,,priority of the hot water loading over the heating circuit
+w,ka,DHWLoadTime,[WCRC] maximum hot water loading time,,15,5023,f18001,value,m,SIN,,min,minutes
+w,ka,DHWMaxLoad,"[WCRC] maximum boiler load for hot water (Engineer DHW, register 5106)",,15,5023,aff213,value,m,SIN,,%,"boiler load in whole percent, two bytes"
+w,ka,DHWMaxTemp,"[WCRC] maximum hot water setpoint (Engineer DHW, register 385)",,15,5023,ad8101,value,m,SIN,10,°C,temperature
+w,ka,DHWSetbackTemp,[WCRC] reduced hot-water setpoint (parameter 573),,15,5023,128a02,value,m,SIN,10,°C,temperature
+w,ka,DHWSetpoint,[WCRC] configured hot water setpoint,,15,5023,541300,value,m,SIN,10,°C,temperature
+w,ka,DHWSwitchDiff,"[WCRC] hot water switching differential, below the setpoint",,15,5023,794001,value,m,SIN,10,K,temperature difference
+w,ka,InputH1Function,"[WCRC] function of input H1 (register 65007); choices of the WCM-KA 2.0 and 3.0 (5 on the 3.0 only); on a first WCM-KA 2 is the system standby, 3 the special level",,15,5023,d9effd,value,m,SIN,0=HeatingRelease;1=DHWRelease;2=BoilerStandby;3=SystemStandby;4=SpecialLevel;5=BoilerLock,,function of the H1 input of the system manager
+w,ka,InputN1Signal,[WCRC] signal of the N1 analogue input (register 64962),,15,5023,cdc2fd,value,m,SIN,0=Voltage2To10;1=Current4To20,,signal of the N1 analogue input: 2 to 10 V or 4 to 20 mA
+w,ka,LegionellaCirculationTime,[WCRC] running time of the circulation pump during legionella protection,,15,5023,29b109,value,m,SIN,,s,seconds
+w,ka,LegionellaSetpoint,[WCRC] hot water setpoint of the legionella protection,,15,5023,3d8705,value,m,SIN,10,°C,temperature
+w,ka,LegionellaSolar,[WCRC] solar recovery during the legionella protection,,15,5023,4bf113,value,m,SIN,0=off;1=on,,off or on
+w,ka,LegionellaStartTime,[WCRC] start time of the legionella protection (parameter 581),,15,5023,d5f4fd,value,m,TTQ,,,,ign,m,IGN:1,,,
+w,ka,ModulationDiffTemp,[WCRC] modulation differential added to the system setpoint for the modulation limit (parameter 538),,15,5023,4de9fd,value,m,SIN,10,K,temperature difference
+w,ka,ModulationMax,[WCRC] upper limit of the optimal operating range of the cascade,,15,5023,a9eafd,value,m,SIN,,%,percent
+w,ka,ModulationMin,[WCRC] lower limit of the optimal operating range of the cascade,,15,5023,f5ebfd,value,m,SIN,,%,percent
+w,ka,OperatingMode,"[WCRC] operating mode of the system manager, in the list of the heating circuits: 11 (HeatingProgram1) is its automatic mode; 5 (HolidaySummer), summer, stops the heating of all circuits; 1 (Standby) was not tried on a manager",,15,5023,091201,value,m,SIN,1=Standby;5=HolidaySummer;11=HeatingProgram1,,operating mode of the system manager
+w,ka,OutputMFA1Function,[WCRC] function of output MFA 1 (register 65011); must match what is connected to the output,,15,5023,1df3fd,value,m,SIN,0=Fault;1=DHWPump;2=CirculationPump;3=FeedPump,,function of a configurable output of the system manager
+w,ka,OutputMFA2Function,[WCRC] function of output MFA 2 (register 64932); must match what is connected to the output,,15,5023,1da4fd,value,m,SIN,0=Fault;1=DHWPump;2=CirculationPump;3=FeedPump;4=NeutralisationPump,,function of a configurable output of the system manager
+w,ka,OutputVAFunction,[WCRC] function of output VA (register 65009); must match what is connected to the output,,15,5023,a5f1fd,value,m,SIN,0=Fault;1=DHWPump;2=CirculationPump;3=FeedPump,,function of a configurable output of the system manager
+w,ka,RegulationI,[WCRC] factor I of the power controller of the cascade,,15,5023,8e9e02,value,m,SIN,,,
+w,ka,RegulationP,[WCRC] factor 1/P of the power controller of the cascade,,15,5023,d29f02,value,m,SIN,,,
+w,ka,SequenceChange,[WCRC] sequence change of the cascade (register 65005),,15,5023,61edfd,value,m,SIN,0=Sequence1;1=Sequence2;2=ByTime;3=ByLoad,,how the cascade changes the boiler sequence
+w,ka,SummerTimeEndDay,[WCRC] day of the end of summer time (parameter 594),,15,5023,49e0fd,value,m,SIN,,,
+w,ka,SummerTimeEndMonth,[WCRC] month of the end of summer time (parameter 594),,15,5023,15e1fd,value,m,SIN,1=January;2=February;3=March;4=April;5=May;6=June;7=July;8=August;9=September;10=October;11=November;12=December,,month of the year
+w,ka,SummerTimeStartDay,[WCRC] day of the start of summer time (parameter 593),,15,5023,09defd,value,m,SIN,,,
+w,ka,SummerTimeStartMonth,[WCRC] month of the start of summer time (parameter 593),,15,5023,55dffd,value,m,SIN,1=January;2=February;3=March;4=April;5=May;6=June;7=July;8=August;9=September;10=October;11=November;12=December,,month of the year
+w,ka,SupplyMaxTemp,[WCRC] maximum flow temperature limit,,15,5023,642800,value,m,SIN,10,°C,temperature
+w,em1,GradientCurve,[WCRC] steepness of the heating curve,,50,5023,cd0e01,value,m,SIN,10,,
+w,em1,RoomFrostProtectionTemp,[WCRC] room temperature setpoint of the frost protection,,50,5023,96140a,value,m,SIN,10,°C,temperature
+w,em1,RoomNormalTemp,[WCRC] normal room temperature setpoint,,50,5023,700500,value,m,SIN,10,°C,temperature
+w,em1,RoomSetbackTemp,[WCRC] setback room temperature setpoint,,50,5023,580800,value,m,SIN,10,°C,temperature
+w,em1,SummerWinterChangeOverTemp,[WCRC] outside temperature of the summer / winter changeover; -40.0 = off,,50,5023,251601,value,m,SIN,10,°C,temperature
+w,em1,SupplyMaxTemp,[WCRC] maximum flow temperature,,50,5023,642800,value,m,SIN,10,°C,temperature
+w,em1,SupplyMinTemp,[WCRC] minimum flow temperature,,50,5023,812b01,value,m,SIN,10,°C,temperature
+w,em2,CirculationReturnSetTemp,[WCRC] circulation return temperature setpoint,,51,5023,cca904,value,m,SIN,10,°C,temperature
+w,em2,DHWSwitchDiff,"[WCRC] hot-water switching differential (P602), below the setpoint",,51,5023,794001,value,m,SIN,10,K,temperature difference
+w,em2,FrostProtectionTemp,[WCRC] frost protection temperature of the heating circuit (P466 / P426),,51,5023,0a000a,value,m,SIN,10,°C,temperature
+w,em2,GradientCurve,[WCRC] steepness of the heating curve,,51,5023,cd0e01,value,m,SIN,10,,
+w,em2,MaxDHWChargingTime,"[WCRC] maximum hot-water charging time (P604), in minutes, 0 = off",,51,5023,f18001,value,m,SIN,,min,minutes
+w,em2,MixerParameter,[WCRC] mixer parameter,,51,5023,618f01,value,m,SIN,10,K,temperature difference
+w,em2,NormalSupplyTemp,[WCRC] normal flow temperature setpoint,,51,5023,392901,value,m,SIN,10,°C,temperature
+w,em2,OperatingMode,[WCRC] operating mode,,51,5023,091201,value,m,SIN,1=Standby;3=HeatingOperation;4=SetbackOperation;5=HolidaySummer;11=HeatingProgram1;12=HeatingProgram2;13=HeatingProgram3,,operating mode of a heating circuit
+w,em2,OutsideSensorCorrection,[WCRC] correction of the outside sensor,,51,5023,2c1f0c,value,m,SIN,10,K,temperature difference
+w,em2,PumpSpeedMax,"[WCRC] maximum speed of the heating-circuit pump, in %",,51,5023,ad2f01,value,m,SIN,,%,percent
+w,em2,PumpSpeedMin,"[WCRC] minimum speed of the heating-circuit pump, in %",,51,5023,8d3001,value,m,SIN,,%,percent
+w,em2,PumpSpeedVariant,[WCRC] how the speed of the heating-circuit pump is set,,51,5023,6c210c,value,m,SIN,0=ByOperatingLevel;1=ByCurve,,how the speed of a heating-circuit pump is set
+w,em2,ReducedOperation,[WCRC] level outside the heating times: frost protection or setback,,51,5023,353201,value,m,SIN,0=Antifreeze;1=Setback,,temperature level of the reduced periods of a heating circuit (same list as the holiday level)
+w,em2,RoomFrostProtectionTemp,[WCRC] room temperature setpoint of the frost protection,,51,5023,96140a,value,m,SIN,10,°C,temperature
+w,em2,RoomInfluenceP,"[WCRC] proportional room influence, 1 to 20",,51,5023,910f01,value,m,SIN,,,
+w,em2,RoomNormalTemp,[WCRC] normal room temperature setpoint,,51,5023,700500,value,m,SIN,10,°C,temperature
+w,em2,RoomSetbackTemp,[WCRC] setback room temperature setpoint,,51,5023,580800,value,m,SIN,10,°C,temperature
+w,em2,RoomThermostatFunction,"[WCRC] room thermostat function of the heating circuit, 1.0 to 3.0 K, 0.0 = day off, -1.0 = off",,51,5023,ce1c0a,value,m,SIN,10,K,temperature difference
+w,em2,SetbackSupplyTemp,[WCRC] setback flow temperature setpoint,,51,5023,dd2a01,value,m,SIN,10,°C,temperature
+w,em2,SolarSetpointReduction,"[WCRC] reduction of the room setpoint while there is a solar yield, 0.0 = off",,51,5023,ac8100,value,m,SIN,10,K,temperature difference
+w,em2,SolarYieldHC,[WCRC] use of a solar yield by the heating circuit,,51,5023,06ae06,value,m,SIN,0=Off;1=HeatingProgram3;2=SupplyMax,,use of a solar yield by a heating circuit
+w,em2,SummerWinterChangeOverTemp,[WCRC] outside temperature of the summer / winter changeover; -40.0 = off,,51,5023,251601,value,m,SIN,10,°C,temperature
+w,em2,SupplyMaxTemp,[WCRC] maximum flow temperature,,51,5023,642800,value,m,SIN,10,°C,temperature
+w,em2,SupplyMinTemp,[WCRC] minimum flow temperature,,51,5023,812b01,value,m,SIN,10,°C,temperature
+w,em3,CirculationReturnSetTemp,[WCRC] circulation return temperature setpoint,,52,5023,cca904,value,m,SIN,10,°C,temperature
+w,em3,DHWSwitchDiff,"[WCRC] hot-water switching differential (P602), below the setpoint",,52,5023,794001,value,m,SIN,10,K,temperature difference
+w,em3,FrostProtectionTemp,[WCRC] frost protection temperature of the heating circuit (P466 / P426),,52,5023,0a000a,value,m,SIN,10,°C,temperature
+w,em3,GradientCurve,[WCRC] steepness of the heating curve,,52,5023,cd0e01,value,m,SIN,10,,
+w,em3,MaxDHWChargingTime,"[WCRC] maximum hot-water charging time (P604), in minutes, 0 = off",,52,5023,f18001,value,m,SIN,,min,minutes
+w,em3,MixerParameter,[WCRC] mixer parameter,,52,5023,618f01,value,m,SIN,10,K,temperature difference
+w,em3,NormalSupplyTemp,[WCRC] normal flow temperature setpoint,,52,5023,392901,value,m,SIN,10,°C,temperature
+w,em3,OperatingMode,[WCRC] operating mode,,52,5023,091201,value,m,SIN,1=Standby;3=HeatingOperation;4=SetbackOperation;5=HolidaySummer;11=HeatingProgram1;12=HeatingProgram2;13=HeatingProgram3,,operating mode of a heating circuit
+w,em3,OutsideSensorCorrection,[WCRC] correction of the outside sensor,,52,5023,2c1f0c,value,m,SIN,10,K,temperature difference
+w,em3,PumpSpeedMax,"[WCRC] maximum speed of the heating-circuit pump, in %",,52,5023,ad2f01,value,m,SIN,,%,percent
+w,em3,PumpSpeedMin,"[WCRC] minimum speed of the heating-circuit pump, in %",,52,5023,8d3001,value,m,SIN,,%,percent
+w,em3,PumpSpeedVariant,[WCRC] how the speed of the heating-circuit pump is set,,52,5023,6c210c,value,m,SIN,0=ByOperatingLevel;1=ByCurve,,how the speed of a heating-circuit pump is set
+w,em3,ReducedOperation,[WCRC] level outside the heating times: frost protection or setback,,52,5023,353201,value,m,SIN,0=Antifreeze;1=Setback,,temperature level of the reduced periods of a heating circuit (same list as the holiday level)
+w,em3,RoomFrostProtectionTemp,[WCRC] room temperature setpoint of the frost protection,,52,5023,96140a,value,m,SIN,10,°C,temperature
+w,em3,RoomInfluenceP,"[WCRC] proportional room influence, 1 to 20",,52,5023,910f01,value,m,SIN,,,
+w,em3,RoomNormalTemp,[WCRC] normal room temperature setpoint,,52,5023,700500,value,m,SIN,10,°C,temperature
+w,em3,RoomSetbackTemp,[WCRC] setback room temperature setpoint,,52,5023,580800,value,m,SIN,10,°C,temperature
+w,em3,RoomThermostatFunction,"[WCRC] room thermostat function of the heating circuit, 1.0 to 3.0 K, 0.0 = day off, -1.0 = off",,52,5023,ce1c0a,value,m,SIN,10,K,temperature difference
+w,em3,SetbackSupplyTemp,[WCRC] setback flow temperature setpoint,,52,5023,dd2a01,value,m,SIN,10,°C,temperature
+w,em3,SolarSetpointReduction,"[WCRC] reduction of the room setpoint while there is a solar yield, 0.0 = off",,52,5023,ac8100,value,m,SIN,10,K,temperature difference
+w,em3,SolarYieldHC,[WCRC] use of a solar yield by the heating circuit,,52,5023,06ae06,value,m,SIN,0=Off;1=HeatingProgram3;2=SupplyMax,,use of a solar yield by a heating circuit
+w,em3,SummerWinterChangeOverTemp,[WCRC] outside temperature of the summer / winter changeover; -40.0 = off,,52,5023,251601,value,m,SIN,10,°C,temperature
+w,em3,SupplyMaxTemp,[WCRC] maximum flow temperature,,52,5023,642800,value,m,SIN,10,°C,temperature
+w,em3,SupplyMinTemp,[WCRC] minimum flow temperature,,52,5023,812b01,value,m,SIN,10,°C,temperature
+w,fs1,BoilerMCBoostTemp,[WCRC] boiler boost offset: added to the flow setpoint for the demand to the heat source,,35,5023,ed1101,value,m,SIN,10,K,temperature difference
+w,fs1,BuildingConstruction,"[WCRC] building construction, heavy or light (parameter 504)",,35,5023,652801,value,m,SIN,0=Heavy;1=Light,,building construction
+w,fs1,CircWithLegionella,[WCRC] circulation pump during the legionella protection of a room unit,,35,5023,f3f313,value,m,SIN,0=off;1=on,,off or on
+w,fs1,ControlVariation,[WCRC] control variation of the heating circuit (parameter 315),,35,5023,254101,value,m,SIN,0=ConstantFlow;1=Outside;2=OutsideAndRoom;3=Room,,control variation of a heating circuit
+w,fs1,DHWLegionellaDay,[WCRC] day of the legionella protection,,35,5023,5d0101,value,m,SIN,0=off;1=Monday;2=Tuesday;3=Wednesday;4=Thursday;5=Friday;6=Saturday;7=Sunday,,"day of the week, or off"
+w,fs1,DHWLoadingPriority,[WCRC] priority of the hot water loading over the heating circuit,,35,5023,d82300,value,m,SIN,0=Priority;1=Sliding;2=Parallel,,"hot water loading with priority over the heating circuit, in parallel with it, or sliding"
+w,fs1,DHWMaxTemp,[WCRC] maximum hot-water temperature,,35,5023,ad8101,value,m,SIN,10,°C,temperature
+w,fs1,DHWSetbackTemp,[WCRC] reduced hot-water setpoint,,35,5023,128a02,value,m,SIN,10,°C,temperature
+w,fs1,DHWSetpoint,[WCRC] configured hot water setpoint,,35,5023,541300,value,m,SIN,10,°C,temperature
+w,fs1,FrostProtectionLimitTemp,[WCRC] outside temperature below which the frost protection starts; 1.0 = off,,35,5023,b2be02,value,m,SIN,10,°C,temperature
+w,fs1,GradientCurve,[WCRC] steepness of the heating curve,,35,5023,cd0e01,value,m,SIN,10,,
+w,fs1,HeatingCircuitType,[WCRC] heating circuit type; a change resets the slope and can change the maximum flow temperature (50 °C at most for a floor type): check both afterwards,,35,5023,197309,value,m,SIN,0=FloorBaseHeating;1=FloorHeating;2=Radiator60;3=Radiator70;4=Convector;5=Universal,,heating circuit type
+w,fs1,HolidayEndDay,[WCRC] day of the month on which the holiday period ends,,35,5023,7d1e01,value,m,SIN,,,
+w,fs1,HolidayEndMonth,[WCRC] month in which the holiday period ends,,35,5023,211f01,value,m,SIN,,,
+w,fs1,HolidayEndYear,"[WCRC] year of the end date of the holiday period, two digits; 0 = no period",,35,5023,3d2001,value,m,SIN,,,
+w,fs1,HolidayStartDay,[WCRC] day of the month on which the holiday period starts,,35,5023,0d1b01,value,m,SIN,,,
+w,fs1,HolidayStartMonth,[WCRC] month in which the holiday period starts,,35,5023,c51c01,value,m,SIN,,,
+w,fs1,HolidayStartYear,"[WCRC] year of the start date of the holiday period, two digits; 0 = no period",,35,5023,991d01,value,m,SIN,,,
+w,fs1,HolidayTempLevel,[WCRC] temperature level during a holiday period,,35,5023,a53d01,value,m,SIN,0=Antifreeze;1=Setback,,temperature level during a holiday period
+w,fs1,InputH1Function,"[WCRC] function of input H1 of the room unit; with the contact closed a change acts within seconds, and 0 holds the circuit at frost protection",,35,5023,7e5b0a,value,m,SIN,0=StandbyFrostProtection;1=SetbackLevel;2=NormalLevel,,function of input H1 of a room unit
+w,fs1,LegionellaCirculationTime,[WCRC] running time of the circulation pump during the legionella protection and at the start of a hot-water push,,35,5023,29b109,value,m,SIN,,s,seconds
+w,fs1,LegionellaSetpoint,[WCRC] hot water setpoint of the legionella protection,,35,5023,3d8705,value,m,SIN,10,°C,temperature
+w,fs1,LegionellaSolar,[WCRC] solar recovery during the legionella protection,,35,5023,4bf113,value,m,SIN,0=off;1=on,,off or on
+w,fs1,LegionellaStartTime,"[WCRC] start time of the legionella protection (P607), in quarter hours since midnight",,35,5023,d5f4fd,value,m,TTQ,,,,ign,m,IGN:1,,,
+w,fs1,OperatingMode,[WCRC] operating mode; after Standby and back the years of the holiday dates are 0,,35,5023,091201,value,m,SIN,1=Standby;3=HeatingOperation;4=SetbackOperation;5=HolidaySummer;11=HeatingProgram1;12=HeatingProgram2;13=HeatingProgram3,,operating mode of a heating circuit
+w,fs1,ReducedOperation,[WCRC] reduced periods: frost protection or setback (parameter 501),,35,5023,353201,value,m,SIN,0=Antifreeze;1=Setback,,temperature level of the reduced periods of a heating circuit (same list as the holiday level)
+w,fs1,RoomFrostProtectionTemp,[WCRC] room temperature setpoint of the frost protection,,35,5023,96140a,value,m,SIN,10,°C,temperature
+w,fs1,RoomNormalTemp,[WCRC] normal room temperature setpoint,,35,5023,700500,value,m,SIN,10,°C,temperature
+w,fs1,RoomSensorCorrection,[WCRC] room sensor correction,,35,5023,050901,value,m,SIN,10,K,room sensor correction
+w,fs1,RoomSetbackTemp,[WCRC] setback room temperature setpoint,,35,5023,580800,value,m,SIN,10,°C,temperature
+w,fs1,SummerTimeEndDay,[WCRC] day of the end of summer time,,35,5023,49e0fd,value,m,SIN,,,
+w,fs1,SummerTimeEndMonth,[WCRC] month of the end of summer time,,35,5023,15e1fd,value,m,SIN,1=January;2=February;3=March;4=April;5=May;6=June;7=July;8=August;9=September;10=October;11=November;12=December,,month of the year
+w,fs1,SummerTimeStartDay,[WCRC] day of the start of summer time,,35,5023,09defd,value,m,SIN,,,
+w,fs1,SummerTimeStartMonth,[WCRC] month of the start of summer time,,35,5023,55dffd,value,m,SIN,1=January;2=February;3=March;4=April;5=May;6=June;7=July;8=August;9=September;10=October;11=November;12=December,,month of the year
+w,fs1,SummerWinterChangeOverTemp,[WCRC] outside temperature of the summer / winter changeover; -40.0 = off,,35,5023,251601,value,m,SIN,10,°C,temperature
+w,fs1,SupplyMaxTemp,[WCRC] maximum flow temperature,,35,5023,642800,value,m,SIN,10,°C,temperature
+w,fs1,SupplyMinTemp,[WCRC] minimum flow temperature,,35,5023,812b01,value,m,SIN,10,°C,temperature
+w,fs1,SwitchOnAdvance,"[WCRC] switch-on advance, in minutes, 0 = off",,35,5023,457209,value,m,SIN,,min,minutes
+w,fs1,SwitchOnRuntime,"[WCRC] lead time of the optimised switch-on, in minutes (steps of 15); 0 = off",,35,5023,b11001,value,m,SIN,-15,min,minutes
+w,fs1,WTCDelay,"[WCRC] delay WTC, in seconds",,35,5023,9a1406,value,m,SIN,,s,seconds
+w,fs2,BoilerMCBoostTemp,[WCRC] boiler boost offset: added to the flow setpoint for the demand to the heat source,,75,5023,ed1101,value,m,SIN,10,K,temperature difference
+w,fs2,ControlVariation,[WCRC] control variation of the heating circuit (parameter 315),,75,5023,254101,value,m,SIN,0=ConstantFlow;1=Outside;2=OutsideAndRoom;3=Room,,control variation of a heating circuit
+w,fs2,DHWLoadingPriority,[WCRC] priority of the hot water loading over the heating circuit,,75,5023,d82300,value,m,SIN,0=Priority;1=Sliding;2=Parallel,,"hot water loading with priority over the heating circuit, in parallel with it, or sliding"
+w,fs2,DHWSetpoint,[WCRC] configured hot water setpoint,,75,5023,541300,value,m,SIN,10,°C,temperature
+w,fs2,FrostProtectionLimitTemp,[WCRC] outside temperature below which the frost protection starts; 1.0 = off,,75,5023,b2be02,value,m,SIN,10,°C,temperature
+w,fs2,GradientCurve,[WCRC] steepness of the heating curve,,75,5023,cd0e01,value,m,SIN,10,,
+w,fs2,HeatingCircuitType,[WCRC] heating circuit type; a change resets the slope and can change the maximum flow temperature (50 °C at most for a floor type): check both afterwards,,75,5023,197309,value,m,SIN,0=FloorBaseHeating;1=FloorHeating;2=Radiator60;3=Radiator70;4=Convector;5=Universal,,heating circuit type
+w,fs2,HolidayTempLevel,[WCRC] temperature level during a holiday period,,75,5023,a53d01,value,m,SIN,0=Antifreeze;1=Setback,,temperature level during a holiday period
+w,fs2,RoomNormalTemp,[WCRC] normal room temperature setpoint,,75,5023,700500,value,m,SIN,10,°C,temperature
+w,fs2,SummerWinterChangeOverTemp,[WCRC] outside temperature of the summer / winter changeover; -40.0 = off,,75,5023,251601,value,m,SIN,10,°C,temperature
+w,fs2,SupplyMaxTemp,[WCRC] maximum flow temperature,,75,5023,642800,value,m,SIN,10,°C,temperature
+w,fs2,SupplyMinTemp,[WCRC] minimum flow temperature,,75,5023,812b01,value,m,SIN,10,°C,temperature
+w,fs2,SwitchOnRuntime,"[WCRC] lead time of the optimised switch-on, in minutes (steps of 15); 0 = off",,75,5023,b11001,value,m,SIN,-15,min,minutes
+w,fs3,BoilerMCBoostTemp,[WCRC] boiler boost offset: added to the flow setpoint for the demand to the heat source,,f5,5023,ed1101,value,m,SIN,10,K,temperature difference
+w,fs3,BuildingConstruction,"[WCRC] building construction, heavy or light (parameter 504)",,f5,5023,652801,value,m,SIN,0=Heavy;1=Light,,building construction
+w,fs3,CircWithLegionella,[WCRC] circulation pump during the legionella protection of a room unit,,f5,5023,f3f313,value,m,SIN,0=off;1=on,,off or on
+w,fs3,ControlVariation,[WCRC] control variation of the heating circuit (parameter 315),,f5,5023,254101,value,m,SIN,0=ConstantFlow;1=Outside;2=OutsideAndRoom;3=Room,,control variation of a heating circuit
+w,fs3,DHWLegionellaDay,[WCRC] day of the legionella protection,,f5,5023,5d0101,value,m,SIN,0=off;1=Monday;2=Tuesday;3=Wednesday;4=Thursday;5=Friday;6=Saturday;7=Sunday,,"day of the week, or off"
+w,fs3,DHWLoadingPriority,[WCRC] priority of the hot water loading over the heating circuit,,f5,5023,d82300,value,m,SIN,0=Priority;1=Sliding;2=Parallel,,"hot water loading with priority over the heating circuit, in parallel with it, or sliding"
+w,fs3,DHWMaxTemp,[WCRC] maximum hot-water temperature,,f5,5023,ad8101,value,m,SIN,10,°C,temperature
+w,fs3,DHWSetbackTemp,[WCRC] reduced hot-water setpoint,,f5,5023,128a02,value,m,SIN,10,°C,temperature
+w,fs3,DHWSetpoint,[WCRC] configured hot water setpoint,,f5,5023,541300,value,m,SIN,10,°C,temperature
+w,fs3,FrostProtectionLimitTemp,[WCRC] outside temperature below which the frost protection starts; 1.0 = off,,f5,5023,b2be02,value,m,SIN,10,°C,temperature
+w,fs3,GradientCurve,[WCRC] steepness of the heating curve,,f5,5023,cd0e01,value,m,SIN,10,,
+w,fs3,HeatingCircuitType,[WCRC] heating circuit type; a change resets the slope and can change the maximum flow temperature (50 °C at most for a floor type): check both afterwards,,f5,5023,197309,value,m,SIN,0=FloorBaseHeating;1=FloorHeating;2=Radiator60;3=Radiator70;4=Convector;5=Universal,,heating circuit type
+w,fs3,HolidayEndDay,[WCRC] day of the month on which the holiday period ends,,f5,5023,7d1e01,value,m,SIN,,,
+w,fs3,HolidayEndMonth,[WCRC] month in which the holiday period ends,,f5,5023,211f01,value,m,SIN,,,
+w,fs3,HolidayEndYear,"[WCRC] year of the end date of the holiday period, two digits; 0 = no period",,f5,5023,3d2001,value,m,SIN,,,
+w,fs3,HolidayStartDay,[WCRC] day of the month on which the holiday period starts,,f5,5023,0d1b01,value,m,SIN,,,
+w,fs3,HolidayStartMonth,[WCRC] month in which the holiday period starts,,f5,5023,c51c01,value,m,SIN,,,
+w,fs3,HolidayStartYear,"[WCRC] year of the start date of the holiday period, two digits; 0 = no period",,f5,5023,991d01,value,m,SIN,,,
+w,fs3,HolidayTempLevel,[WCRC] temperature level during a holiday period,,f5,5023,a53d01,value,m,SIN,0=Antifreeze;1=Setback,,temperature level during a holiday period
+w,fs3,InputH1Function,"[WCRC] function of input H1 of the room unit; with the contact closed a change acts within seconds, and 0 holds the circuit at frost protection",,f5,5023,7e5b0a,value,m,SIN,0=StandbyFrostProtection;1=SetbackLevel;2=NormalLevel,,function of input H1 of a room unit
+w,fs3,LegionellaCirculationTime,[WCRC] running time of the circulation pump during the legionella protection and at the start of a hot-water push,,f5,5023,29b109,value,m,SIN,,s,seconds
+w,fs3,LegionellaSetpoint,[WCRC] hot water setpoint of the legionella protection,,f5,5023,3d8705,value,m,SIN,10,°C,temperature
+w,fs3,LegionellaSolar,[WCRC] solar recovery during the legionella protection,,f5,5023,4bf113,value,m,SIN,0=off;1=on,,off or on
+w,fs3,LegionellaStartTime,"[WCRC] start time of the legionella protection (P607), in quarter hours since midnight",,f5,5023,d5f4fd,value,m,TTQ,,,,ign,m,IGN:1,,,
+w,fs3,OperatingMode,[WCRC] operating mode; after Standby and back the years of the holiday dates are 0,,f5,5023,091201,value,m,SIN,1=Standby;3=HeatingOperation;4=SetbackOperation;5=HolidaySummer;11=HeatingProgram1;12=HeatingProgram2;13=HeatingProgram3,,operating mode of a heating circuit
+w,fs3,ReducedOperation,[WCRC] reduced periods: frost protection or setback (parameter 501),,f5,5023,353201,value,m,SIN,0=Antifreeze;1=Setback,,temperature level of the reduced periods of a heating circuit (same list as the holiday level)
+w,fs3,RoomFrostProtectionTemp,[WCRC] room temperature setpoint of the frost protection,,f5,5023,96140a,value,m,SIN,10,°C,temperature
+w,fs3,RoomNormalTemp,[WCRC] normal room temperature setpoint,,f5,5023,700500,value,m,SIN,10,°C,temperature
+w,fs3,RoomSetbackTemp,[WCRC] setback room temperature setpoint,,f5,5023,580800,value,m,SIN,10,°C,temperature
+w,fs3,SummerTimeEndDay,[WCRC] day of the end of summer time,,f5,5023,49e0fd,value,m,SIN,,,
+w,fs3,SummerTimeEndMonth,[WCRC] month of the end of summer time,,f5,5023,15e1fd,value,m,SIN,1=January;2=February;3=March;4=April;5=May;6=June;7=July;8=August;9=September;10=October;11=November;12=December,,month of the year
+w,fs3,SummerTimeStartDay,[WCRC] day of the start of summer time,,f5,5023,09defd,value,m,SIN,,,
+w,fs3,SummerTimeStartMonth,[WCRC] month of the start of summer time,,f5,5023,55dffd,value,m,SIN,1=January;2=February;3=March;4=April;5=May;6=June;7=July;8=August;9=September;10=October;11=November;12=December,,month of the year
+w,fs3,SummerWinterChangeOverTemp,[WCRC] outside temperature of the summer / winter changeover; -40.0 = off,,f5,5023,251601,value,m,SIN,10,°C,temperature
+w,fs3,SupplyMaxTemp,[WCRC] maximum flow temperature,,f5,5023,642800,value,m,SIN,10,°C,temperature
+w,fs3,SupplyMinTemp,[WCRC] minimum flow temperature,,f5,5023,812b01,value,m,SIN,10,°C,temperature
+w,fs3,SwitchOnRuntime,"[WCRC] lead time of the optimised switch-on, in minutes (steps of 15); 0 = off",,f5,5023,b11001,value,m,SIN,-15,min,minutes
+w,fs3,WTCDelay,"[WCRC] delay WTC, in seconds",,f5,5023,9a1406,value,m,SIN,,s,seconds
