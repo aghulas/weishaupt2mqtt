@@ -4,49 +4,77 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where earlier versions differ from this contract".
 
-## Unreleased
+## 0.7.0 (2026-12-27)
 
-- **Ready for the definitions 5.0.0.** The bridge accepts the definitions up to, not including, 6.0.0. A field they
-  rename and give a list of values is published with the names of the list, also while ebusd still gives the number.
+The bridge for the definitions 4.9.0: 97 more settings of the system manager, the heating modules and the room units can be
+written. Writes stay off by default. The bridge is also ready for the definitions 5.0.0, which are not released yet.
+
+**What you may have to do**
+
+- **To change the new settings from Home Assistant, update the integration `ha-weishaupt` to 2.17.0 or later.** 2.16.0 and
+  older work as before with this bridge: they show the 97 settings and do not offer to change them. One text is lost there:
+  the function of input H1 of the system manager is "unknown" when it is `BoilerStandby` or `BoilerLock`.
+- **Your own ebusd instead of the one in the image**: update its definitions to 4.9.0 together with the metadata of the
+  bridge. While it is on 4.8.0, the 97 settings are read only. It must be started with `--accesslevel=install`, as before.
+- **An automation that compares the text of `ka/InputH1Function`** must be changed: 2 is now `BoilerStandby` (it was
+  `SystemStandby`), 3 `SystemStandby` (it was `SpecialLevel`), 4 `SpecialLevel`, 5 `BoilerLock`.
+
+**Definitions 4.9.0**, also in the image
+
+- 184 settings can be written, 87 before. None is lost, and those of before are written with the same bytes.
+- 10 of the new ones are at the user level: the operating mode of `fs1`, `fs3`, `em2` and `em3`, the reduced hot-water
+  setpoint of `fs1` and `fs3`, `RoomSensorCorrection` and `SwitchOnAdvance` of `fs1`, `SolarSetpointReduction` of `em2` and `em3`.
+- The 87 others are at the installer level, with its own switch and a confirmation: among them the operating mode of the
+  system manager, the type of a heating circuit, the functions of inputs and outputs, the sequence change of the cascade.
+- **Read the `description` of a setting before you change it.** Another heating circuit type resets the slope and can change
+  the maximum flow temperature. `HolidaySummer` on the system manager stops the heating of all circuits. The function of an
+  output must match what is connected to it.
+- Eleven more settings of `fs2` are kept by `fs1` and written there (`shared_with`).
+
+**Writes**
+
+- **A list may be writable in part** (`write.values` in `bridge/metadata`), such as the operating mode of a circuit or the hot
+  water loading priority of the system manager. The other entries (`BoilerStandby`, `Sliding`) are still shown, and can
+  be changed from; asking for one is refused with `not_writable`.
+- **A time of day**, such as the start time of the legionella protection, is written as `"HH:MM"`, on a quarter of an hour,
+  `"00:00"` to `"23:45"`.
+- **What to know before a write is passed on** when the definitions say it on the write line: `write_note` of the message in
+  `bridge/metadata`, `write.note` in `bridge/descriptor`, `note` in the `confirmation_required` result. With 4.9.0 there is
+  one, on the operating mode of `fs1` and `fs3`: after Standby and back, the years of the holiday dates are 0. In
+  English with the image. The other warnings are in `description`.
+- **After a write, what it may have changed besides the setting is read again** in the first reading pass 10 s or more after
+  it, instead of up to an hour later: the same setting of a room unit that shares it (`shared_with`), and, after a write of a
+  value list, the other settings of the device.
+- **A heating module that answers at the address of a room unit is no longer written there** (a circuit without a room
+  unit). It is told by its own version register: `VersionMajor` 323 or 372 on `fs1` to `fs3`. Its settings and weekly programs
+  are shown as read only, and a command is refused with `no_room_unit`. Use the settings of `em2` or `em3`. No such
+  installation was at hand: tested with a simulated one only.
+- A setting is held to the settings linked to it also when the bridge may only read those. Before, such a bound was not
+  applied: the normal room temperature of `fs2` can no longer go below its setback temperature, which `fs1` keeps.
+- A write whose answer is lost, because ebusd closed the connection, is reported as failed (`unavailable`), and counts for
+  the write limits as before. Until now only a read refused an answer cut short.
+- `bridge/descriptor`: `write.values` (the entries that may be written, when fewer than those shown), `write.format`
+  (`time_of_day`) and `write.note`.
+
+**Ready for the definitions 5.0.0**
+
+- The bridge accepts the definitions up to, not including, 6.0.0. A field they rename and give a list of values is published
+  with the names of the list, also while ebusd still gives the number.
 - **A message ebusd reads with other fields than the metadata is left out and named, instead of being read shifted.** This
-  is for an ebusd and a bridge on different releases of the definitions. In 5.0.0 `HcMode` of the heating modules gets a
-  field in the middle: with only one of the two updated, its later values would have been taken for others.
+  is for an ebusd and a bridge on different releases of the definitions; with the image, which holds both, there is nothing
+  to do. In 5.0.0 `HcMode` of the heating modules gets a field in the middle: with only one of the two updated, its later
+  values would have been taken for others.
   - `bridge/info` lists these messages in `mismatched_messages` (new, `[]` when there are none), and the log says what
     differs. Everything else is read as before. They are not written either. A write that is the first to
     meet the difference, because ebusd restarted unnoticed, is refused before anything is sent.
   - Give ebusd and the bridge the same release: the messages are read again within minutes, without a restart.
-  - With the image, which holds both, there is nothing to do.
-- **Ready for settings the next definitions make writable.** Nothing changes with the definitions 4.8.0.
-  - Which settings, on which circuit, at which level and with which values comes from the definitions alone.
-  - A list may be writable in part (`write.values` in `bridge/metadata`), such as the operating mode of a circuit or the hot
-    water loading priority of the system manager. The other entries (`BoilerStandby`, `Sliding`) are still shown, and can
-    be changed from; asking for one is refused with `not_writable`.
-  - A time of day, such as the start time of the legionella protection, is written as `"HH:MM"`, on a quarter of an hour,
-    `"00:00"` to `"23:45"`.
-  - What to know before a write is passed on when the definitions say it on the write line: `write_note` of the message in
-    `bridge/metadata`, `write.note` in `bridge/descriptor`, `note` in the `confirmation_required` result. The first one:
-    after Standby and back, the years of the holiday dates of a room unit are 0. In English with the image.
-  - `bridge/descriptor`: `write.values` (the entries that may be written, when fewer than those shown), `write.format`
-    (`time_of_day`) and `write.note`.
-- **After a write, what it may have changed besides the setting is read again** in the first reading pass 10 s or more after it,
-  instead of up to an hour later: the same setting of a room unit that shares it (`shared_with`), and, after a write of a
-  value list, the other settings of the device. After Standby and back, the holiday years of a room unit were 0; after
-  another type of the circuit and back, the slope of the heating curve had changed, and on one circuit the maximum flow
-  temperature too. This also applies with the definitions 4.8.0.
-- **A heating module that answers at the address of a room unit is no longer written there** (a circuit without a room unit).
-  It is told by its own version register: `VersionMajor` 323 or 372 on `fs1` to `fs3`. Its settings and weekly programs are
-  shown as read only, and a command is refused with `no_room_unit`. Use the settings of `em2` or `em3`. This also applies with
-  the definitions 4.8.0. No such installation was at hand: tested with a simulated one only.
-- A setting is held to the settings linked to it also when the bridge may only read those. Before, such a bound was not
-  applied. It matters with your own ebusd that is not granted the level `install`: a flow temperature setpoint of `em2`
-  (writable with the next definitions) could go beyond the flow limits. With any definitions, the normal room temperature
-  of `fs2` can no longer go below its setback temperature, which `fs1` keeps.
-- An answer of ebusd cut short, because ebusd closed the connection, is no longer taken as an answer, whatever was asked.
-  Only a read refused it before. A device that stopped sending could then be named silent too late, by as long as ebusd
-  had been away. A write whose answer is lost is reported as failed (`unavailable`), and counts for the write limits as
-  before.
+
+**Connection**
+
 - After a restart of the broker the bridge always connects again. Rarely, it stayed away until the next value changed,
   because its reading loop went on although it had been told to stop.
+- A device that stopped sending could be named silent too late, by as long as ebusd had been away: an answer of ebusd cut
+  short was taken as an answer.
 - Contract only: how a client tells a living bridge from an `online` that a broker killed and started again had kept
   (`bridge/state`, "Whether the bridge is there"). The bridge itself is unchanged.
 
