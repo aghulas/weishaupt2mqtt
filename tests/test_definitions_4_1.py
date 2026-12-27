@@ -34,6 +34,7 @@ from weishaupt2mqtt.report_core import crc
 
 HERE = Path(__file__).resolve().parent
 TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[^\"]*")
+RUN = re.compile(r"\b[0-9a-f]{32}\b")  # `run`, `_run`
 METADATA_41 = HERE / "data" / "metadata-4.1.0.json"
 RAW_41 = json.loads(METADATA_41.read_text(encoding="utf-8"))
 ALTERNATES = RAW_41["alternates"]
@@ -104,9 +105,10 @@ class Alternates41Case(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(engine41.bridge_info()["install_level_missing"], False)
 
                 def topics(pub: RawPublisher) -> list[tuple[str, Any]]:
-                    # the time of each value is taken out: two runs may straddle a second
+                    # the time of each value and the run of the bridge are taken out: there are two runs, and they may
+                    # straddle a second
                     text = json.dumps([(t, p) for t, p, _ in pub.messages if not t.endswith("/bridge/info")])
-                    return json.loads(TIME.sub("<time>", text))
+                    return json.loads(RUN.sub("<run>", TIME.sub("<time>", text)))
 
                 self.assertEqual(topics(pub41), topics(pub_bare))
                 metadata = pub41.metadata(BASE)

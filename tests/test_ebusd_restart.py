@@ -147,10 +147,10 @@ class WhileEbusdLoadsItsFiles(RestartCase):
 class LostDuringAFullRead(RestartCase):
     @staticmethod
     def _published(pub: FakePublisher) -> dict[str, Any]:
-        """The last payload of each topic of a device, without its time."""
+        """The last payload of each topic of a device, without its time and the run of the bridge."""
         found = {topic: payload for topic, payload, _ in pub.messages
                  if payload and not topic.startswith("weishaupt/bridge/")}
-        return {topic: {k: v for k, v in payload.items() if k != "_updated"} for topic, payload in found.items()}
+        return {topic: {k: v for k, v in payload.items() if k not in ("_updated", "_run")} for topic, payload in found.items()}
 
     async def _passes(self, bus: RestartingEbusd, bridge: MqttBridge, count: int) -> None:
         for _ in range(count):

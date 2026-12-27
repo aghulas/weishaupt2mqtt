@@ -68,7 +68,10 @@ class MqttBridge:
         self._stated = set()
         self._retained = {}
         self._cleared = set()
-        await self._judge_states()  # those of an earlier connection, given again below
+        # the states of an earlier connection of this run (none at the start of the bridge), before `online` as in
+        # `publish_health`
+        await self._judge_states()
+        await self._publish_states()
         await self.publish_health()
         await self.publish_metadata()
         await self.publish_descriptor()
@@ -84,11 +87,10 @@ class MqttBridge:
         self._cleared = gone
 
     async def _publish_read(self) -> None:
-        """What the engine has read on an earlier connection (nothing at the start of the bridge). A state, program or
-        fault memory is published when it changes: one that changed while the connection failed, sent or not, would not
+        """The programs and fault memories read on an earlier connection (none at the start of the bridge). Like a state,
+        each is published when it changes: one that changed while the connection failed, sent or not, would not
         reach the broker before its next change, and a broker that restarted may have lost the retained ones."""
         engine = self.engine
-        await self._publish_states()
         for circuit, programs in list(engine.programs_state.items()):
             for program_id in list(programs):
                 await self.publish_program(circuit, program_id)
@@ -177,9 +179,8 @@ class MqttBridge:
         """Publish `bridge/state` and `bridge/info` if they changed. `online` means values are being read:
         ebusd answers, it has a signal on the bus and the reading loop works (`health` in `bridge/info`).
 
-        Back from `offline`, the states read are published again first, `_silent` as of now. A client cannot tell a bridge
-        that lost ebusd or the signal from one that stopped and holds nothing any more: what it is given again counts, the
-        rest does not."""
+        Back from `offline`, the states read are published again first, `_silent` as of now: it dates from before. Then
+        `bridge/info`, which names the run, then `bridge/state`: at `online` a client knows which states still count."""
         async with self._health_lock:
             info = self.engine.bridge_info()
             if info["health"]["ok"] and self._state == "offline":
@@ -190,10 +191,11 @@ class MqttBridge:
             if state != self._state:
                 if self._state is not None:
                     _LOGGER.warning("Bridge state %s: %s", state, info["health"]["reason"] or "reading again")
-                self._state = state
-                await self.pub.publish(self.topic("bridge/state"), state, retain=True, qos=1)
             if json.dumps(info, ensure_ascii=False) != self._info:
                 await self.publish_bridge_info()
+            if state != self._state:
+                self._state = state
+                await self.pub.publish(self.topic("bridge/state"), state, retain=True, qos=1)
 
     async def publish_offline(self) -> None:
         """Before a deliberate disconnection: the broker only sends the last will on an unexpected one."""
@@ -415,7 +417,7 @@ class MqttBridge:
             self._retained.pop(circuit, None)
             await self.pub.publish(
                 self.topic(f"{circuit}/state"),
-                json.dumps(state, ensure_ascii=False),
+                json.dumps({**state, "_run": self.engine.run}, ensure_ascii=False),
                 retain=True,
                 qos=0,
             )

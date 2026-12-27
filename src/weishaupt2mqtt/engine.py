@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import time
+import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -230,6 +231,9 @@ class WeishauptEngine:
         self._fault_marks: dict[str, Any] = {}
         self.signal_lost = False  # a read found no signal on the bus since ebusd was last asked for its state
 
+        # Of this run: in `bridge/info` and in each `<circuit>/state`. A client tells by it a state the bridge still holds from
+        # one the broker kept of an earlier run. No time: a host without a clock may start twice at the same one.
+        self.run = uuid.uuid4().hex
         # Latest decoded state per circuit / program / faults
         self.states: dict[str, dict[str, Any]] = {}
         self.programs_state: dict[str, dict[str, dict[str, Any]]] = {}
@@ -512,6 +516,7 @@ class WeishauptEngine:
         """Payload for `weishaupt/bridge/info`."""
         return {
             "bridge_version": __version__,
+            "run": self.run,
             "definitions_version": self.model.version,
             # `preview`: the add-on runs its bundled pre-release of the definitions (option definitions_preview)
             "definitions_set": self.config.definitions_set or None,

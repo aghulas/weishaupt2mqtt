@@ -64,14 +64,23 @@ case: published by the bridge when one of the three fails (the reason is `health
 connection drops. The bridge publishes `online` again by itself when reading works again. From 0.6.9
 it also publishes `offline` when it is stopped in order (Ctrl-C).
 
-**Back from `offline` (from 0.6.9).** On the same connection the bridge first publishes again every `<circuit>/state` it
-has read, changed or not, with `_silent` as of that moment, then `online`. On a new connection, or started again, it
-publishes `online` or `offline`, then what it has read. So a client can go by what it is given: a value in a state
-published since the bridge was last `offline` is as good as its `_silent` says. A value that no state gives again is one
-the bridge does not hold any more (it started again and has not received it): for a message a device sends by itself, a
-client takes it for silent after 15 minutes. A state the broker delivers as retained while `bridge/state` is `offline` is
-from before, and says nothing new. When ebusd is gone again at that moment, nothing is given and the state stays
-`offline`. Programs and fault memories are published again on a new connection only.
+**Back from `offline` (from 0.6.9).** The bridge first publishes again every `<circuit>/state` it has read, changed or
+not, with `_silent` as of that moment, then `bridge/info`, then `online`. The same on a new connection to the broker. When
+ebusd is gone again at that moment, the state stays `offline`. Programs and fault memories are published again on a new
+connection only.
+
+**Which states still count (from 0.6.9).** Each start of the bridge has an identifier of its own: `run` in `bridge/info`, and
+`_run` in every `<circuit>/state` it publishes. The two are only compared for equality.
+
+- They are equal: the bridge holds this state, and its values are as good as its `_silent` says. This is so after a loss of
+  ebusd, of the bus signal or of the broker, also when the state came before.
+- They differ: the broker kept this state from before the bridge started again, and nobody watches the age of its values. A
+  client takes a value a device sends by itself for silent when the present run has not given it 15 minutes after the bridge
+  went.
+
+It holds in whatever order the retained topics arrive: a client that connects again may get the states before `bridge/info`
+and `bridge/state`. A state may lack a message the bridge has not received since it started: it is treated like one of an
+earlier run.
 
 A loss of the bus is seen at the next question to ebusd about its state (once a minute with the
 default intervals), and ebusd itself takes some time to give its signal up.
@@ -84,6 +93,7 @@ Published at startup and whenever any field changes (looked at after each readin
 ```json
 {
   "bridge_version": "0.2.0",
+  "run": "5f0c1d9a7be24c1c8a53e0b9d2f4a617",
   "definitions_version": "3.0.1",
   "ebusd_version": "26.1.p20261120",
   "run_time_checksum": "present",
@@ -116,6 +126,8 @@ Published at startup and whenever any field changes (looked at after each readin
 }
 ```
 
+- `run` (from 0.6.9): the identifier of this start of the bridge (see `bridge/state`). It stays the same over a loss of
+  ebusd or of the broker.
 - `definitions_version`: the release of the metadata the bridge reads. The bridge reads 0.6.0 up to, not
   including, 5.0.0 (0.5.0 and later; 0.2.0 to 0.4.7: up to 4.0.0; 0.1.12 and earlier were made for up to
   2.x); another version is logged at start.
@@ -608,6 +620,8 @@ are aggregated under `/program/<program_id>`, and raw fault slots, which are agg
   outside temperature and answers none, or whose read of it fails, until it has answered one in two passes in a row.
   A `refresh` of them meanwhile is answered `read_failed`.
 - Includes `"_updated"` (ISO-8601 timestamp of the last update).
+- From 0.6.9 `"_run"`: the `run` of `bridge/info` at the time of publication. Another one than in `bridge/info` now: the state
+  is from before the bridge started again (see `bridge/state`).
 - **How often it is read.** Live values: every 15 s for what ebusd hears, every 60 s for what it asks for. Settings and
   counters: every hour. Weekly programs and the fault memory: from the devices once a day, the fault memory also
   after a new fault (see its "Age"). A setting changed on a

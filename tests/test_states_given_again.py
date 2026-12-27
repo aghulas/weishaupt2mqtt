@@ -156,14 +156,46 @@ class GivenAgain(unittest.IsolatedAsyncioTestCase):
         self.bridge = MqttBridge(self.bridge.config, self.engine, self.pub)
         await self.bridge.publish_startup()
         await self._run(15)  # `offline` first: the reading loop did nothing for so long
-        self.assertEqual(self._published(), ["offline", [NAME], [NAME], "online"])
+        self.assertEqual(self._published(), [[NAME], "offline", [NAME], "online"])
 
     async def test_a_new_connection_without_ebusd_is_offline(self) -> None:
         self.bus.down = True
         self.pub = test_bridge.FakePublisher()
         self.bridge = MqttBridge(self.bridge.config, self.engine, self.pub)
         await self.bridge.publish_startup()
-        self.assertEqual(self._published(), ["offline", []])
+        self.assertEqual(self._published(), [[], "offline"])
+
+    async def test_a_state_and_the_info_name_the_run(self) -> None:
+        """By it a client tells what the bridge still holds from what the broker kept of an earlier run, in any order. When
+        `online` comes, the states and `bridge/info` were there first."""
+        run = self.engine.run
+        for step in ("loss", "new connection", "new run"):
+            with self.subTest(step=step):
+                if step == "loss":
+                    self._lose("signal")
+                    await self._run(60)
+                    self.pub.messages.clear()
+                    self._back()
+                    await self._run(60)
+                else:
+                    if step == "new run":
+                        _, _, self.engine, _ = await test_bridge.TestWeishaupt2Mqtt()._make_bridge()
+                    self.pub = test_bridge.FakePublisher()
+                    self.bridge = MqttBridge(self.bridge.config, self.engine, self.pub)
+                    await self.bridge.publish_startup()
+                self.assertEqual(self.engine.run != run, step == "new run")
+                seen = [topic.split("/", 1)[1] for topic, _, _ in self.pub.messages]
+                online = [topic for topic, body, _ in self.pub.messages].index("weishaupt/bridge/state")
+                self.assertEqual(self.pub.messages[online][1], "online")
+                self.assertIn("bridge/info", seen[:online])
+                self.assertEqual("ka/state" in seen[:online], step != "new run")
+                if step == "new run":
+                    await self.bridge.poll_pass()
+                self.assertEqual(self.pub.last("weishaupt/bridge/info")["run"], self.engine.run)
+                states = [body for topic, body, _ in self.pub.messages
+                          if topic.endswith("/state") and topic != "weishaupt/bridge/state"]
+                self.assertTrue(states)
+                self.assertEqual({body["_run"] for body in states}, {self.engine.run})
 
     async def test_the_reading_loop_and_the_watch_together(self) -> None:
         """Both look at the state at the same moment, and ebusd goes while the first one asks it: `offline` stays."""

@@ -50,6 +50,10 @@ boiler, and when a device goes silent. A write that failed now counts for the wr
 
 - **A device that no longer sends is named.** `_silent` in `<circuit>/state` lists the values a device sends by itself and
   has not sent for more than 15 minutes, with the time of the last one. The values stay as they were.
+- **States are published again after `offline`.** When the bridge is back, it publishes every `<circuit>/state` again, also when
+  nothing changed. An automation triggered by this topic gets it once more.
+- **A client can tell which states are still valid.** `run` in `bridge/info` and `_run` in `<circuit>/state` name the start of the
+  bridge. A state with another `_run` is one the broker kept from before.
 - **`offline` when the bridge is stopped with Ctrl-C.** `bridge/state` stayed `online` before. The add-on was not concerned.
 - **One failed read no longer leaves a setting or weekly program missing for an hour.** It is tried again in the next
   passes, three times in all. A wrong answer of a boiler is asked for again at once.

@@ -1130,11 +1130,11 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
                 else:
                     self.assertIsInstance(values[field["name"]], (int, float), key)
         self.assertEqual((len(document["parameters"]), several, fields_read), (317, 45, 525))  # 0.4.3: bc1/bc2 BurnerServiceHours (counter, no class) read hourly
-        # nothing is published in a state that the descriptor does not describe, but the time of the last change
-        # and the date and time broadcast, should ebusd answer a read of it
+        # nothing is published in a state that the descriptor does not describe, but the time of the last change,
+        # the run of the bridge and the date and time broadcast, should ebusd answer a read of it
         for circuit in engine.present_circuits:
             described = {p["name"] for key, p in document["parameters"].items() if key.split("/")[0] == circuit}
-            self.assertEqual(set(publisher.last(f"{BASE}/{circuit}/state")) - described - {"_updated", "Datetime"},
+            self.assertEqual(set(publisher.last(f"{BASE}/{circuit}/state")) - described - {"_updated", "_run", "Datetime"},
                              set(), circuit)
         # what a client of the cascade and of the boilers reads: the load and the state of each boiler, the hot
         # water pump, the flow and return temperatures; the pump, the mixer and the flow temperature of a module
@@ -1206,7 +1206,7 @@ class DescriptorCase(unittest.IsolatedAsyncioTestCase):
         for circuit, state in flat.items():
             described = {dotted(f.get("key", p["read"]["key"])) for key, p in document["parameters"].items()
                          if key.split("/")[0] == circuit for f in p["fields"]}
-            self.assertEqual({k for k in state if not k.startswith("Datetime.")} - described, {"_updated"}, circuit)
+            self.assertEqual({k for k in state if not k.startswith("Datetime.")} - described, {"_updated", "_run"}, circuit)
         self.assertFalse([value for state in flat.values() for value in state.values() if isinstance(value, list)])
 
     async def test_program_bindings_read_and_write_the_week(self) -> None:

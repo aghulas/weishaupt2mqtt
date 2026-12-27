@@ -308,7 +308,7 @@ class Broker(FakePublisher):
             self.retained[topic] = payload
 
     def of_devices(self) -> dict[str, Any]:
-        return {topic: {k: v for k, v in json.loads(payload).items() if k != "_updated"}
+        return {topic: {k: v for k, v in json.loads(payload).items() if k not in ("_updated", "_run")}
                 for topic, payload in self.retained.items() if payload and "/bridge/" not in topic}
 
 
