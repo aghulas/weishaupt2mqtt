@@ -9,8 +9,10 @@ the boiler with fault F51. So nothing here is a plain write:
 3. give ebusd one write (`50 04`, slot and value, to the master address of the automat), never a second one. ebusd itself
    repeats the same telegram on the bus when the boiler does not acknowledge it (three times with its default options, six
    when it is refused): the same value again, so the reads that follow judge it all the same;
-4. read all of it again at once and after two minutes. Written means: the value is right, the check byte fits and no
-   other byte changed. Anything else blocks every boiler write, and names the value to set at the panel.
+4. read all of it again at once and after two minutes, and follow the status of the boiler meanwhile. Written means: the
+   value is right, the check byte fits, no other byte changed, no status since the telegram showed a fault, and the
+   boiler still sent one after the two minutes. Anything else blocks every boiler write, and names the value to set at
+   the panel.
 
 Memory is never written directly and nothing is repaired. The place of a setting comes from the metadata
 (`write.stored`); the block and its check byte are those of an automat software, in `BLOCKS`: a software that is not
@@ -48,6 +50,8 @@ MAX_PER_HOUR = 6
 SETTLE = 120.0  # seconds between the telegram and the read that decides
 STATUS_WAIT = 75.0  # the boiler sends its status every 30 s: two of them and a margin
 STATUS_LOOK = 2.0  # seconds between two looks at the last status
+WATCH = 10.0  # seconds between two looks during the two minutes; ebusd keeps the last status, one comes every 30 s
+INVALID_SETTINGS = 51  # the fault number of settings that are not valid
 STATUS_AGE = 40.0  # the oldest status a telegram may rely on, once it is its turn on the connection to ebusd
 READ_TRIES, READ_PAUSE = 3, 5.0  # a read of the block that fails is tried again: reading changes nothing
 NOT_SENT = (EbusdNotFound, EbusdInvalidArgument, CommandRefused)  # errors of a write that surely was not sent
@@ -87,6 +91,24 @@ def check_byte(data: bytes) -> int:
 def master_of(slave: str) -> str:
     """The master address of a slave address, both in hex."""
     return f"{(int(slave, 16) - 5) & 0xFF:02x}"
+
+
+def fault_of(status: bytes) -> int | None:
+    """The number of the fault a status shows, None without one. The phase is that number while the fault bit is set (seen
+    with 33 on a 03.15). Without the bit a phase above 9 is no fault by itself; 51 is taken for one all the same, as nobody
+    has seen how a boiler that locks with it says so."""
+    return status[1] if status[2] & 0x80 or status[1] == INVALID_SETTINGS else None
+
+
+@dataclass
+class Watch:
+    """What the status of the boiler said since the telegram: when the last one came (as ebusd says it, and on the clock of
+    the bridge), the first fault, and whether none came for longer than STATUS_WAIT."""
+
+    when: str
+    heard: float
+    fault: int | None = None
+    lost: bool = False
 
 
 @dataclass(frozen=True)
@@ -256,6 +278,8 @@ class BoilerWrites:
         self.state_readable = True  # the broker let the bridge subscribe to the retained topic
         self.run_id = secrets.token_hex(8)  # in every state: one of this run that comes back says nothing new
         self._on_bus = False  # the telegram of the write under way may have gone out
+        self._unblocking = asyncio.Lock()
+        self._sent_at = ""  # when the status it relied on came
         self._announced = False  # the write under way was given to the file and the broker
         self._idle_seen = 0.0  # when the status that lets a write go was the last one at the earliest
         self._sent: deque[float] = deque()
@@ -372,13 +396,14 @@ class BoilerWrites:
             raise EbusdError(f"{circuit}/{name}: unexpected telegram {sent} / {answer.hex()}")
         return answer[2:]
 
-    async def _snapshot_again(self, spec: BoilerSpec) -> Snapshot | None:
+    async def _snapshot_again(self, spec: BoilerSpec, watch: Watch) -> Snapshot | None:
         """A snapshot after the telegram went out; None when it cannot be read."""
         for left in range(READ_TRIES - 1, -1, -1):
             try:
                 return await self._snapshot(spec)
             except EbusdError as err:
                 _LOGGER.warning("Boiler settings not read after a write: %s", err)
+            await self._look(spec.message.circuit, watch)
             if left:
                 await self._sleep(READ_PAUSE)
         return None
@@ -399,12 +424,52 @@ class BoilerWrites:
     def _refuse_busy(status: bytes) -> None:
         """Only an automat in phase 0 (burner off), without flame, gas valve or fault bit, and without load, is written."""
         phase, bits, load = status[1], status[2], status[4]
-        if bits & 0x80:
+        if fault_of(status) is not None:
             raise WriteRefused("boiler_fault")
         if phase or bits & 0x38 or load:
             raise WriteRefused("boiler_busy")
 
+    async def _look(self, circuit: str, watch: Watch) -> str | None:
+        """When the last status came, None when it cannot be read. Keeps the first fault one shows, and whether the
+        boiler was not heard for too long: what it said meanwhile is not known."""
+        now, when = self._clock(), None
+        try:
+            when, status = await self._status(circuit)
+        except EbusdError as err:
+            _LOGGER.debug("No status of %s: %s", circuit, err)
+        watch.lost = watch.lost or now - watch.heard > STATUS_WAIT
+        if when is not None and when != watch.when:
+            watch.when, watch.heard = when, now
+            if watch.fault is None:
+                watch.fault = fault_of(status)
+        return when
+
+    async def _settle(self, circuit: str, watch: Watch) -> str | None:
+        """The two minutes before the read that decides, with an eye on the status: a fault may come and go. When the last
+        one came, as read at their end."""
+        until, when = self._clock() + SETTLE, None
+        while (left := until - self._clock()) > 0:
+            await self._sleep(min(WATCH, left))
+            when = await self._look(circuit, watch)
+        return when
+
+    async def _still_heard(self, circuit: str, watch: Watch, known: str | None) -> bool:
+        """Whether the boiler sends another status than the `known` one, the last of the two minutes. When that could not be
+        read, the first one read here takes its place: it may be older."""
+        until = self._clock() + STATUS_WAIT
+        while self._clock() < until:
+            when = await self._look(circuit, watch)
+            if known is None:
+                known = when
+            elif when is not None and when != known:
+                return True
+            await self._sleep(STATUS_LOOK)
+        return False
+
     async def _wait_for_idle(self, circuit: str) -> None:
+        self._refuse_busy(await self._new_status(circuit))
+
+    async def _new_status(self, circuit: str) -> bytes:
         """Wait for a status received after the command. Its time is only compared with the one before: ebusd's host may
         have another clock."""
         async def look() -> tuple[str, bytes]:
@@ -421,9 +486,8 @@ class BoilerWrites:
                 await self._sleep(STATUS_LOOK)
                 when, status = await look()
                 if status and when != before:
-                    self._refuse_busy(status)
                     self._idle_seen = looked
-                    return
+                    return status
         except EbusdError as err:
             raise WriteRefused("boiler_status_unknown", reason=str(err)) from err
         raise WriteRefused("boiler_status_unknown", reason="no new status of the boiler")
@@ -439,6 +503,7 @@ class BoilerWrites:
             if self._clock() - self._idle_seen > STATUS_AGE:
                 raise WriteRefused("boiler_status_unknown", reason=f"its last status, of {when}, is too old")
             self._on_bus = True
+            self._sent_at = when
             self._sent.append(self._clock())
             self.host.guard.record(f"{spec.message.circuit}/slot{spec.slot:02x}")
         return ready
@@ -652,24 +717,43 @@ class BoilerWrites:
             # it may have reached the boiler all the same: the reads tell
             sent_with = str(err)
 
-        at_once = await self._snapshot_again(spec)
-        await self._sleep(SETTLE)
-        after = await self._snapshot_again(spec)
+        watch = Watch(self._sent_at, self._clock())
+        at_once = await self._snapshot_again(spec, watch)
+        known = await self._settle(circuit, watch)
+        after = await self._snapshot_again(spec, watch)
         result = {**base, **shown, **({"bus_error": sent_with} if sent_with else {})}
+        result = self._verdict(spec, requested, before, at_once, after, result)
+        if result["status"] != "doubtful":  # the stored settings are right, or as before: the boiler has to be well too
+            heard = await self._still_heard(circuit, watch, known)
+            if watch.fault is not None or watch.lost or not heard:
+                result = {**result, "status": "doubtful",
+                          "reason": "status_lost" if watch.fault is None else "fault_after_write"}
+        if watch.fault is not None:
+            result["fault"] = watch.fault
+        if result["status"] == "doubtful":
+            return self._block(result, spec, result["reason"])
+        if result["status"] == "ok":
+            result["applied"] = await self._applied(spec, requested)
+        return result
+
+    def _verdict(self, spec: BoilerSpec, requested: int, before: Snapshot, at_once: Snapshot | None,
+                 after: Snapshot | None, result: dict[str, Any]) -> dict[str, Any]:
+        """What the stored settings say: `ok`, `not_taken`, or `doubtful` with its reason."""
+        circuit, block = spec.message.circuit, BLOCKS[spec.message.circuit]
         if after is None:
-            return self._block(result, spec, "not_read_back")
+            return {**result, "status": "doubtful", "reason": "not_read_back"}
         result["after"] = spec.value(after.slot)
         self.host.states.setdefault(circuit, {})[spec.message.name] = result["after"]
         if after.unchanged(block, before) and (at_once is None or at_once.unchanged(block, before)):
             return {**result, "status": "not_taken"}
         others = after.others(block, spec, before)
         if others:
-            return self._block({**result, "changed": others}, spec, "other_bytes_changed")
+            return {**result, "status": "doubtful", "reason": "other_bytes_changed", "changed": others}
         if not after.fits(block):
-            return self._block(result, spec, "check_byte_wrong")
+            return {**result, "status": "doubtful", "reason": "check_byte_wrong"}
         if after.slot != requested or not spec.same(requested, after.block):
-            return self._block(result, spec, "value_wrong")
-        return {**result, "status": "ok", "applied": await self._applied(spec, requested)}
+            return {**result, "status": "doubtful", "reason": "value_wrong"}
+        return {**result, "status": "ok"}
 
     async def _applied(self, spec: BoilerSpec, requested: int) -> bool | None:
         """Whether the automat works with the value; None when that cannot be read. For the user, not for the verdict."""
@@ -682,20 +766,29 @@ class BoilerWrites:
 
     def _block(self, result: dict[str, Any], spec: BoilerSpec, reason: str) -> dict[str, Any]:
         restore = {"setting": spec.message.name, "label": spec.message.label, "value": result["before"]}
-        self.blocked = {**(self.running or {}), "reason": reason, "restore": restore}
+        fault = {"fault": result["fault"]} if "fault" in result else {}
+        self.blocked = {**(self.running or {}), "reason": reason, **fault, "restore": restore}
         _LOGGER.error("Boiler writes are blocked (%s). Set %s to %s at the panel of the boiler", reason,
                       spec.message.label.get("en", spec.message.name), result["before"])
         return {**result, "status": "doubtful", "reason": reason, "restore": restore}
 
     async def unblock(self) -> None:
-        """Take the block away, on the user's command, once every setting written here is the one stored and the check byte
-        fits. Whether the value is the one to restore is for the user to say: another may be wanted."""
+        """Take the block away, on the user's command, once a new status shows no fault, every setting written here is the one
+        stored, and the check byte fits. Whether the value is the one to restore is for the user to say: another may be
+        wanted. A second command waits for the first."""
+        async with self._unblocking:
+            await self._unblock()
+
+    async def _unblock(self) -> None:
         if self.running is not None:
             raise WriteRefused("boiler_write_running")
         if self.blocked is None:
             return
         if not self.specs:
             raise WriteRefused("read_failed", setting="boiler settings", reason="no boiler setting can be written here")
+        for circuit in sorted({spec.message.circuit for spec in self.specs.values()}):
+            if fault_of(await self._new_status(circuit)) is not None:
+                raise WriteRefused("boiler_fault")
         for key, spec in self.specs.items():
             try:
                 now = await self._snapshot(spec)

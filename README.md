@@ -400,7 +400,8 @@ mosquitto_pub -h <broker-address> -q 1 -t weishaupt/ga315/boiler/set -m '{"setti
 
 `expected` is the value the boiler has now. The write takes about three minutes: the bridge waits for the next status of the
 boiler, refuses when the burner is on or hot water is being heated (try again later), reads the stored settings and their check
-byte, sends the value, and reads everything again after two minutes. It refuses beside a system manager. If the result is
+byte, sends the value, and reads everything again after two minutes. A fault the boiler reports meanwhile, or a boiler that
+sends no status any more, makes the write `doubtful` too. It refuses beside a system manager and while the boiler reports a fault. If the result is
 `doubtful`, do not switch the boiler off. Set the value it names under `restore` at the panel of the boiler (shown already: change it and
 set it back), check that the boiler runs, and then send
 `{"boiler_unblock": true}` on `weishaupt/bridge/config/set`. Until then the bridge writes to no boiler, also after a restart

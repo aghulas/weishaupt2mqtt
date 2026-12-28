@@ -21,7 +21,8 @@ addition to `writes_enabled` and `installer_writes_enabled`, and restart. Read "
 - New topic `<circuit>/boiler/set`: one setting per command, with the value the user saw (`expected`) and `"confirm": true`.
 - The bridge writes only while the burner is off, not during a hot-water charge nor beside a system manager. It checks the
   stored settings and their check byte before and two minutes after, and says `ok` only when the value and the check byte
-  are right and nothing else changed.
+  are right, nothing else changed, and the boiler reports no fault and still sends its status. A fault that shows up during
+  the write (`fault_after_write`, with its number in `fault`) or a status that stops (`status_lost`) makes it doubtful.
 - After a doubtful write it blocks every boiler write, also over a restart or a power cut (kept in
   `/data/boiler_write.json`, shown in `bridge/boiler_write`), and names the value to set at the panel. It never writes the
   memory of a boiler directly and repairs nothing.

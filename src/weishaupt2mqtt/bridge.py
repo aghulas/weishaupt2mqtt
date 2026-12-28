@@ -32,6 +32,7 @@ class MqttBridge:
         self.tick = 0  # reading passes done on this connection
         self._heard_at: float | None = None  # when what ebusd heard was last taken (`_poll_heard`)
         self._hearing = False  # `_poll_heard` is at work
+        self._unblocks: set[asyncio.Task[None]] = set()  # the answers to `boiler_unblock` under way
         self._report_task: asyncio.Task[None] | None = None  # the installation report being read (`report`)
         # circuits ebusd became able to read since the start, still to be read in full (settings, programs, faults)
         self._first_read: list[str] = []
@@ -590,6 +591,19 @@ class MqttBridge:
         if "report" in payload:
             await self._start_report(payload)
             return
+        if "boiler_unblock" in payload:  # waits for a status of the boiler: the other commands do not
+            task = asyncio.create_task(self._bridge_config(payload), name="boiler unblock")
+            self._unblocks.add(task)
+            task.add_done_callback(self._unblock_done)
+            return
+        await self._bridge_config(payload)
+
+    def _unblock_done(self, task: asyncio.Task[None]) -> None:
+        self._unblocks.discard(task)
+        if not task.cancelled() and (err := task.exception()) is not None:
+            _LOGGER.warning("The answer to boiler_unblock was not published: %s: %s", type(err).__name__, err)
+
+    async def _bridge_config(self, payload: dict[str, Any]) -> None:
         res = await self.engine.handle_bridge_config(payload)
         await self.pub.publish(self.topic("bridge/result"), json.dumps(res, ensure_ascii=False), retain=False, qos=1)
         if "clock" in res:
@@ -852,6 +866,7 @@ async def run_forever(config: Config) -> None:
                         await _end(tasks)
                         if bridge._report_task is not None:  # after the command loop, which starts it
                             await _end({bridge._report_task})
+                        await _end(set(bridge._unblocks))
                     # None of the three ends by itself: whichever did, say so and start over on a new connection.
                     for task in done:
                         error = task.exception()
