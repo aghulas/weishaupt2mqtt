@@ -264,30 +264,34 @@ class EbusdClient:
         async with self._lock:
             if in_time is not None and not in_time():
                 raise EbusdLate(f"not sent, too late: {text}")
-            try:
-                # not `wait_for`: on Python 3.11 it swallows a cancellation that comes together with the answer
+            return await self._exchange(text)
+
+    async def _exchange(self, text: str) -> str:
+        """One checked command and its answer. The caller holds the lock."""
+        try:
+            # not `wait_for`: on Python 3.11 it swallows a cancellation that comes together with the answer
+            async with asyncio.timeout(self.timeout):
+                reader, writer = await asyncio.open_connection(self.host, self.port)
+        except (OSError, TimeoutError) as err:
+            raise EbusdConnectionError(f"cannot connect to ebusd: {err or type(err).__name__}") from err
+        try:
+            writer.write(text.encode() + b"\n")
+            await writer.drain()
+            buf = b""
+            while b"\n\n" not in buf:
                 async with asyncio.timeout(self.timeout):
-                    reader, writer = await asyncio.open_connection(self.host, self.port)
-            except (OSError, TimeoutError) as err:
-                raise EbusdConnectionError(f"cannot connect to ebusd: {err or type(err).__name__}") from err
+                    chunk = await reader.read(65536)
+                if not chunk:  # ebusd went away: what came before is no answer, nor is nothing at all
+                    raise ConnectionResetError("connection closed before the end of the answer")
+                buf += chunk
+        except (OSError, TimeoutError) as err:
+            raise EbusdConnectionError(f"no answer from ebusd: {err or type(err).__name__}") from err
+        finally:
+            writer.close()
             try:
-                writer.write(text.encode() + b"\n")
-                await writer.drain()
-                buf = b""
-                while b"\n\n" not in buf:
-                    async with asyncio.timeout(self.timeout):
-                        chunk = await reader.read(65536)
-                    if not chunk:  # ebusd went away: what came before is no answer, nor is nothing at all
-                        raise ConnectionResetError("connection closed before the end of the answer")
-                    buf += chunk
-            except (OSError, TimeoutError) as err:
-                raise EbusdConnectionError(f"no answer from ebusd: {err or type(err).__name__}") from err
-            finally:
-                writer.close()
-                try:
-                    await writer.wait_closed()
-                except OSError:
-                    pass
+                await writer.wait_closed()
+            except OSError:
+                pass
         self.requests[text.split()[0]] += 1
         answer = buf.split(b"\n\n", 1)[0].decode(errors="replace").strip()
         _raise_for(answer, text)
@@ -316,11 +320,20 @@ class EbusdClient:
         prefix = f"-s {source} " if source else ""
         return await self._command(f"write {prefix}-c {circuit} -h {telegram}")
 
-    async def write_slot(self, circuit: str, telegram: str, in_time: Callable[[], bool]) -> str:
-        """Send the write of a display slot of a boiler automat, if `in_time()` still holds once the connection is free
-        (EbusdLate otherwise, nothing sent). Only `boiler_writes` may call it: the telegram alone proves
-        nothing."""
-        return await self._command(f"write -c {circuit} -h {telegram}", in_time, check_slot_write)
+    async def write_slot(self, circuit: str, telegram: str, ready: Callable[[str, str], None]) -> str:
+        """Send the write of a display slot of a boiler automat. Once the connection is free, `ready` gets the last status
+        of the boiler (as `last_status` gives it) and raises when nothing may be sent; nothing comes between the two.
+        EbusdLate when that status cannot be had: nothing sent. Only `boiler_writes` may call it: the
+        telegram alone proves nothing."""
+        text = f"write -c {circuit} -h {telegram}"
+        check_slot_write(text)
+        async with self._lock:
+            try:
+                status = self._status_of(circuit, await self._exchange(self._status_command(circuit)))
+            except EbusdError as err:
+                raise EbusdLate(f"not sent, no status: {err}") from err
+            ready(*status)
+            return await self._exchange(text)
 
     async def last_bytes(self, circuit: str, name: str) -> tuple[str, bytes]:
         """The bytes of the last telegram of a message ebusd reads: what was sent, in hex with the source, and the answer
@@ -332,7 +345,14 @@ class EbusdClient:
 
     async def last_status(self, circuit: str) -> tuple[str, str]:
         """When ebusd last received the `Status` broadcast of a circuit, and its bytes in hex, from its memory."""
-        answer = await self._command(f"find -e -p -d -h -vvv -c {circuit} Status")
+        return self._status_of(circuit, await self._command(self._status_command(circuit)))
+
+    @staticmethod
+    def _status_command(circuit: str) -> str:
+        return f"find -e -p -d -h -vvv -c {circuit} Status"
+
+    @staticmethod
+    def _status_of(circuit: str, answer: str) -> tuple[str, str]:
         heard, match = parse_last_heard(answer).get(f"{circuit}/Status"), _LAST_BYTES.search(answer)
         if heard is None or match is None:
             raise EbusdError(f"ebusd holds no status of {circuit}")

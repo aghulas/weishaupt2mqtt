@@ -25,6 +25,7 @@ import asyncio
 import json
 import logging
 import os
+import secrets
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
@@ -125,7 +126,10 @@ class BoilerSpec:
         steps = (value - self.minimum) / self.step
         if abs(steps - round(steps)) > 1e-6:
             raise WriteRefused("invalid_step", value=value, step=self.step, minimum=self.minimum)
-        return round(value * (self.field.divisor or 1)) & 0xFF
+        raw = round(value * (self.field.divisor or 1)) & 0xFF
+        if abs(self.value(raw) - value) > 1e-6:  # a step finer than the register: not the value that was confirmed
+            raise WriteRefused("invalid_step", value=value, step=self.step, minimum=self.minimum)
+        return raw
 
     def value(self, raw: int) -> Any:
         if self.field.values:
@@ -140,6 +144,14 @@ class BoilerSpec:
 
     def same(self, raw: int, block: dict[int, int]) -> bool:
         return self.stored(block) == raw & ((1 << self.bits) - 1)
+
+
+def _fits_in(bits: int, field: Field, minimum: float | None, maximum: float | None) -> bool:
+    """Whether every value that may be asked for has a place in `bits` bits. A list on a signed field never has."""
+    if field.values:
+        return field.type != "SCH" and all(raw.isdigit() and int(raw) < 1 << bits for raw in field.values)
+    low, high = (-(1 << bits - 1), (1 << bits - 1) - 1) if field.type == "SCH" else (0, (1 << bits) - 1)
+    return all(low <= bound * (field.divisor or 1) <= high for bound in (minimum, maximum) if bound is not None)
 
 
 def boiler_specs(model: Model, loaded: dict[str, list[Definition]]) -> dict[str, BoilerSpec]:
@@ -157,7 +169,6 @@ def boiler_specs(model: Model, loaded: dict[str, list[Definition]]) -> dict[str,
         line = next((d for d in loaded.get(message.circuit, []) if d.name == message.name and d.direction == "w"), None)
         if line is None:
             continue  # the level boiler is not granted
-        low, high = (-128, 127) if fields and fields[0].type == "SCH" else (0, 255)
         address, shift, bits = stored.get("address"), stored.get("shift", 0), stored.get("bits", 8)
         if write.level != LEVEL or write.source != "31":
             reason = "level or source"
@@ -168,9 +179,8 @@ def boiler_specs(model: Model, loaded: dict[str, list[Definition]]) -> dict[str,
             reason = "no place in the block"
         elif not fields[0].values and (write.minimum is None or write.maximum is None):
             reason = "no range"
-        elif not fields[0].values and not all(low <= bound * (fields[0].divisor or 1) <= high
-                                              for bound in (write.minimum, write.maximum) if bound is not None):
-            reason = "a range beyond one byte"
+        elif not _fits_in(bits, fields[0], write.minimum, write.maximum):
+            reason = "a range or a list beyond its bits"
         elif line.pbsb.lower() != "5004" or line.zz.lower() != master_of(message.address) or len(line.id) != 2:
             reason = "ebusd loaded another write line"
         if reason:
@@ -242,6 +252,7 @@ class BoilerWrites:
         self.publish_result: Callable[[str, dict[str, Any]], Awaitable[None]] = _no_broker
         self.published = False  # the retained topic holds a state of this run, not of an earlier one
         self.state_readable = True  # the broker let the bridge subscribe to the retained topic
+        self.run_id = secrets.token_hex(8)  # in every state: one of this run that comes back says nothing new
         self._on_bus = False  # the telegram of the write under way may have gone out
         self._announced = False  # the write under way was given to the file and the broker
         self._idle_seen = 0.0  # when the status that lets a write go was the last one at the earliest
@@ -262,7 +273,7 @@ class BoilerWrites:
             payload = json.loads(text)
         except ValueError:
             payload = None
-        self.take_retained(payload)
+        self._take(payload)
 
     def _save(self) -> None:
         """The state on the disk before this returns, whole or not at all. OSError when it cannot be."""
@@ -284,14 +295,32 @@ class BoilerWrites:
 
     def state(self) -> dict[str, Any]:
         """The payload of `STATE_TOPIC`."""
-        return {"state": "blocked" if self.blocked else "writing" if self.running else "idle",
-                "write": self.blocked or self.running, "last": self.last, "timestamp": _now()}
+        under_way = self.running if self._announced else None  # before that, nothing is sent and it may be refused
+        return {"state": "blocked" if self.blocked else "writing" if under_way else "idle",
+                "write": self.blocked or under_way, "last": self.last, "timestamp": _now(), "run": self.run_id}
+
+    @property
+    def has_state(self) -> bool:
+        """Whether this run has something to say in `STATE_TOPIC`. Before, it would cover what an earlier run left."""
+        return bool(self.blocked or self.last or (self.running and self._announced))
 
     def take_retained(self, payload: Any) -> bool:
-        """The state an earlier run left in the file or in the broker. A write that was not finished, or a block, blocks this
-        run. Returns whether it did."""
+        """The state an earlier run left in the broker: a block goes to the file too. Returns whether it blocked this run."""
+        if not self._take(payload):
+            return False
+        if self.enabled:
+            try:
+                self._save()
+            except OSError:
+                _LOGGER.exception("The block of the boiler writes was not saved: it is in the broker only")
+        return True
+
+    def _take(self, payload: Any) -> bool:
+        """A write that was not finished, or a block, blocks this run. Returns whether it did."""
         if self.published or self.blocked is not None:
             return False  # what the broker holds is of this run
+        if isinstance(payload, dict) and payload.get("run") == self.run_id:
+            return False  # delivered, though the broker's answer to it was lost
         state = payload.get("state") if isinstance(payload, dict) else None
         if state == "idle":
             return False  # anything else, also what cannot be understood, blocks
@@ -345,10 +374,14 @@ class BoilerWrites:
     async def _status(self, circuit: str) -> tuple[str, bytes]:
         """When ebusd last received the status of the boiler, and its data bytes."""
         when, sent = await self.host.client.last_status(circuit)
+        return when, self._status_bytes(circuit, sent)
+
+    @staticmethod
+    def _status_bytes(circuit: str, sent: str) -> bytes:
         raw = bytes.fromhex(sent)
-        if raw[2:4] != b"\x50\x0a" or len(raw) < 10 or len(raw) != 5 + raw[4]:
+        if raw[:4] != b"\xf1\xfe\x50\x0a" or len(raw) < 10 or len(raw) != 5 + raw[4]:
             raise EbusdError(f"{circuit}/Status: unexpected telegram {sent}")
-        return when, raw[5:]
+        return raw[5:]
 
     @staticmethod
     def _refuse_busy(status: bytes) -> None:
@@ -375,7 +408,7 @@ class BoilerWrites:
                 looked = self._clock()
                 await self._sleep(STATUS_LOOK)
                 when, status = await look()
-                if when != before:
+                if status and when != before:
                     self._refuse_busy(status)
                     self._idle_seen = looked
                     return
@@ -383,8 +416,20 @@ class BoilerWrites:
             raise WriteRefused("boiler_status_unknown", reason=str(err)) from err
         raise WriteRefused("boiler_status_unknown", reason="no new status of the boiler")
 
-    def _in_time(self) -> bool:
-        return self._clock() - self._idle_seen <= STATUS_AGE
+    def _ready(self, spec: BoilerSpec) -> Callable[[str, str], None]:
+        """The last look, once the connection to ebusd is this write's: raises when nothing may be sent any more."""
+        def ready(when: str, sent: str) -> None:
+            self._check_open()
+            try:
+                self._refuse_busy(self._status_bytes(spec.message.circuit, sent))
+            except EbusdError as err:
+                raise WriteRefused("boiler_status_unknown", reason=str(err)) from err
+            if self._clock() - self._idle_seen > STATUS_AGE:
+                raise WriteRefused("boiler_status_unknown", reason=f"its last status, of {when}, is too old")
+            self._on_bus = True
+            self._sent.append(self._clock())
+            self.host.guard.record(f"{spec.message.circuit}/slot{spec.slot:02x}")
+        return ready
 
     async def _shown(self, circuit: str, name: str, field: str) -> str:
         """A field of a message, asked of the device now, as ebusd shows it."""
@@ -533,9 +578,10 @@ class BoilerWrites:
             # The bridge stops. The retained state still says "writing" once it was published: the next run is blocked.
             _LOGGER.error("A boiler write was cut short: %s", self.running)
             raise
-        self.running, self.last = None, result
+        self.running = None
         if not self._announced:
             return result  # nothing was sent: what the file and the broker hold is still what counts
+        self.last = result
         try:
             self._save()
         except OSError:  # the file says "writing": the next start is blocked
@@ -562,34 +608,27 @@ class BoilerWrites:
         if not spec.same(before.slot, before.block):
             raise WriteRefused("boiler_store_differs", setting=spec.message.key)
         shown = {"before": spec.value(before.slot)}
+        self.host.states.setdefault(circuit, {})[spec.message.name] = shown["before"]
         if before.slot != expected:
-            raise WriteRefused("value_changed", setting=spec.message.key, current=shown["before"])
+            refusal = WriteRefused("value_changed", setting=spec.message.key, current=shown["before"])
+            return {**self._refused(base, refusal), "current": shown["before"]}
         if requested == before.slot:
             return {**base, **shown, "status": "unchanged", "after": shown["before"]}
         await self._refuse_linked(spec, requested)
+        await self._refuse_hot_water(circuit)  # again: a charge may have begun during the reads
         self._check_open()  # an earlier run's state may have arrived: it must not be covered
         self._announced = True
         self._save()  # an error here or on the next line ends the command: nothing was sent
         await self.publish_state(self.state())
         self.published = True
-        # as late as possible: the burner may have started, a switch been turned off
-        self._check_open()
-        try:
-            self._refuse_busy((await self._status(circuit))[1])
-        except EbusdError as err:
-            raise WriteRefused("boiler_status_unknown", reason=str(err)) from err
 
         sent_with = None
-        self._on_bus = True
-        self._sent.append(self._clock())
-        self.host.guard.record(f"{circuit}/slot{spec.slot:02x}")
         _LOGGER.warning("Boiler write: %s from %s to %s", spec.message.key, shown["before"], spec.value(requested))
         try:
             await client.write_slot(circuit, f"{master_of(spec.message.address)}500402{spec.slot:02x}{requested:02x}",
-                                    self._in_time)
+                                    self._ready(spec))
         except EbusdLate as err:
-            self._on_bus = False
-            raise WriteRefused("boiler_status_unknown", reason="its last status is too old") from err
+            raise WriteRefused("boiler_status_unknown", reason=str(err)) from err
         except NOT_SENT as err:
             self._on_bus = False
             return {**base, **shown, "status": "error", "reason": "not_sent", "detail": str(err)}
@@ -655,4 +694,8 @@ class BoilerWrites:
             self._save()
         except OSError as err:
             self.blocked = blocked
+            try:
+                self._save()  # the file may say "idle" already
+            except OSError:
+                _LOGGER.exception("The state of the boiler writes was not saved")
             raise WriteRefused("boiler_state_unreadable") from err

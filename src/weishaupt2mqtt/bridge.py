@@ -85,7 +85,7 @@ class MqttBridge:
         # Not before this run has something to say: it would cover what an earlier run left in the broker.
         writer = self.engine.boiler_writes
         writer.publish_state, writer.publish_result = self.publish_boiler_state, self._boiler_result
-        if writer.running or writer.blocked or writer.last:
+        if writer.has_state:
             await self.publish_boiler_state(writer.state())
 
     async def _clear_module_programs(self) -> None:

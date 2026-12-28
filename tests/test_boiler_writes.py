@@ -5,16 +5,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 from test_bridge import FakePublisher
 from weishaupt2mqtt import boiler_writes
 from weishaupt2mqtt.boiler_writes import BLOCKS, BoilerWrites, boiler_specs, check_byte, master_of
-from weishaupt2mqtt.bridge import MqttBridge
+from weishaupt2mqtt.bridge import MqttBridge, run_forever
 from weishaupt2mqtt.config import Config
 from weishaupt2mqtt.ebusd import (
     BusAddress, CommandRefused, Definition, EbusdClient, EbusdError, EbusdLate, EbusdNotFound, FieldDefinition, check_command,
@@ -54,6 +56,7 @@ class Automat:
         self.unread = 0  # reads that fail
         self.water: dict[str, str] = {}  # what a hot-water message shows instead of off
         self.busy = 0.0  # seconds the connection to ebusd is taken when the write comes
+        self.then: Any = None  # called while the connection to ebusd is taken
         self.bytes: dict[str, tuple[str, bytes]] = {}  # telegrams given instead of the right ones
 
     async def sleep(self, seconds: float) -> None:
@@ -102,11 +105,14 @@ class Automat:
             status = self.next_status[0]
         return f"turn {turn}", f"f1fe500a{len(status):02x}" + status.hex()
 
-    async def write_slot(self, circuit: str, telegram: str, in_time: Any) -> str:
+    async def write_slot(self, circuit: str, telegram: str, ready: Any) -> str:
         check_slot_write(f"write -c {circuit} -h {telegram}")
         self.now += self.busy
-        if not in_time():
-            raise EbusdLate("not sent, too late")
+        if self.then:
+            self.then()
+        if self.fault == "status gone":
+            raise EbusdLate("not sent, no status")
+        ready(*await self.last_status(circuit))
         self.sent.append(telegram)
         fault, slot, value = self.fault, int(telegram[8:10], 16) - 0x2A, int(telegram[10:12], 16)
         if fault == "not found":
@@ -120,6 +126,8 @@ class Automat:
             self.store[0x20 - FIRST + slot] = value
         if fault == "other byte":
             self.store[0x30 - FIRST] ^= 1
+        if fault == "stored, not shown":
+            self.working[slot] = value - 1
         if fault == "wrong value":
             self.working[slot] = self.store[0x20 - FIRST + slot] = value + 1
         if fault == "late":
@@ -193,7 +201,7 @@ class Sequence(BoilerCase):
 
     async def test_doubtful_blocks(self) -> None:
         reasons = {"stale": "check_byte_wrong", "ram only": "value_wrong", "other byte": "other_bytes_changed",
-                   "wrong value": "value_wrong", "deaf": "not_read_back", "reverts": "value_wrong"}
+                   "wrong value": "value_wrong", "stored, not shown": "value_wrong", "deaf": "not_read_back", "reverts": "value_wrong"}
         for fault, reason in reasons.items():
             with self.subTest(fault):
                 automat, writer, states = self.writer(fault)
@@ -246,6 +254,29 @@ class Sequence(BoilerCase):
 
         def silent(automat: Automat) -> None:
             automat.fault = "no status"
+
+        def gone(automat: Automat) -> None:
+            automat.fault = "status gone"
+
+        def gas1(automat: Automat) -> None:
+            automat.status = bytes.fromhex("0100100000")
+
+        def gas2(automat: Automat) -> None:
+            automat.status = bytes.fromhex("0100200000")
+
+        def other_slot(automat: Automat) -> None:
+            automat.bytes["PumpSpeedMin"] = ("31085003012b", bytes((6, 0x35, 40, 0x29, 0x2B, 0x14, 0x14)))
+
+        def frame(given: str) -> Any:
+            def change(automat: Automat) -> None:
+                last = automat.last_status
+
+                async def last_status(circuit: str) -> tuple[str, str]:
+                    return (await last(circuit))[0], given
+                automat.last_status = last_status  # type: ignore[method-assign]
+            change.__name__ = given
+            return change
+
         def changes_over(automat: Automat) -> None:
             automat.water["AutomatChangeoverValve"] = "on"
 
@@ -256,7 +287,7 @@ class Sequence(BoilerCase):
             automat.water["AutomatDemandBits"] = "-"
 
         def slow(automat: Automat) -> None:
-            automat.busy = 60
+            automat.busy = 41
 
         def short(automat: Automat) -> None:
             automat.status = bytes(4)
@@ -275,7 +306,12 @@ class Sequence(BoilerCase):
 
         def elsewhere(automat: Automat) -> None:
             automat.bytes["InstallerParameters2"] = ("3108500003e3b228", bytes((13, 0)) + bytes(12))
-        for change, reason in ((changes_over, "boiler_dhw"), (wants_water, "boiler_dhw"), (odd, "boiler_status_unknown"),
+        for change, reason in ((gone, "boiler_status_unknown"), (gas1, "boiler_busy"), (gas2, "boiler_busy"),
+                               (other_slot, "read_failed"),
+                               (frame("1015500a050100000200"), "boiler_status_unknown"),  # the manager's
+                               (frame("f1fe500b050100000200"), "boiler_status_unknown"),
+                               (frame("f1fe500a060100000200"), "boiler_status_unknown"),
+                               (changes_over, "boiler_dhw"), (wants_water, "boiler_dhw"), (odd, "boiler_status_unknown"),
                                (slow, "boiler_status_unknown"), (short, "boiler_status_unknown"), (phase, "boiler_busy"),
                                (flame, "boiler_busy"), (load, "boiler_busy"), (cut, "read_failed"), (elsewhere, "read_failed"),
                                (broken, "boiler_check_byte"), (differs, "boiler_store_differs"), (changed, "value_changed"),
@@ -299,6 +335,77 @@ class Sequence(BoilerCase):
             return await memory(circuit, name)
         automat.last_bytes = last_bytes  # type: ignore[method-assign]
         self.assertEqual(((await self.write(writer))["reason"], automat.sent), ("boiler_busy", []))
+
+    async def test_hot_water_wanted_during_the_reads(self) -> None:
+        automat, writer, _ = self.writer()
+        memory = automat.last_bytes
+
+        async def last_bytes(circuit: str, name: str) -> tuple[str, bytes]:
+            automat.water["AutomatDemandBits"] = "on"
+            return await memory(circuit, name)
+        automat.last_bytes = last_bytes  # type: ignore[method-assign]
+        self.assertEqual(((await self.write(writer))["reason"], automat.sent), ("boiler_dhw", []))
+
+    async def test_while_the_connection_to_ebusd_is_taken(self) -> None:
+        def off(automat: Automat, writer: BoilerWrites) -> None:
+            writer.switched_off = True
+
+        def all_off(automat: Automat, writer: BoilerWrites) -> None:
+            writer.host.guard.writes_enabled = False
+
+        def burns(automat: Automat, writer: BoilerWrites) -> None:
+            automat.status = BURNING
+
+        def blocked(automat: Automat, writer: BoilerWrites) -> None:
+            writer.blocked = {"reason": "blocked_before"}
+        for change, reason in ((off, "boiler_writes_disabled"), (all_off, "writes_disabled"), (burns, "boiler_busy"),
+                               (blocked, "boiler_writes_blocked")):
+            with self.subTest(change.__name__):
+                automat, writer, _ = self.writer()
+                automat.then = lambda change=change, automat=automat, writer=writer: change(automat, writer)
+                self.assertEqual(((await self.write(writer))["reason"], automat.sent), (reason, []))
+                self.assertEqual(len(writer.host.guard._writes), 0)
+
+    async def test_age_of_the_status(self) -> None:
+        """Up to 40 s, counted from the last moment it was not there."""
+        for busy, sent in ((37.0, 1), (39.0, 0)):
+            automat, writer, _ = self.writer()
+            automat.busy = busy
+            await self.write(writer)
+            self.assertEqual(len(automat.sent), sent, busy)
+
+    async def test_status_lost_while_waiting(self) -> None:
+        automat, writer, _ = self.writer()
+        last, asked = automat.last_status, []
+
+        async def last_status(circuit: str) -> tuple[str, str]:
+            asked.append(circuit)
+            if len(asked) > 1:
+                raise EbusdNotFound("element not found")
+            return await last(circuit)
+        automat.last_status = last_status  # type: ignore[method-assign]
+        result = await self.write(writer)
+        self.assertEqual((result["status"], result["reason"], automat.sent), ("refused", "boiler_status_unknown", []))
+
+    async def test_another_value_is_told(self) -> None:
+        automat, writer, _ = self.writer()
+        automat.working[0] = automat.store[0x20 - FIRST] = 45
+        automat.seal()
+        result = await self.write(writer)
+        self.assertEqual((result["reason"], result["current"], writer.host.states["ga315"]["PumpSpeedMin"]), ("value_changed", 45, 45))
+
+    async def test_on_the_disk_before_the_broker_and_the_bus(self) -> None:
+        automat, writer, _ = self.writer()
+        order: list[str] = []
+        fsync = os.fsync
+
+        async def publish(state: dict[str, Any]) -> None:
+            order.append(f"broker {state['state']}")
+        writer.publish_state = publish
+        automat.then = lambda: order.append("bus")
+        with mock.patch("weishaupt2mqtt.boiler_writes.os.fsync", lambda fd: (order.append("disk"), fsync(fd))[1]):
+            await self.write(writer)
+        self.assertEqual(order, ["disk", "disk", "broker writing", "bus", "disk", "disk", "broker idle"])
 
     async def test_turned_off_during_the_reads(self) -> None:
         for when in ("reads", "publishing"):
@@ -426,6 +533,31 @@ class Restart(BoilerCase):
             assert later.blocked is not None
             self.assertEqual((later.blocked["reason"], later.blocked["before"]), ("interrupted", 40))
 
+    async def test_a_file_that_cannot_be_read_blocks(self) -> None:
+        self.file.mkdir()
+        _, writer, _ = self.writer(kept=True, file=self.file)
+        self.assertIsNotNone(writer.blocked)
+
+    async def test_a_block_of_the_broker_goes_to_the_file(self) -> None:
+        _, writer, _ = self.writer()
+        self.assertTrue(writer.take_retained({"state": "blocked", "write": {"before": 50}}))
+        self.assertEqual(self.kept(), "blocked")
+        self.assertFalse(writer.take_retained({"state": "blocked", "write": {"before": 60}}))
+        assert writer.blocked is not None
+        self.assertEqual(writer.blocked["before"], 50)
+
+    async def test_the_state_came_through_and_its_answer_did_not(self) -> None:
+        automat, writer, _ = self.writer()
+        given: list[dict[str, Any]] = []
+
+        async def lost(state: dict[str, Any]) -> None:
+            given.append(json.loads(json.dumps(state)))
+            raise ConnectionError("no answer")
+        writer.publish_state = lost
+        self.assertEqual(((await self.write(writer))["reason"], automat.sent), ("not_sent", []))
+        self.assertEqual(given[0]["state"], "writing")
+        self.assertFalse(writer.take_retained(given[0]))
+
     async def test_the_file(self) -> None:
         for text, blocks in (('{"state": "idle"}', False), ('{"state": "blocked"}', True), ("", True), ('{"sta', True)):
             self.file.write_text(text)
@@ -470,6 +602,31 @@ class Restart(BoilerCase):
         writer.state_readable = False
         self.assertEqual((await self.write(writer))["reason"], "boiler_state_unreadable")
 
+    async def test_unblock_not_saved(self) -> None:
+        automat, writer, _ = self.writer("stale")
+        await self.write(writer)
+        automat.seal()
+        fsync, asked = os.fsync, []
+
+        def fails(fd: int) -> None:
+            asked.append(fd)
+            if len(asked) == 2:  # the folder, once the file says idle
+                raise OSError("io")
+            fsync(fd)
+        with mock.patch("weishaupt2mqtt.boiler_writes.os.fsync", fails), self.assertRaisesRegex(Exception, "cannot keep"):
+            await writer.unblock()
+        self.assertEqual((writer.blocked is not None, self.kept()), (True, "blocked"))
+
+    async def test_unblock_refused(self) -> None:
+        _, writer, _ = self.writer()
+        writer.blocked, specs, writer.specs = {}, writer.specs, {}
+        with self.assertRaisesRegex(Exception, "no boiler setting"):
+            await writer.unblock()
+        writer.specs, writer.running = specs, {}
+        with self.assertRaisesRegex(Exception, "is being written"):
+            await writer.unblock()
+        self.assertIsNotNone(writer.blocked)
+
     async def test_unblock(self) -> None:
         automat, writer, _ = self.writer("stale")
         await self.write(writer)
@@ -500,17 +657,50 @@ class Definitions(BoilerCase):
         self.assertEqual(boiler_specs(model, {"ga315": []}), {})  # the level is not granted
         for changes in ({"zz": "08"}, {"pbsb": "5001"}, {"id": "2a00"}):
             self.assertEqual(boiler_specs(model, {"ga315": [line("PumpSpeedMin", "2a", **changes)]}), {})
-        write = model.messages["ga315/PumpSpeedMin"].write
-        object.__setattr__(write, "maximum", 300)
-        self.assertEqual(set(boiler_specs(model, LINES)), {"ga315/PumpSpeedMax"})
+
+    def test_what_the_metadata_must_say(self) -> None:
+        for where, changes in (("write", {"maximum": 300}), ("write", {"minimum": None}), ("write", {"level": "install"}),
+                               ("write", {"source": "ff"}), ("write", {"stored": {}}), ("write", {"stored": {"address": 0x3C}}),
+                               ("write", {"stored": {"address": 0x20, "bits": 4}}),
+                               ("write", {"stored": {"address": 0x20, "shift": 4}}), ("field", {"type": "UIN"}),
+                               ("field", {"values": {"0": "off", "256": "on"}}), ("field", {"type": "SCH", "values": {"0": "off"}}),
+                               ("field", {"type": "SCH", "divisor": 2})):
+            with self.subTest(changes):
+                model = Model.load(METADATA)
+                message = model.messages["ga315/PumpSpeedMin"]
+                for name, value in changes.items():
+                    object.__setattr__(message.write if where == "write" else message.fields[-1], name, value)
+                self.assertEqual(set(boiler_specs(model, LINES)), {"ga315/PumpSpeedMax"})
+
+    def test_a_step_finer_than_the_register(self) -> None:
+        spec = boiler_specs(Model.load(METADATA), LINES)["ga315/PumpSpeedMin"]
+        object.__setattr__(spec, "step", 0.5)
+        self.assertEqual(spec.raw(41), 41)
+        with self.assertRaisesRegex(Exception, "step"):
+            spec.raw(40.5)
 
     def test_not_among_the_other_settings(self) -> None:
         taken = take_definitions(Model.load(METADATA), LINES)
         self.assertEqual([key for part in taken[:4] for key in part if key.startswith("ga315/")], [])
 
-    async def test_too_late_on_the_connection(self) -> None:
-        with self.assertRaises(EbusdLate):
-            await EbusdClient("127.0.0.1", 1).write_slot("ga315", "035004022a29", lambda: False)
+    async def test_the_status_and_the_write_on_one_hold_of_the_connection(self) -> None:
+        with self.assertRaises(EbusdLate):  # no ebusd
+            await EbusdClient("127.0.0.1", 1).write_slot("ga315", "035004022a29", lambda *_: None)
+        client, sent = EbusdClient("127.0.0.1", 1), []
+
+        async def exchange(text: str) -> str:
+            self.assertTrue(client._lock.locked())
+            sent.append(text.split()[0])
+            return "status" if text.startswith("find") else "done"
+
+        def no(when: str, status: str) -> None:
+            raise EbusdError(f"{when} {status}")
+        client._exchange = exchange  # type: ignore[method-assign]
+        client._status_of = lambda circuit, answer: ("then", answer)  # type: ignore[method-assign,assignment]
+        self.assertEqual(await client.write_slot("ga315", "035004022a29", lambda *_: None), "done")
+        with self.assertRaisesRegex(EbusdError, "then status"):
+            await client.write_slot("ga315", "035004022a29", no)
+        self.assertEqual(sent, ["find", "write", "find"])
 
     def test_commands(self) -> None:
         check_slot_write("write -c ga315 -h 035004022a29")
@@ -550,7 +740,7 @@ class Bridge(BoilerCase):
         self.assertEqual(results, {("a", "in_progress"), ("b", "refused"), ("a", "ok")})
         self.assertEqual(json.loads(pub.retained["w/bridge/boiler_write"])["state"], "idle")
         self.assertEqual(len(automat.sent), 1)
-        self.assertEqual(engine.states["ga315"]["PumpSpeedMin"], 41)
+        self.assertEqual(json.loads(pub.retained["w/ga315/state"])["PumpSpeedMin"], 41)
         # given again on a new connection
         again = FakePublisher()
         await MqttBridge(config, engine, again).publish_startup()
@@ -567,6 +757,78 @@ class Bridge(BoilerCase):
         await send({**MIN, "expected": 41, "value": 42})
         self.assertEqual(pub.last("w/ga315/result")["reason"], "boiler_writes_disabled")
         self.assertEqual(len(automat.sent), 1)
+
+    async def test_reconnection_during_a_write_that_is_refused(self) -> None:
+        """Nothing was announced: the new connection is told nothing, during it and after it."""
+        config = Config(metadata_path=METADATA, base_topic="w", writes_enabled=True, installer_writes_enabled=True,
+                        boiler_writes_enabled=True, boiler_state_file=self.file)
+        automat = Automat()
+        automat.status = BURNING
+        engine = WeishauptEngine(config, client=automat)  # type: ignore[arg-type]
+        engine.own_address = "31"
+        writer = engine.boiler_writes
+        writer.specs = boiler_specs(engine.model, LINES)
+        go = asyncio.Event()
+
+        async def sleep(seconds: float) -> None:
+            await go.wait()
+            await automat.sleep(seconds)
+        writer._sleep, writer._clock = sleep, lambda: automat.now
+        task = asyncio.create_task(self.write(writer))
+        await asyncio.sleep(0)
+        self.assertIsNotNone(writer.running)
+        for _ in range(2):
+            pub = FakePublisher()
+            await MqttBridge(config, engine, pub).publish_startup()
+            self.assertNotIn("w/bridge/boiler_write", pub.retained)
+            go.set()
+            self.assertEqual((await task)["reason"], "boiler_busy")
+
+    async def test_unblock_command(self) -> None:
+        config = Config(metadata_path=METADATA, base_topic="w", writes_enabled=True, installer_writes_enabled=True,
+                        boiler_writes_enabled=True, boiler_state_file=self.file)
+        self.file.write_text('{"state": "blocked"}')
+        engine = WeishauptEngine(config, client=Automat())  # type: ignore[arg-type]
+        engine.boiler_writes.specs = boiler_specs(engine.model, LINES)
+        pub = FakePublisher()
+        await MqttBridge(config, engine, pub).handle_message("w/bridge/config/set", '{"boiler_unblock": true}')
+        self.assertEqual(json.loads(pub.retained["w/bridge/boiler_write"])["state"], "idle")
+        self.assertEqual(json.loads(pub.retained["w/ga315/state"])["PumpSpeedMin"], 40)
+
+    async def test_the_broker_refuses_the_state_topic(self) -> None:
+        for code, readable in ((1, True), (0x80, False)):
+            ready = asyncio.Event()
+
+            class Client:
+                def __init__(self, **_: object) -> None:
+                    self.messages = self._none()
+
+                async def _none(self) -> Any:
+                    ready.set()
+                    await asyncio.Event().wait()
+                    yield
+
+                async def __aenter__(self) -> Any:
+                    return self
+
+                async def __aexit__(self, *_: object) -> None:
+                    return None
+
+                async def subscribe(self, topic: str, **_: object) -> list[int]:
+                    return [code if topic == "w/bridge/boiler_write" else 1]  # noqa: B023
+
+                async def publish(self, *_: object, **__: object) -> None:
+                    return None
+            config = Config(metadata_path=METADATA, base_topic="w", boiler_writes_enabled=True, boiler_state_file=self.file)
+            engine = WeishauptEngine(config, client=Automat())  # type: ignore[arg-type]
+            engine.start = mock.AsyncMock()  # type: ignore[method-assign]
+            with (mock.patch("aiomqtt.Client", Client), mock.patch("weishaupt2mqtt.bridge.WeishauptEngine", return_value=engine)):
+                task = asyncio.create_task(run_forever(config))
+                await asyncio.wait_for(ready.wait(), 5)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await asyncio.wait_for(task, 5)
+            self.assertEqual(engine.boiler_writes.state_readable, readable)
 
     async def test_state_of_an_earlier_run(self) -> None:
         config = Config(metadata_path=METADATA, base_topic="w", boiler_writes_enabled=True, boiler_state_file=self.file)

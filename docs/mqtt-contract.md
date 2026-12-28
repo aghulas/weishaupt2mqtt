@@ -1254,7 +1254,8 @@ stop it with fault F51. The write is therefore a sequence of about three minutes
 - **What can be written**: the messages with `boiler_write` in `bridge/metadata` (`min`, `max`, `step`, `unit` or `values`, and
   `below` / `above`, the settings that bound it further). Their `mqtt_level` stays `readonly`, so that a client that does
   not know this topic does not offer them. The key is there only when the option is on and ebusd is granted the level `boiler`.
-- **`expected`** is the value the user saw when confirming. Another value in the boiler: `refused`, `value_changed`.
+- **`expected`** is the value the user saw when confirming. Another value in the boiler: `refused`, `value_changed`, with the value in
+  `current`; the state of the circuit is published again with it.
 - Without `expected` or `"confirm": true`: `confirmation_required`, with `current` and the range. Nothing is sent.
 - **The switch** is the option `boiler_writes_enabled` (`false` by default), beside `writes_enabled` and
   `installer_writes_enabled`. `{"boiler_writes_enabled": false}` on `bridge/config/set` turns it off until the next start;
@@ -1265,9 +1266,9 @@ Two results come, with the same `correlation_id`: `in_progress` at once, then th
 1. Wait for a status of the boiler received after the command (up to 75 s): burner off, no flame, gas valves closed, no fault. No
    hot-water charge. Otherwise `refused`: the bridge does not wait for the burner to go off.
 2. Read the setting, the whole block and its check byte. They must agree.
-3. Save the state to the disk, publish `bridge/boiler_write` = `writing`, retained, then send the write once, relying on a status
-   at most 40 s old. ebusd repeats the same telegram on the
-   bus when the boiler does not acknowledge it.
+3. Save the state to the disk, publish `bridge/boiler_write` = `writing`, retained, then send the write once, right after a
+   last look at the switches and at the status, which may be 40 s old at most. ebusd repeats the same telegram on the bus when
+   the boiler does not acknowledge it.
 4. Read all of it at once and again after two minutes. The second reading decides.
 
 | `status` | Meaning |
@@ -1279,8 +1280,8 @@ Two results come, with the same `correlation_id`: `in_progress` at once, then th
 | `error`, `not_sent` | ebusd or the broker failed before anything was sent |
 | `refused` | Nothing sent: `boiler_writes_disabled`, `boiler_writes_blocked`, `boiler_state_unreadable`, `boiler_write_running`, `boiler_busy`, `boiler_fault`, `boiler_dhw`, `boiler_status_unknown` (also beside a system manager, whose status is the one on the bus), `boiler_check_byte`, `boiler_store_differs`, `value_changed`, or one of the reasons below. At most 6 an hour (`rate_limit`) |
 
-`bridge/boiler_write` holds `state`, `write` (the write under way or the one that blocked), `last` (the last result) and
-`timestamp`. The bridge keeps the same in a file (`boiler_state_file`, `/data/boiler_write.json` by default), written to
+`bridge/boiler_write` holds `state`, `write` (the write under way or the one that blocked), `last` (the last result),
+`timestamp` and `run` (the run of the bridge it comes from). The bridge keeps the same in a file (`boiler_state_file`, `/data/boiler_write.json` by default), written to
 the disk before the telegram. A bridge that starts and finds `writing` or `blocked` in either stays blocked: a write was not confirmed. After a check
 at the panel, `{"boiler_unblock": true}` on `bridge/config/set` reads the block again and takes the block away if its
 check byte fits and each setting that can be written is the one stored (else `refused`, `boiler_check_byte` or
