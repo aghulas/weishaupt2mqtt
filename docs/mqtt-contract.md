@@ -1280,7 +1280,7 @@ Two results come, with the same `correlation_id`: `in_progress` at once, then th
 | `error`, `not_sent` | ebusd or the broker failed before anything was sent |
 | `refused` | Nothing sent: `boiler_writes_disabled`, `boiler_writes_blocked`, `boiler_state_unreadable`, `boiler_write_running`, `boiler_busy`, `boiler_fault`, `boiler_dhw`, `boiler_status_unknown` (also beside a system manager, whose status is the one on the bus), `boiler_check_byte`, `boiler_store_differs`, `value_changed`, or one of the reasons below. At most 6 an hour (`rate_limit`) |
 
-`bridge/boiler_write` holds `state`, `write` (the write under way or the one that blocked), `last` (the last result),
+`bridge/boiler_write` holds `state`, `write` (the write under way or the one that blocked, with its `correlation_id`), `last` (the last result),
 `timestamp` and `run` (the run of the bridge it comes from). The bridge keeps the same in a file (`boiler_state_file`, `/data/boiler_write.json` by default), written to
 the disk before the telegram. A bridge that starts and finds `writing` or `blocked` in either stays blocked: a write was not confirmed. After a check
 at the panel, `{"boiler_unblock": true}` on `bridge/config/set` reads the block again and takes the block away if its

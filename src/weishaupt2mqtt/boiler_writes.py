@@ -250,6 +250,7 @@ class BoilerWrites:
         # set by the bridge at each connection to the broker: a write outlives the connection it was asked on
         self.publish_state: Callable[[dict[str, Any]], Awaitable[None]] = _no_broker
         self.publish_result: Callable[[str, dict[str, Any]], Awaitable[None]] = _no_broker
+        self._unblocked = False  # by the user, in this run
         self.published = False  # the retained topic holds a state of this run, not of an earlier one
         self.state_readable = True  # the broker let the bridge subscribe to the retained topic
         self.run_id = secrets.token_hex(8)  # in every state: one of this run that comes back says nothing new
@@ -302,7 +303,7 @@ class BoilerWrites:
     @property
     def has_state(self) -> bool:
         """Whether this run has something to say in `STATE_TOPIC`. Before, it would cover what an earlier run left."""
-        return bool(self.blocked or self.last or (self.running and self._announced))
+        return bool(self.blocked or self._unblocked or self.last or (self.running and self._announced))
 
     def take_retained(self, payload: Any) -> bool:
         """The state an earlier run left in the broker: a block goes to the file too. Returns whether it blocked this run."""
@@ -514,7 +515,8 @@ class BoilerWrites:
     @staticmethod
     def base(circuit: str, payload: dict[str, Any]) -> dict[str, Any]:
         def shown(value: Any) -> Any:
-            return value if isinstance(value, (int, float)) else str(value)[:64]
+            # a lone surrogate is valid JSON, and cannot be written to the file nor to the broker
+            return value if isinstance(value, (int, float)) else str(value)[:64].encode(errors="replace").decode()
 
         cid = payload.get("correlation_id")
         return {"timestamp": _now(), "correlation_id": None if cid is None else shown(cid), "kind": "boiler_setting",
@@ -562,7 +564,8 @@ class BoilerWrites:
             return checked
         spec, expected, requested = checked
         self.running = {"circuit": circuit, "setting": spec.message.name, "label": spec.message.label,
-                        "before": spec.value(expected), "requested": spec.value(requested), "since": _now()}
+                        "before": spec.value(expected), "requested": spec.value(requested), "since": _now(),
+                        "correlation_id": base["correlation_id"]}
         self._on_bus = self._announced = False
         try:
             result = await self._sequence(spec, expected, requested, base)
@@ -584,7 +587,7 @@ class BoilerWrites:
         self.last = result
         try:
             self._save()
-        except OSError:  # the file says "writing": the next start is blocked
+        except (OSError, ValueError):  # the file says "writing": the next start is blocked
             _LOGGER.exception("The state of the boiler writes was not saved")
         try:
             await self.publish_state(self.state())
@@ -632,7 +635,10 @@ class BoilerWrites:
         except NOT_SENT as err:
             self._on_bus = False
             return {**base, **shown, "status": "error", "reason": "not_sent", "detail": str(err)}
-        except EbusdError as err:  # it may have reached the boiler all the same: the reads tell
+        except EbusdError as err:
+            if not self._on_bus:  # no connection to ebusd
+                return {**base, **shown, "status": "error", "reason": "not_sent", "detail": str(err)}
+            # it may have reached the boiler all the same: the reads tell
             sent_with = str(err)
 
         at_once = await self._snapshot_again(spec)
@@ -699,3 +705,4 @@ class BoilerWrites:
             except OSError:
                 _LOGGER.exception("The state of the boiler writes was not saved")
             raise WriteRefused("boiler_state_unreadable") from err
+        self._unblocked = True

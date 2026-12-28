@@ -266,8 +266,9 @@ class EbusdClient:
                 raise EbusdLate(f"not sent, too late: {text}")
             return await self._exchange(text)
 
-    async def _exchange(self, text: str) -> str:
-        """One checked command and its answer. The caller holds the lock."""
+    async def _exchange(self, text: str, ready: Callable[[], None] | None = None) -> str:
+        """One checked command and its answer. The caller holds the lock. `ready` is called once connected, right before
+        the command: what it raises ends the exchange, and nothing was sent."""
         try:
             # not `wait_for`: on Python 3.11 it swallows a cancellation that comes together with the answer
             async with asyncio.timeout(self.timeout):
@@ -275,6 +276,8 @@ class EbusdClient:
         except (OSError, TimeoutError) as err:
             raise EbusdConnectionError(f"cannot connect to ebusd: {err or type(err).__name__}") from err
         try:
+            if ready is not None:
+                ready()
             writer.write(text.encode() + b"\n")
             await writer.drain()
             buf = b""
@@ -321,7 +324,7 @@ class EbusdClient:
         return await self._command(f"write {prefix}-c {circuit} -h {telegram}")
 
     async def write_slot(self, circuit: str, telegram: str, ready: Callable[[str, str], None]) -> str:
-        """Send the write of a display slot of a boiler automat. Once the connection is free, `ready` gets the last status
+        """Send the write of a display slot of a boiler automat. Once connected for it, `ready` gets the last status
         of the boiler (as `last_status` gives it) and raises when nothing may be sent; nothing comes between the two.
         EbusdLate when that status cannot be had: nothing sent. Only `boiler_writes` may call it: the
         telegram alone proves nothing."""
@@ -332,8 +335,7 @@ class EbusdClient:
                 status = self._status_of(circuit, await self._exchange(self._status_command(circuit)))
             except EbusdError as err:
                 raise EbusdLate(f"not sent, no status: {err}") from err
-            ready(*status)
-            return await self._exchange(text)
+            return await self._exchange(text, lambda: ready(*status))
 
     async def last_bytes(self, circuit: str, name: str) -> tuple[str, bytes]:
         """The bytes of the last telegram of a message ebusd reads: what was sent, in hex with the source, and the answer

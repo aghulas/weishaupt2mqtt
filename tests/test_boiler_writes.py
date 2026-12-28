@@ -19,12 +19,13 @@ from weishaupt2mqtt.boiler_writes import BLOCKS, BoilerWrites, boiler_specs, che
 from weishaupt2mqtt.bridge import MqttBridge, run_forever
 from weishaupt2mqtt.config import Config
 from weishaupt2mqtt.ebusd import (
+    EbusdConnectionError,
     BusAddress, CommandRefused, Definition, EbusdClient, EbusdError, EbusdLate, EbusdNotFound, FieldDefinition, check_command,
     check_slot_write,
 )
 from weishaupt2mqtt.engine import WeishauptEngine
 from weishaupt2mqtt.discovery import take_definitions
-from weishaupt2mqtt.guard import WriteGuard
+from weishaupt2mqtt.guard import WriteGuard, WriteRefused
 from weishaupt2mqtt.model import Model
 
 METADATA = Path(__file__).resolve().parent / "data" / "metadata-boiler-trial.json"  # circuit ga315 of a trial build
@@ -617,6 +618,29 @@ class Restart(BoilerCase):
             await writer.unblock()
         self.assertEqual((writer.blocked is not None, self.kept()), (True, "blocked"))
 
+    async def test_no_connection_for_the_telegram(self) -> None:
+        automat, writer, _ = self.writer()
+
+        async def write_slot(*_: Any) -> str:
+            raise EbusdConnectionError("cannot connect")
+        automat.write_slot = write_slot  # type: ignore[method-assign,assignment]
+        result = await self.write(writer)
+        self.assertEqual((result["status"], result["reason"], writer.blocked, self.kept()), ("error", "not_sent", None, "idle"))
+
+    async def test_a_correlation_id_that_cannot_be_encoded(self) -> None:
+        automat, writer, states = self.writer()
+        result = await self.write(writer, correlation_id="a\ud800")
+        self.assertEqual((result["status"], result["correlation_id"], self.kept()), ("ok", "a?", "idle"))
+        json.dumps(states, ensure_ascii=False).encode()
+        self.assertEqual(states[0]["write"]["correlation_id"], "a?")
+
+    async def test_an_unblock_is_published_again(self) -> None:
+        _, writer, _ = self.writer()
+        self.assertFalse(writer.has_state)
+        writer.blocked = {"reason": "interrupted"}  # by an earlier run
+        await writer.unblock()
+        self.assertTrue(writer.has_state)
+
     async def test_unblock_refused(self) -> None:
         _, writer, _ = self.writer()
         writer.blocked, specs, writer.specs = {}, writer.specs, {}
@@ -688,8 +712,10 @@ class Definitions(BoilerCase):
             await EbusdClient("127.0.0.1", 1).write_slot("ga315", "035004022a29", lambda *_: None)
         client, sent = EbusdClient("127.0.0.1", 1), []
 
-        async def exchange(text: str) -> str:
+        async def exchange(text: str, ready: Any = None) -> str:
             self.assertTrue(client._lock.locked())
+            if ready is not None:
+                ready()
             sent.append(text.split()[0])
             return "status" if text.startswith("find") else "done"
 
@@ -701,6 +727,31 @@ class Definitions(BoilerCase):
         with self.assertRaisesRegex(EbusdError, "then status"):
             await client.write_slot("ga315", "035004022a29", no)
         self.assertEqual(sent, ["find", "write", "find"])
+
+    async def test_the_last_look_comes_after_the_connection(self) -> None:
+        events: list[str] = []
+
+        async def ebusd(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            events.append("connected")
+            if text := (await reader.read(200)).decode().strip():
+                events.append(text.split()[0])
+                writer.write(b"done\n\n")
+            writer.close()
+        server = await asyncio.start_server(ebusd, "127.0.0.1", 0)
+        async with server:
+            client = EbusdClient("127.0.0.1", server.sockets[0].getsockname()[1])
+            self.assertEqual(await client._exchange("write x", lambda: events.append("ready")), "done")
+            self.assertLess(events.index("ready"), events.index("write"))
+            events.clear()
+
+            def no() -> None:
+                raise WriteRefused("boiler_busy")
+            with self.assertRaises(WriteRefused):
+                await client._exchange("write x", no)
+            await asyncio.sleep(0.05)
+            self.assertNotIn("write", events)
+        with self.assertRaises(EbusdConnectionError):  # no connection: not even looked at
+            await EbusdClient("127.0.0.1", 1)._exchange("write x", lambda: self.fail("ready"))
 
     def test_commands(self) -> None:
         check_slot_write("write -c ga315 -h 035004022a29")
