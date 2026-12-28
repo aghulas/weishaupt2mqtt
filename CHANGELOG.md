@@ -4,7 +4,7 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where earlier versions differ from this contract".
 
-## 0.8.0 (not released)
+## 0.8.0 (2026-12-28)
 
 The first setting of a boiler can be written: the minimum pump speed (P42) of a WTC-A with software 03.15, with the
 definitions 4.10.0. **Off by default**, with a switch of its own.
