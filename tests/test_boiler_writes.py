@@ -14,7 +14,7 @@ from typing import Any
 from unittest import mock
 
 from test_bridge import FakePublisher
-from weishaupt2mqtt import boiler_writes
+from weishaupt2mqtt import boiler_writes, descriptor
 from weishaupt2mqtt.boiler_writes import BLOCKS, BoilerWrites, boiler_specs, check_byte, master_of
 from weishaupt2mqtt.bridge import MqttBridge, run_forever
 from weishaupt2mqtt.config import Config
@@ -675,6 +675,14 @@ class Definitions(BoilerCase):
         self.assertEqual(check_byte(STORED[:block.last + 1 - FIRST]), STORED[block.check - FIRST])
         self.assertEqual(master_of("08"), "03")
 
+    def test_the_descriptor_does_not_call_the_write_proven(self) -> None:
+        """`closed_here` and `write` would say that the write of the other settings is the way, and that it is proven."""
+        model = Model.load(METADATA)
+        message = model.messages["ga315/PumpSpeedMin"]
+        self.assertIsNotNone(message.write)
+        self.assertEqual(descriptor.write_state(message, None), "unknown")
+        self.assertIsNone(descriptor._write(model, message, None, "weishaupt"))
+
     def test_what_was_not_seen_on_a_real_boiler_is_logged_once(self) -> None:
         document = json.loads(METADATA.read_text(encoding="utf-8"))
         document["messages"]["ga315/PumpSpeedMin"]["write"] |= {"proof": "reported", "open": ["check-byte"]}
@@ -687,6 +695,7 @@ class Definitions(BoilerCase):
         writer.specs = {}
         with self.assertLogs("weishaupt2mqtt.boiler_writes", "WARNING") as log:
             writer.take_specs(specs)
+            writer.take_specs({})  # a read of the definitions that failed
             writer.take_specs(specs)
         self.assertEqual(len(log.output), 1)
         self.assertIn("ga315/PumpSpeedMin", log.output[0])

@@ -243,6 +243,7 @@ class BoilerWrites:
         self.state_file = state_file
         self.switched_off = False
         self.specs: dict[str, BoilerSpec] = {}
+        self._warned = False  # the start says once what was not seen on a real boiler
         self.blocked: dict[str, Any] | None = None  # why, and what to restore
         self.running: dict[str, Any] | None = None  # the write under way
         self.last: dict[str, Any] | None = None  # the last result
@@ -308,8 +309,9 @@ class BoilerWrites:
     def take_specs(self, specs: dict[str, BoilerSpec]) -> None:
         """The settings that can be written. What was not seen on a real boiler is said once in the log."""
         unseen = sorted(k for k, s in specs.items() if s.message.write and "check-byte" in s.message.write.open)
-        if unseen and not self.specs:
-            _LOGGER.warning("Boiler writes are on (%s). Whether the boiler renews the check byte of its stored settings after "
+        if unseen and not self._warned:
+            self._warned = True
+            _LOGGER.warning("The option boiler_writes_enabled is on (%s). Whether the boiler renews the check byte of its stored settings after "
                             "such a write was not seen on a real one: it may lock with fault 51. Note its settings first, "
                             "and stay at the boiler", ", ".join(unseen))
         self.specs = specs

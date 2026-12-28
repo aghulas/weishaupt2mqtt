@@ -410,7 +410,7 @@ installation:
 |---|---|
 | `open` | The definitions prove the write and ebusd loaded its write definition: the bridge accepts it on `write.topic`. |
 | `closed_here` | The definitions prove the write, but the bridge refuses it on this installation: ebusd did not load its write definition, the setting has no range (`read_only`), a heating module answers in place of the room unit (`no_room_unit`), or ebusd does not compute the run-time checksum and `allow_stock_ebusd` is off (`stock_ebusd_not_allowed`). `write` is the binding it would take. |
-| `unknown` | A setting without write conditions in the definitions: read-only by nature or never proven, they do not say. No `write`. Every setting of a boiler is one. |
+| `unknown` | A setting without write conditions in the definitions: read-only by nature or never proven, they do not say. No `write`. Every setting of a boiler is one, also the one written on `<circuit>/boiler/set`, which `boiler_write` in `bridge/metadata` announces. |
 | `read_only` | A setting the device reads from the store of another one (`shared_with` in the metadata): it is changed there. No `write`. |
 
 A value that is not a setting has no `write_state`. An open setting is written by publishing an

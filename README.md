@@ -88,7 +88,7 @@ candidate 4.0.0-rc.2 of the definitions, which runs instead only with the option
 | `base_topic` | `weishaupt` | First level of every topic. |
 | `writes_enabled` | `false` | Start value of the user-level write switch. See [Writing](#writing). |
 | `installer_writes_enabled` | `false` | Start value of the installer-level write switch. It only acts when `writes_enabled` is on too. |
-| `boiler_writes_enabled` | `false` | **Not tried on a real boiler: read [Settings of a boiler](#settings-of-a-boiler) first.** Allows the writes to a boiler automat, on top of the two switches above. Only this option turns them on. With `ebusd_external`, grant the level to that ebusd yourself (`--accesslevel=install;boiler`). |
+| `boiler_writes_enabled` | `false` | **Not tried on a real boiler by this project: read [Settings of a boiler](#settings-of-a-boiler) first.** Allows the writes to a boiler automat, on top of the two switches above. Only this option turns them on. With `ebusd_external`, grant the level to that ebusd yourself (`--accesslevel=install;boiler`). |
 | `allow_stock_ebusd` | `false` | Only for `ebusd_external` with an official ebusd, which does not compute the write checksum: allow writes to the system manager, heating modules and room units with the placeholder checksum of the definitions. No effect with the bundled ebusd. |
 | `max_writes_per_hour` | `30` | Hourly write budget, 1 to 200. |
 | `clock_sync_enabled` | `false` | `true`: the bridge sets the date and time of the installation from its own clock every 30 minutes (first time 30 minutes after the start). It is a write: it also needs `writes_enabled`. See [Set the date and time](#set-the-date-and-time) before switching it on. |
@@ -525,8 +525,8 @@ Watch the time shown on a room unit after the first use.
 ### The guards, in one place
 
 - Two switches, both off by default; the installer level needs both, and a `"confirm": true`.
-- Boiler automats are not written, except the settings of [Settings of a boiler](#settings-of-a-boiler), with a switch and a
-  sequence of their own. Nor is a setting the definitions give no write conditions (the order of the boilers
+- Boiler automats are not written, except the one of [Settings of a boiler](#settings-of-a-boiler), with a switch and a
+  sequence of its own. Nor is a setting the definitions give no write conditions (the order of the boilers
   in the cascade, for example).
 - Range, step and linked bounds are checked against the device's present values.
 - Every write is read back from the device; `ok` means the device holds the value.

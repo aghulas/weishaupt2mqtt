@@ -403,6 +403,8 @@ def write_state(message: Message, spec: WriteSpec | None) -> str | None:
     never proven. None for a value that is not a setting and has no write conditions: nothing is said."""
     if message.shared_with and message.kind == "setting":
         return "read_only"
+    if message.write is not None and message.write.risk == "boiler":
+        return "unknown"  # not the way of the other settings: `boiler_write` in `bridge/metadata` says how it is written
     if message.write is not None:
         return "open" if spec is not None else "closed_here"
     return "unknown" if message.kind == "setting" else None
@@ -486,7 +488,7 @@ def _write(model: Model, message: Message, spec: WriteSpec | None, base: str) ->
     topic and the level are those the write would take. None for a message without write conditions, or of a kind
     this version does not write as a setting."""
     conditions, setting = message.write, single_setting(message)
-    if conditions is None or setting is None or message.shared_with:
+    if conditions is None or setting is None or message.shared_with or conditions.risk == "boiler":
         return None
     installer = conditions.installer  # the write line's ebusd level "install" (4.0.0), the risk class before
     out: dict[str, Any] = {
