@@ -13,11 +13,14 @@ The first settings of a boiler can be written: the minimum and maximum pump spee
 addition to `writes_enabled` and `installer_writes_enabled`, and restart. Read "Settings of a boiler" in the README first.
 
 - New topic `<circuit>/boiler/set`: one setting per command, with the value the user saw (`expected`) and `"confirm": true`.
-- The bridge writes only while the burner is off, not during a hot-water charge nor beside a system manager, checks the stored settings and their check byte before and two minutes after,
-  and says `ok` only when the value and the check byte are right and nothing else changed.
-- After a doubtful write it blocks every boiler write, also over a restart or a power cut (kept in `/data/boiler_write.json`, shown in
-  `bridge/boiler_write`), and names the
-  value to set at the panel. It never writes the memory of a boiler directly and repairs nothing.
+- The bridge writes only while the burner is off, not during a hot-water charge nor beside a system manager. It checks the
+  stored settings and their check byte before and two minutes after, and says `ok` only when the value and the check byte
+  are right and nothing else changed.
+- After a doubtful write it blocks every boiler write, also over a restart or a power cut (kept in
+  `/data/boiler_write.json`, shown in `bridge/boiler_write`), and names the value to set at the panel. It never writes the
+  memory of a boiler directly and repairs nothing.
+- When a boiler does not acknowledge the write, ebusd itself repeats the telegram (on the simulator: 3 times without an
+  answer, 6 times when it is refused). The bridge sends it once.
 - All other boilers and settings stay read only.
 
 ## 0.7.0 (2026-12-27)
