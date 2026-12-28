@@ -10,7 +10,7 @@ One container holds everything:
 - **ebusd** (the build [aghulas/ebusd v26.1-weishaupt.2](https://github.com/aghulas/ebusd/releases/tag/v26.1-weishaupt.2)),
   bound to the loopback interface of the container: no ebusd port is published, ebusd's own MQTT
   is off;
-- the **Weishaupt definitions** [weishaupt-4.9.0](https://github.com/aghulas/ebusd-configuration/releases/tag/weishaupt-4.9.0)
+- the **Weishaupt definitions** [weishaupt-4.10.0](https://github.com/aghulas/ebusd-configuration/releases/tag/weishaupt-4.10.0)
   and their metadata (labels, ranges, write conditions);
 - the **bridge** itself (Python), with the write guards.
 
@@ -319,8 +319,8 @@ Nothing is written unless a command arrives on a `set` topic **and** the matchin
 
 | Level | Settings | Topic | Needs |
 |---|---|---|---|
-| 1, user | room temperatures (normal, setback, frost protection), slope, summer/winter changeover, holiday settings, hot-water setpoints of the room units, operating mode of the heating circuits… (56 settings with the definitions 4.9.0), weekly programs | `weishaupt/<circuit>/set`, `weishaupt/<circuit>/program/<id>/set` | `writes_enabled` |
-| 2, installer | every other writable setting of the system manager, heating modules and room units (flow limits, control variation, legionella, cascade, circuit type, inputs and outputs…: 128 settings) | `weishaupt/<circuit>/installer/set` | `writes_enabled` and `installer_writes_enabled`, and `"confirm": true` in the payload |
+| 1, user | room temperatures (normal, setback, frost protection), slope, summer/winter changeover, holiday settings, hot-water setpoints of the room units, operating mode of the heating circuits… (56 settings with the definitions 4.10.0), weekly programs | `weishaupt/<circuit>/set`, `weishaupt/<circuit>/program/<id>/set` | `writes_enabled` |
+| 2, installer | every other writable setting of the system manager, heating modules and room units (flow limits, control variation, legionella, cascade, circuit type, inputs and outputs…: 130 settings with the definitions 4.10.0) | `weishaupt/<circuit>/installer/set` | `writes_enabled` and `installer_writes_enabled`, and `"confirm": true` in the payload |
 | 3, boiler | minimum pump speed (P42) of a WTC-A with software 03.15 at address 08 (`ga315`) | `weishaupt/ga315/boiler/set` | both of the above and the option `boiler_writes_enabled`; `"expected"` and `"confirm": true` in the payload |
 | other boilers and their other settings | `bc1` to `bc5`, `ob`, `ga12`, `ga306`, `ga216`, and the automats at places 2 to 5 (`ob_2`, `ga12_3`…) | none | read only, always |
 
@@ -569,7 +569,7 @@ the definitions put ebusd
 **access levels** on some lines, and ebusd neither lists nor writes nor reads a line whose level its client was not
 granted:
 
-- `install` on the write line of the settings the panel shows on its installer level (41 write lines with 4.0.0, 128 with 4.9.0; at first every
+- `install` on the write line of the settings the panel shows on its installer level (41 write lines with 4.0.0, 128 with 4.9.0, 130 with 4.10.0; at first every
   setting of the system manager, the supply bounds of the modules and room units, and the boost, control variation,
   frost limit and switch-on runtime of the room units). The add-on's ebusd is started with `--accesslevel=install` always: the bridge's own
   installer switch (`installer_writes_enabled`) stays the gate. An external ebusd needs that option, or the bridge
@@ -591,7 +591,8 @@ With an **external ebusd**, keep its definitions and the metadata of the bridge 
 setting only when ebusd loaded the write line the metadata describes: until both match, those that differ are read only.
 4.8.0 changes the number type of 54 settings (setpoints, flow limits, holiday dates, most settings of the system
 manager), 4.7.1 that of 19 others (legionella, slope, setback temperature, holiday level, control variation). With an ebusd
-still on 4.8.0, the 97 settings 4.9.0 adds are read only.
+still on 4.8.0, the 97 settings 4.9.0 adds are read only; still on 4.9.0, the hot-water switching differential of the room units
+`fs1` and `fs3` is, and no boiler is written.
 
 ## Definitions 3.x
 

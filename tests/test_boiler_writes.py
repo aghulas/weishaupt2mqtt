@@ -28,7 +28,9 @@ from weishaupt2mqtt.discovery import take_definitions
 from weishaupt2mqtt.guard import WriteGuard, WriteRefused
 from weishaupt2mqtt.model import Model
 
-METADATA = Path(__file__).resolve().parent / "data" / "metadata-boiler-trial.json"  # circuit ga315 of a trial build
+DATA = Path(__file__).resolve().parent / "data"
+METADATA = DATA / "metadata-boiler-trial.json"  # circuit ga315 of a trial build: P43 is written too, for the bounds and the lists
+RELEASE = DATA / "metadata-4.10.0-ga315.json"  # circuit ga315 of the release: P42 alone
 FIRST = 0x17
 # the stored settings of a WTC 25-A 03.15, P42 40 and P43 70, with the check byte the automat had (0x3c)
 STORED = bytes.fromhex("4604e56e" "4e5151e50328466214e5ff00" "323704440f1c190096202960" "3c0978d1082df0f114293c1e")
@@ -771,6 +773,20 @@ class Definitions(BoilerCase):
         block = BLOCKS["ga315"]
         self.assertEqual(check_byte(STORED[:block.last + 1 - FIRST]), STORED[block.check - FIRST])
         self.assertEqual(master_of("08"), "03")
+
+    async def test_the_release_opens_one_setting(self) -> None:
+        model = Model.load(RELEASE)
+        specs = boiler_specs(model, LINES)  # ebusd with a write line of P43 too: the metadata decides
+        self.assertEqual((model.version, list(specs)), ("4.10.0", ["ga315/PumpSpeedMin"]))
+        automat, writer, _ = self.writer()
+        writer.host.model, writer.specs = model, specs
+        self.assertEqual((await self.write(writer))["status"], "ok")
+        self.assertEqual((await self.write(writer, setting="PumpSpeedMax", value=71, expected=70))["status"], "refused")
+        self.assertEqual(automat.sent, ["035004022a29"])
+        automat, writer, _ = self.writer()
+        writer.host.model, writer.specs = model, specs
+        self.assertEqual((await self.write(writer, value=71))["reason"], "linked_bound")  # above P43
+        self.assertEqual(automat.sent, [])
 
     def test_the_descriptor_does_not_call_the_write_proven(self) -> None:
         """`closed_here` and `write` would say that the write of the other settings is the way, and that it is proven."""

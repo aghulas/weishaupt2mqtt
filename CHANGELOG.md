@@ -30,6 +30,17 @@ addition to `writes_enabled` and `installer_writes_enabled`, and restart. Read "
   answer, 6 times when it is refused). The bridge sends it once.
 - All other boilers and settings stay read only.
 
+**Definitions 4.10.0**, also in the image (4.9.0 before)
+
+- With installer writes on, two more settings can be written: the hot-water switching differential (`DHWSwitchDiff`) of the room
+  units `fs1` and `fs3`. 186 settings in all, and the one of the boiler.
+- Six more settings of `fs2` are those of `fs1`: they are read there and written on `fs1` (`LegionellaStartTime`,
+  `SwitchOnAdvance`, `DHWSetbackTemp`, `DHWMaxTemp`, `ReducedOperation`, `DHWSwitchDiff`).
+- A gas boiler WTC-A 03.15 gives three readings without the experimental reads: `AutomatCycleLock`, `AutomatChangeoverValve`
+  and `AutomatDemandBits`.
+- **Your own ebusd instead of the one in the image**: update its definitions to 4.10.0 together with the metadata of the bridge. To
+  write to the boiler, start it with `--accesslevel=install;boiler`.
+
 ## 0.7.0 (2026-12-27)
 
 The bridge for the definitions 4.9.0: 97 more settings of the system manager, the heating modules and the room units can be
