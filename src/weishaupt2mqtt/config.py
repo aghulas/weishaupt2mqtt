@@ -103,6 +103,9 @@ class Config:
     # Writes & safety
     writes_enabled: bool = False
     installer_writes_enabled: bool = False
+    # Settings of a boiler automat (`boiler_writes`), on top of the two switches above. A running bridge can turn them off
+    # (`bridge/config/set`), never on: only this option does.
+    boiler_writes_enabled: bool = False
     allow_stock_ebusd: bool = False
     max_writes_per_hour: int = MAX_PER_HOUR
 
@@ -199,6 +202,7 @@ class Config:
             poll_faults_interval=positive_float("poll_faults_interval", "POLL_FAULTS_INTERVAL", 3600.0),
             writes_enabled=_bool(get("writes_enabled", "WRITES_ENABLED", False)),
             installer_writes_enabled=_bool(get("installer_writes_enabled", "INSTALLER_WRITES_ENABLED", False)),
+            boiler_writes_enabled=_bool(get("boiler_writes_enabled", "BOILER_WRITES_ENABLED", False)),
             allow_stock_ebusd=_bool(get("allow_stock_ebusd", "ALLOW_STOCK_EBUSD", False)),
             max_writes_per_hour=hourly_limit(int(get("max_writes_per_hour", "MAX_WRITES_PER_HOUR", MAX_PER_HOUR))),
             clock_sync_enabled=_bool(get("clock_sync_enabled", "CLOCK_SYNC_ENABLED", False)),

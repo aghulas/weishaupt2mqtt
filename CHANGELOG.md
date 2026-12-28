@@ -4,6 +4,21 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where earlier versions differ from this contract".
 
+## 0.8.0 (not released)
+
+The first settings of a boiler can be written: the minimum and maximum pump speed (P42, P43) of a WTC-A with software
+03.15, with the definitions 4.10.0. **Off by default**, with a switch of its own.
+
+**What you may have to do**: nothing, if you do not write to a boiler. To do so, turn on the option `boiler_writes_enabled` in
+addition to `writes_enabled` and `installer_writes_enabled`, and restart. Read "Settings of a boiler" in the README first.
+
+- New topic `<circuit>/boiler/set`: one setting per command, with the value the user saw (`expected`) and `"confirm": true`.
+- The bridge writes only while the burner is off, checks the stored settings and their check byte before and two minutes after,
+  and says `ok` only when the value and the check byte are right and nothing else changed.
+- After a doubtful write it blocks every boiler write, also over a restart (`bridge/boiler_write`, retained), and names the
+  value to set at the panel. It never writes the memory of a boiler directly and repairs nothing.
+- All other boilers and settings stay read only.
+
 ## 0.7.0 (2026-12-27)
 
 The bridge for the definitions 4.9.0: 97 more settings of the system manager, the heating modules and the room units can be

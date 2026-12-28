@@ -39,6 +39,7 @@ from .ebusd import (
     EbusdNotLoaded,
     EbusdOtherFields,
 )
+from .boiler_writes import BoilerWrites, boiler_specs
 from .guard import WriteGuard, WriteRefused
 from .model import (
     ACCEPTED_DEFINITIONS,
@@ -187,6 +188,7 @@ class WeishauptEngine:
             installer_writes_enabled=config.installer_writes_enabled,
             max_per_hour=config.max_writes_per_hour,
         )
+        self.boiler_writes = BoilerWrites(self, config.boiler_writes_enabled)
 
         self.info: EbusdInfo | None = None
         self.present_circuits: list[str] = []  # circuits ebusd can read (it holds their definitions)
@@ -449,6 +451,7 @@ class WeishauptEngine:
             self.slot_specs,
             self.clock_writable,
         ) = discovery.take_definitions(self.model, loaded)
+        self.boiler_writes.specs = boiler_specs(self.model, loaded) if self.config.boiler_writes_enabled else {}
         self.install_hidden, self.hypotheses_listed = await discovery.check_access_levels(
             self.client,
             self.model,
@@ -639,6 +642,8 @@ class WeishauptEngine:
             "writes": {
                 "enabled": self.guard.writes_enabled,
                 "installer_enabled": self.guard.installer_writes_enabled,
+                "boiler_enabled": self.boiler_writes.on,
+                "boiler_blocked": self.boiler_writes.blocked is not None,
                 "allow_stock_ebusd": self.config.allow_stock_ebusd,
                 "used_last_hour": self.guard.used_last_hour,
                 "max_per_hour": self.guard.max_per_hour,
@@ -674,6 +679,8 @@ class WeishauptEngine:
                 entry["mqtt_level"] = ("installer" if spec.installer else "user") if spec is not None else "readonly"
                 if spec is not None and spec.note:
                     entry["write_note"] = dict(spec.note)
+            if key in self.boiler_writes.specs:  # `mqtt_level` stays readonly: a client that does not know this key writes none
+                entry["boiler_write"] = self.boiler_writes.offer(self.boiler_writes.specs[key])
             messages[key] = entry
         meta = {key: value for key, value in self.raw_metadata.items() if key != "alternates"}
         meta["messages"] = messages
@@ -1966,6 +1973,25 @@ class WeishauptEngine:
                 return {**base, "status": "refused", "reason": "invalid_payload", "detail": "installer_writes_enabled must be bool"}
             self.guard.installer_writes_enabled = payload["installer_writes_enabled"]
             changed["installer_writes_enabled"] = self.guard.installer_writes_enabled
+
+        if "boiler_writes_enabled" in payload:
+            wanted = payload["boiler_writes_enabled"]
+            if not isinstance(wanted, bool):
+                return {**base, "status": "refused", "reason": "invalid_payload", "detail": "boiler_writes_enabled must be bool"}
+            if wanted and not self.boiler_writes.on:
+                return {**base, "status": "refused", "reason": "boiler_writes_disabled", "changed": changed,
+                        "detail": "only the option boiler_writes_enabled and a start of the bridge turn the writes to the boilers on"}
+            self.boiler_writes.switched_off = self.boiler_writes.switched_off or not wanted
+            changed["boiler_writes_enabled"] = self.boiler_writes.on
+
+        if "boiler_unblock" in payload:
+            if payload["boiler_unblock"] is not True:
+                return {**base, "status": "refused", "reason": "invalid_payload", "detail": "boiler_unblock must be true"}
+            try:
+                await self.boiler_writes.unblock()
+            except WriteRefused as err:
+                return {**base, "status": "refused", "reason": err.code, "detail": str(err), "changed": changed}
+            changed["boiler_unblock"] = True
 
         not_refreshed: list[dict[str, Any]] = []
         if "refresh" in payload:

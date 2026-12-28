@@ -87,6 +87,7 @@ candidate 4.0.0-rc.2 of the definitions, which runs instead only with the option
 | `base_topic` | `weishaupt` | First level of every topic. |
 | `writes_enabled` | `false` | Start value of the user-level write switch. See [Writing](#writing). |
 | `installer_writes_enabled` | `false` | Start value of the installer-level write switch. It only acts when `writes_enabled` is on too. |
+| `boiler_writes_enabled` | `false` | Allows the writes to a boiler automat, on top of the two switches above. Only this option turns them on. See [Settings of a boiler](#settings-of-a-boiler). With `ebusd_external`, grant the level to that ebusd yourself (`--accesslevel=install;boiler`). |
 | `allow_stock_ebusd` | `false` | Only for `ebusd_external` with an official ebusd, which does not compute the write checksum: allow writes to the system manager, heating modules and room units with the placeholder checksum of the definitions. No effect with the bundled ebusd. |
 | `max_writes_per_hour` | `30` | Hourly write budget, 1 to 200. |
 | `clock_sync_enabled` | `false` | `true`: the bridge sets the date and time of the installation from its own clock every 30 minutes (first time 30 minutes after the start). It is a write: it also needs `writes_enabled`. See [Set the date and time](#set-the-date-and-time) before switching it on. |
@@ -319,7 +320,8 @@ Nothing is written unless a command arrives on a `set` topic **and** the matchin
 |---|---|---|---|
 | 1, user | room temperatures (normal, setback, frost protection), slope, summer/winter changeover, holiday settings, hot-water setpoints of the room units, operating mode of the heating circuits… (56 settings with the definitions 4.9.0), weekly programs | `weishaupt/<circuit>/set`, `weishaupt/<circuit>/program/<id>/set` | `writes_enabled` |
 | 2, installer | every other writable setting of the system manager, heating modules and room units (flow limits, control variation, legionella, cascade, circuit type, inputs and outputs…: 128 settings) | `weishaupt/<circuit>/installer/set` | `writes_enabled` and `installer_writes_enabled`, and `"confirm": true` in the payload |
-| boilers | `bc1` to `bc5`, `ob`, `ga12`, `ga315`, `ga306`, `ga216`, and the automats at places 2 to 5 (`ob_2`, `ga12_3`…) | none | read only, always |
+| 3, boiler | minimum and maximum pump speed (P42, P43) of a WTC-A with software 03.15 at address 08 (`ga315`) | `weishaupt/ga315/boiler/set` | both of the above and the option `boiler_writes_enabled`; `"expected"` and `"confirm": true` in the payload |
+| other boilers and their other settings | `bc1` to `bc5`, `ob`, `ga12`, `ga306`, `ga216`, and the automats at places 2 to 5 (`ob_2`, `ga12_3`…) | none | read only, always |
 
 The field `"mqtt_level"` of each message in `bridge/metadata` says `user`, `installer` or
 `readonly`. With definitions before 4.0.0 fewer settings are at the user level (room normal and setback
@@ -380,6 +382,18 @@ and nothing in the integration switches the installer level on: send the second 
 before changing an installer-level setting from the integration, and again after each time its
 **Writes** switch was off. A switch changed this way lasts until the bridge restarts: then the
 options `writes_enabled` and `installer_writes_enabled` are in force again.
+
+### Settings of a boiler
+
+```bash
+mosquitto_pub -h <broker-address> -q 1 -t weishaupt/ga315/boiler/set -m '{"setting": "PumpSpeedMin", "value": 41, "expected": 40, "confirm": true}'
+```
+
+`expected` is the value the boiler has now. The write takes about three minutes: the bridge waits until the burner is off, reads
+the stored settings and their check byte, sends the value, and reads everything again after two minutes. If the result is
+`doubtful`, set the value it names under `restore` at the panel of the boiler, check that the boiler runs, and then send
+`{"boiler_unblock": true}` on `weishaupt/bridge/config/set`. Until then the bridge writes to no boiler, also after a restart.
+Details: [docs/mqtt-contract.md](docs/mqtt-contract.md), "Settings of a boiler".
 
 ### Write a setting
 

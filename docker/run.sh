@@ -14,6 +14,7 @@ if [ -f "${OPTIONS_FILE}" ]; then
     LOG_LEVEL="${LOG_LEVEL:-$(jq -r '.log_level // "INFO"' "${OPTIONS_FILE}")}"
     REPORT_RAW_READS="${REPORT_RAW_READS:-$(jq -r '.report_raw_reads // false' "${OPTIONS_FILE}")}"
     EXPERIMENTAL_READS="${EXPERIMENTAL_READS:-$(jq -r '.experimental_reads // false' "${OPTIONS_FILE}")}"
+    BOILER_WRITES_ENABLED="${BOILER_WRITES_ENABLED:-$(jq -r '.boiler_writes_enabled // false' "${OPTIONS_FILE}")}"
     DEFINITIONS_PREVIEW="${DEFINITIONS_PREVIEW:-$(jq -r '.definitions_preview // false' "${OPTIONS_FILE}")}"
     SCAN_ADDRESSES="${SCAN_ADDRESSES-$(jq -r 'if has("scan_addresses") then (.scan_addresses // "") else "08" end' "${OPTIONS_FILE}")}"
 else
@@ -25,11 +26,12 @@ else
     LOG_LEVEL="${LOG_LEVEL:-INFO}"
     REPORT_RAW_READS="${REPORT_RAW_READS:-false}"
     EXPERIMENTAL_READS="${EXPERIMENTAL_READS:-false}"
+    BOILER_WRITES_ENABLED="${BOILER_WRITES_ENABLED:-false}"
     DEFINITIONS_PREVIEW="${DEFINITIONS_PREVIEW:-false}"
     SCAN_ADDRESSES="${SCAN_ADDRESSES-08}"
 fi
 # the bridge reads the option from options.json; exported for a start without it, and the version for its report
-export EXPERIMENTAL_READS
+export EXPERIMENTAL_READS BOILER_WRITES_ENABLED
 export WEISHAUPT_ADDON_VERSION="${WEISHAUPT_ADDON_VERSION:-${BUILD_VERSION:-}}"
 METADATA_FILE="${WEISHAUPT_METADATA_PATH:-/etc/weishaupt/metadata.json}"
 EBUSD_CONFIG_PATH="/etc/weishaupt/config"
@@ -86,13 +88,17 @@ export WEISHAUPT_DEFINITIONS_SET="${DEFINITIONS_SET}"
 # write lines of the installer settings carry the level `install`, and every line of a hypothesis the level
 # `NOT_YET_CONFIRMED`; ebusd hides a line with a level from a client not granted it (find, read, write, write -h).
 # `install` always, so that the bridge's installer switch decides at run time; `NOT_YET_CONFIRMED` only with the
-# option experimental_reads. No effect on definitions without levels (3.9.0 and before).
+# option experimental_reads; `boiler`, the write lines of the settings of a boiler, only with the option
+# boiler_writes_enabled. No effect on definitions without levels (3.9.0 and before).
 ebusd_access_level() {
+    local levels="install"
     if [ "${EXPERIMENTAL_READS}" = "true" ]; then
-        echo "install;NOT_YET_CONFIRMED"
-    else
-        echo "install"
+        levels="${levels};NOT_YET_CONFIRMED"
     fi
+    if [ "${BOILER_WRITES_ENABLED}" = "true" ]; then
+        levels="${levels};boiler"
+    fi
+    echo "${levels}"
 }
 
 # What the option experimental_reads does with the definitions at hand: how many hypotheses they carry.

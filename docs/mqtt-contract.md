@@ -42,7 +42,9 @@ supervision tools — operates the heating installation exclusively through this
 | `weishaupt/<circuit>/set` | sub | no | Write *End user level* settings on `<circuit>` |
 | `weishaupt/<circuit>/program/<program_id>/set` | sub | no | Write one or more days of a weekly program (*End user level*) |
 | `weishaupt/<circuit>/installer/set` | sub | no | Write *Heating engineer level* settings on `<circuit>` (requires `"confirm": true`) |
-| `weishaupt/<circuit>/result` | pub | no | Outcome of any `/set`, `/program/.../set`, or `/installer/set` command |
+| `weishaupt/<circuit>/boiler/set` | sub | no | Write one setting of a boiler automat (from 0.8.0; requires `"expected"` and `"confirm": true`) |
+| `weishaupt/bridge/boiler_write` | pub | yes | State of the boiler writes: `idle`, `writing` or `blocked` (from 0.8.0) |
+| `weishaupt/<circuit>/result` | pub | no | Outcome of any `/set`, `/program/.../set`, `/installer/set` or `/boiler/set` command |
 
 QoS 1 is recommended for all command (`/set`) and result (`/result`, `/journal`) topics.
 One exception: a client that waits for the result of a command, and tells it as failed when none comes,
@@ -130,6 +132,8 @@ Published at startup and whenever any field changes (looked at after each readin
   "writes": {
     "enabled": true,
     "installer_enabled": false,
+    "boiler_enabled": false,
+    "boiler_blocked": false,
     "allow_stock_ebusd": false,
     "used_last_hour": 2,
     "max_per_hour": 30
@@ -481,6 +485,7 @@ Accepted keys (one or more per payload, optional `correlation_id`):
   also blocks *Heating engineer level* writes.
 - `installer_writes_enabled` (`bool`): separate switch for *Heating engineer level* writes on
   `/installer/set` (`false` by default).
+- `boiler_writes_enabled` (`false` only) and `boiler_unblock` (`true`), from 0.8.0: see "Settings of a boiler".
 - Neither switch is kept over a restart: at each start both take the value of their option
   (`writes_enabled`, `installer_writes_enabled`, `false` by default), whatever was sent here before.
 - `sync_clock` (`true`): broadcasts the date and time of the bridge's host at second `00` of the
@@ -1078,7 +1083,7 @@ Writes are separated by access level so that both the bridge switches and MQTT b
 |---|---|---|---|---|
 | **1 — User** | *End user level* / *Niveau Utilisateur* | `<circuit>/set`, `<circuit>/program/<id>/set` | `writes_enabled` | none |
 | **2 — Installer (controllers)** | *Heating engineer level* / *Niveau Installateur* (`ka`, `em`, `fs`) | `<circuit>/installer/set` | `writes_enabled` + `installer_writes_enabled` | `"confirm": true` |
-| **3 — Boiler automats** | *Heating engineer level — Parameter level* (`bc1`, `bc2`, `ob`, `ga12`, `ga315`, `ga216`…) | *(none — read-only)* | — | — |
+| **3 — Boiler automats** | *Heating engineer level — Parameter level* (`ga315`: the settings with `boiler_write` in `bridge/metadata`; every other setting and automat is read only) | `<circuit>/boiler/set` | the two above + the option `boiler_writes_enabled` | `"expected"` and `"confirm": true` |
 
 ### End user level settings: `weishaupt/<circuit>/set`
 
@@ -1182,7 +1187,7 @@ cascade and legionella parameters) **with**
 - Sending an *End user level* setting on `/installer/set` is refused
   (`status: "refused", reason: "wrong_level_topic"`).
 - Boiler automat parameters (`bc1` to `bc5`, `ob`, `ga12`, `ga315`, `ga306`, `ga216`, and the automats at places 2 to 5 of
-  a cascade, such as `ob_2`) are always read-only.
+  a cascade, such as `ob_2`) are never written on this topic.
 
 #### Execution sequence per setting
 
@@ -1237,9 +1242,50 @@ left untouched.
    message of that slot, and the counts of the slots written before it (with `error` from 0.6.9). The
    slots after it are not written.
 
+### Settings of a boiler: `weishaupt/<circuit>/boiler/set` (from 0.8.0)
+
+One setting per command. A boiler keeps its settings in one block of its memory with a check byte, and one that does not fit may
+stop it with fault F51. The write is therefore a sequence of about three minutes, with its own topic, switch and results.
+
+```json
+{"setting": "PumpSpeedMin", "value": 41, "expected": 40, "confirm": true, "correlation_id": "req-50"}
+```
+
+- **What can be written**: the messages with `boiler_write` in `bridge/metadata` (`min`, `max`, `step`, `unit` or `values`, and
+  `below` / `above`, the settings that bound it further). Their `mqtt_level` stays `readonly`, so that a client that does
+  not know this topic does not offer them. The key is there only when the option is on and ebusd is granted the level `boiler`.
+- **`expected`** is the value the user saw when confirming. Another value in the boiler: `refused`, `value_changed`.
+- Without `expected` or `"confirm": true`: `confirmation_required`, with `current` and the range. Nothing is sent.
+- **The switch** is the option `boiler_writes_enabled` (`false` by default), beside `writes_enabled` and
+  `installer_writes_enabled`. `{"boiler_writes_enabled": false}` on `bridge/config/set` turns it off until the next start;
+  `true` is refused: a running bridge never turns it on.
+
+Two results come, with the same `correlation_id`: `in_progress` at once, then the outcome.
+
+1. Wait for a status of the boiler received after the command (up to 75 s): burner off, no flame, gas valves closed, no fault.
+2. Read the setting, the whole block and its check byte. They must agree.
+3. Publish `bridge/boiler_write` = `writing`, retained, then send the write once. ebusd repeats the same telegram on the
+   bus when the boiler does not acknowledge it.
+4. Read all of it at once and again after two minutes. The second reading decides.
+
+| `status` | Meaning |
+|---|---|
+| `ok` | The value is there, the check byte fits, no other setting changed. `applied`: whether the boiler works with the value (`null`: not known) |
+| `unchanged` | The boiler had the value already; nothing sent |
+| `not_taken` | Nothing changed in the boiler |
+| `doubtful` | Something else than the above (`reason`: `check_byte_wrong`, `value_wrong`, `other_bytes_changed` with the addresses in `changed`, `not_read_back`, `internal_error`). **Boiler writes are blocked**, and `restore` gives the setting and the value to set at the panel of the boiler |
+| `error`, `not_sent` | ebusd or the broker failed before anything was sent |
+| `refused` | Nothing sent: `boiler_writes_disabled`, `boiler_writes_blocked`, `boiler_state_unreadable`, `boiler_write_running`, `boiler_busy`, `boiler_fault`, `boiler_status_unknown`, `boiler_check_byte`, `boiler_store_differs`, `value_changed`, or one of the reasons below. At most 6 an hour (`rate_limit`) |
+
+`bridge/boiler_write` holds `state`, `write` (the write under way or the one that blocked), `last` (the last result) and
+`timestamp`. A bridge that starts and finds `writing` or `blocked` there stays blocked: a write was not confirmed. After a check
+at the panel, `{"boiler_unblock": true}` on `bridge/config/set` reads the block again and takes the block away if its
+check byte fits (else `refused`, `boiler_check_byte`). The bridge repairs nothing by itself. This needs a broker that keeps its
+retained messages over a restart, and an ACL that lets the bridge read and write that topic.
+
 ### Result: `weishaupt/<circuit>/result` (non-retained)
 
-Published for every command received on `/set`, `/installer/set` or `/program/<program_id>/set`:
+Published for every command received on `/set`, `/installer/set`, `/boiler/set` or `/program/<program_id>/set`:
 
 ```json
 {
