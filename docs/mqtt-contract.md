@@ -1262,9 +1262,11 @@ stop it with fault F51. The write is therefore a sequence of about three minutes
 
 Two results come, with the same `correlation_id`: `in_progress` at once, then the outcome.
 
-1. Wait for a status of the boiler received after the command (up to 75 s): burner off, no flame, gas valves closed, no fault.
+1. Wait for a status of the boiler received after the command (up to 75 s): burner off, no flame, gas valves closed, no fault. No
+   hot-water charge. Otherwise `refused`: the bridge does not wait for the burner to go off.
 2. Read the setting, the whole block and its check byte. They must agree.
-3. Publish `bridge/boiler_write` = `writing`, retained, then send the write once. ebusd repeats the same telegram on the
+3. Save the state to the disk, publish `bridge/boiler_write` = `writing`, retained, then send the write once, relying on a status
+   at most 40 s old. ebusd repeats the same telegram on the
    bus when the boiler does not acknowledge it.
 4. Read all of it at once and again after two minutes. The second reading decides.
 
@@ -1275,13 +1277,16 @@ Two results come, with the same `correlation_id`: `in_progress` at once, then th
 | `not_taken` | Nothing changed in the boiler |
 | `doubtful` | Something else than the above (`reason`: `check_byte_wrong`, `value_wrong`, `other_bytes_changed` with the addresses in `changed`, `not_read_back`, `internal_error`). **Boiler writes are blocked**, and `restore` gives the setting and the value to set at the panel of the boiler |
 | `error`, `not_sent` | ebusd or the broker failed before anything was sent |
-| `refused` | Nothing sent: `boiler_writes_disabled`, `boiler_writes_blocked`, `boiler_state_unreadable`, `boiler_write_running`, `boiler_busy`, `boiler_fault`, `boiler_status_unknown`, `boiler_check_byte`, `boiler_store_differs`, `value_changed`, or one of the reasons below. At most 6 an hour (`rate_limit`) |
+| `refused` | Nothing sent: `boiler_writes_disabled`, `boiler_writes_blocked`, `boiler_state_unreadable`, `boiler_write_running`, `boiler_busy`, `boiler_fault`, `boiler_dhw`, `boiler_status_unknown` (also beside a system manager, whose status is the one on the bus), `boiler_check_byte`, `boiler_store_differs`, `value_changed`, or one of the reasons below. At most 6 an hour (`rate_limit`) |
 
 `bridge/boiler_write` holds `state`, `write` (the write under way or the one that blocked), `last` (the last result) and
-`timestamp`. A bridge that starts and finds `writing` or `blocked` there stays blocked: a write was not confirmed. After a check
+`timestamp`. The bridge keeps the same in a file (`boiler_state_file`, `/data/boiler_write.json` by default), written to
+the disk before the telegram. A bridge that starts and finds `writing` or `blocked` in either stays blocked: a write was not confirmed. After a check
 at the panel, `{"boiler_unblock": true}` on `bridge/config/set` reads the block again and takes the block away if its
-check byte fits (else `refused`, `boiler_check_byte`). The bridge repairs nothing by itself. This needs a broker that keeps its
-retained messages over a restart, and an ACL that lets the bridge read and write that topic.
+check byte fits and each setting that can be written is the one stored (else `refused`, `boiler_check_byte` or
+`boiler_store_differs`). It does not compare the value with the one to restore: that is for the user. The bridge repairs nothing by
+itself. It needs a folder for the file that outlives a restart and a power cut, and an ACL that lets it read and write that
+topic. `last` holds the last result of a command that got as far as `writing`.
 
 ### Result: `weishaupt/<circuit>/result` (non-retained)
 

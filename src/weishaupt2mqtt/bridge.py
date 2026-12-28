@@ -54,12 +54,12 @@ class MqttBridge:
 
     def subscriptions(self) -> list[str]:
         return [
+            self.topic(boiler_writes.STATE_TOPIC),  # what an earlier run left of a boiler write: before any command
             self.topic("bridge/config/set"),
             self.topic("+/set"),
             self.topic("+/installer/set"),
             self.topic("+/program/+/set"),
             self.topic("+/boiler/set"),
-            self.topic(boiler_writes.STATE_TOPIC),  # what an earlier run left of a boiler write
             # the retained states of an earlier run, to take out what they hold under a former name
             self.topic("+/state"),
             # the retained metadata parts of an earlier run, to clear those the index no longer lists
@@ -599,6 +599,8 @@ class MqttBridge:
         await self.publish_bridge_info()
         if "boiler_unblock" in res.get("changed", {}):
             await self.publish_boiler_state(self.engine.boiler_writes.state())
+            for circuit in sorted({key.split("/")[0] for key in self.engine.boiler_writes.specs}):
+                await self.publish_circuit_state(circuit)  # read again before the block went
         for item in res.get("changed", {}).get("refreshed", []):
             message = self.engine.model.messages[item]
             # a slot or an entry is shown in its weekly program or fault memory, not in the state

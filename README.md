@@ -19,7 +19,8 @@ payloads are specified in [docs/mqtt-contract.md](docs/mqtt-contract.md).
 
 **What it is not.** It does not create Home Assistant entities by itself (no MQTT discovery): the
 entities come from the integration [ha-weishaupt](https://github.com/aghulas/ha-weishaupt), or from
-MQTT sensors you declare yourself. It does not write to the boiler automats, ever. It is not a
+MQTT sensors you declare yourself. It does not write to the boiler
+automats, except two settings of one automat when you turn that on ([Settings of a boiler](#settings-of-a-boiler)). It is not a
 general ebusd-to-MQTT gateway: it knows only the devices of these definitions.
 
 **Checked on one installation:** two Weishaupt WTC-GB 250 condensing boilers in cascade (automat
@@ -389,10 +390,13 @@ options `writes_enabled` and `installer_writes_enabled` are in force again.
 mosquitto_pub -h <broker-address> -q 1 -t weishaupt/ga315/boiler/set -m '{"setting": "PumpSpeedMin", "value": 41, "expected": 40, "confirm": true}'
 ```
 
-`expected` is the value the boiler has now. The write takes about three minutes: the bridge waits until the burner is off, reads
-the stored settings and their check byte, sends the value, and reads everything again after two minutes. If the result is
+`expected` is the value the boiler has now. The write takes about three minutes: the bridge waits for the next status of the
+boiler, refuses when the burner is on or hot water is being heated (try again later), reads the stored settings and their check
+byte, sends the value, and reads everything again after two minutes. It refuses beside a system manager. If the result is
 `doubtful`, set the value it names under `restore` at the panel of the boiler, check that the boiler runs, and then send
-`{"boiler_unblock": true}` on `weishaupt/bridge/config/set`. Until then the bridge writes to no boiler, also after a restart.
+`{"boiler_unblock": true}` on `weishaupt/bridge/config/set`. Until then the bridge writes to no boiler, also after a restart
+or a power cut: it keeps this in `/data/boiler_write.json` (`BOILER_STATE_FILE`). Outside Home Assistant, mount a folder there
+that outlives the container; without the folder it writes to no boiler.
 Details: [docs/mqtt-contract.md](docs/mqtt-contract.md), "Settings of a boiler".
 
 ### Write a setting
@@ -512,7 +516,8 @@ Watch the time shown on a room unit after the first use.
 ### The guards, in one place
 
 - Two switches, both off by default; the installer level needs both, and a `"confirm": true`.
-- Boiler automats are never written. Nor is a setting the definitions give no write conditions (the order of the boilers
+- Boiler automats are not written, except the settings of [Settings of a boiler](#settings-of-a-boiler), with a switch and a
+  sequence of their own. Nor is a setting the definitions give no write conditions (the order of the boilers
   in the cascade, for example).
 - Range, step and linked bounds are checked against the device's present values.
 - Every write is read back from the device; `ok` means the device holds the value.

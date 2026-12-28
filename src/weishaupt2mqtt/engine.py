@@ -188,7 +188,7 @@ class WeishauptEngine:
             installer_writes_enabled=config.installer_writes_enabled,
             max_per_hour=config.max_writes_per_hour,
         )
-        self.boiler_writes = BoilerWrites(self, config.boiler_writes_enabled)
+        self.boiler_writes = BoilerWrites(self, config.boiler_writes_enabled, config.boiler_state_file)
 
         self.info: EbusdInfo | None = None
         self.present_circuits: list[str] = []  # circuits ebusd can read (it holds their definitions)

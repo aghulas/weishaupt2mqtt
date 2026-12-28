@@ -6,7 +6,7 @@ experimental reads. A broker closes the connection of a client that sends a pack
 document is published in pieces, none over `part_limit` bytes (256 KiB by default):
 
 - `bridge/metadata`: every part of the document but the full messages (devices, menus, groups, curves, ...), and
-  `messages` as an index: per key the `circuit`, `name`, `kind`, `mqtt_level`, `experimental` when set, the `fields`
+  `messages` as an index: per key the `circuit`, `name`, `kind`, `mqtt_level`, `experimental` and `boiler_write` when set, the `fields`
   reduced to `name`, `kind`, `skip`, `guard`, and `part`, the part that holds the full entry. `split` lists the
   parts and their `generation`. A client that reads only `mqtt_level` (the Home Assistant integration) or the kind
   of each field reads this message as before.
@@ -32,7 +32,7 @@ def part_limit(max_payload: int) -> int:
     return min(PART_LIMIT, max_payload // 4)
 # the keys of a field kept in the index: what a client needs to know which values are settings
 _FIELD_KEYS = ("name", "kind", "skip", "guard")
-_MESSAGE_KEYS = ("circuit", "name", "kind", "mqtt_level", "experimental")
+_MESSAGE_KEYS = ("circuit", "name", "kind", "mqtt_level", "experimental", "boiler_write")
 
 
 def dumps(document: Any) -> str:

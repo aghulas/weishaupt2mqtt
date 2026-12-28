@@ -316,10 +316,11 @@ class EbusdClient:
         prefix = f"-s {source} " if source else ""
         return await self._command(f"write {prefix}-c {circuit} -h {telegram}")
 
-    async def write_slot(self, circuit: str, telegram: str) -> str:
-        """Send the write of a display slot of a boiler automat. Only `boiler_writes` may call it: the telegram alone proves
+    async def write_slot(self, circuit: str, telegram: str, in_time: Callable[[], bool]) -> str:
+        """Send the write of a display slot of a boiler automat, if `in_time()` still holds once the connection is free
+        (EbusdLate otherwise, nothing sent). Only `boiler_writes` may call it: the telegram alone proves
         nothing."""
-        return await self._command(f"write -c {circuit} -h {telegram}", check=check_slot_write)
+        return await self._command(f"write -c {circuit} -h {telegram}", in_time, check_slot_write)
 
     async def last_bytes(self, circuit: str, name: str) -> tuple[str, bytes]:
         """The bytes of the last telegram of a message ebusd reads: what was sent, in hex with the source, and the answer
