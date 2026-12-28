@@ -26,6 +26,8 @@ addition to `writes_enabled` and `installer_writes_enabled`, and restart. Read "
 - After a doubtful write it blocks every boiler write, also over a restart or a power cut (kept in
   `/data/boiler_write.json`, shown in `bridge/boiler_write`), and names the value to set at the panel. It never writes the
   memory of a boiler directly and repairs nothing.
+- **Limit**: a fault that shows up only after the check, at the next start of the boiler for example, is not seen, and blocks nothing.
+  Watch the boiler through its next start.
 - When a boiler does not acknowledge the write, ebusd itself repeats the telegram (on the simulator: 3 times without an
   answer, 6 times when it is refused). The bridge sends it once.
 - All other boilers and settings stay read only.

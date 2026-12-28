@@ -407,6 +407,10 @@ set it back), check that the boiler runs, and then send
 `{"boiler_unblock": true}` on `weishaupt/bridge/config/set`. Until then the bridge writes to no boiler, also after a restart
 or a power cut: it keeps this in `/data/boiler_write.json` (`BOILER_STATE_FILE`). Outside Home Assistant, mount a folder there
 that outlives the container; without the folder it writes to no boiler.
+
+**`ok` covers the three minutes of the write, no more.** A fault that shows up only after the check, at the next start of the
+boiler for example, is not seen: the bridge says nothing and blocks nothing. Watch the boiler through its next start.
+
 Details: [docs/mqtt-contract.md](docs/mqtt-contract.md), "Settings of a boiler".
 
 ### Write a setting

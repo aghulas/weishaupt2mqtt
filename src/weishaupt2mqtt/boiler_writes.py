@@ -50,7 +50,8 @@ MAX_PER_HOUR = 6
 SETTLE = 120.0  # seconds between the telegram and the read that decides
 STATUS_WAIT = 75.0  # the boiler sends its status every 30 s: two of them and a margin
 STATUS_LOOK = 2.0  # seconds between two looks at the last status
-WATCH = 10.0  # seconds between two looks during the two minutes; ebusd keeps the last status, one comes every 30 s
+WATCH = 5.0  # seconds between two looks during the two minutes; ebusd keeps the last status, one comes every 30 s
+UNSEEN = 25.0  # seconds without a look that succeeds, after which a status may have come and been replaced by the next one
 INVALID_SETTINGS = 51  # the fault number of settings that are not valid
 STATUS_AGE = 40.0  # the oldest status a telegram may rely on, once it is its turn on the connection to ebusd
 READ_TRIES, READ_PAUSE = 3, 5.0  # a read of the block that fails is tried again: reading changes nothing
@@ -102,11 +103,14 @@ def fault_of(status: bytes) -> int | None:
 
 @dataclass
 class Watch:
-    """What the status of the boiler said since the telegram: when the last one came (as ebusd says it, and on the clock of
-    the bridge), the first fault, and whether none came for longer than STATUS_WAIT."""
+    """What the status of the boiler said since the telegram: when the last one came as ebusd says it, and on the clock of
+    the bridge the moment it came at the earliest; when the bridge last read a status, new or not; the first fault;
+    and whether something may have been missed: none came for longer than STATUS_WAIT, or none could be read for longer
+    than UNSEEN."""
 
     when: str
     heard: float
+    seen: float
     fault: int | None = None
     lost: bool = False
 
@@ -377,13 +381,18 @@ class BoilerWrites:
             raise EbusdError(f"{circuit}/{name}: unexpected telegram {sent} / {answer.hex()}")
         return answer[1:]
 
-    async def _snapshot(self, spec: BoilerSpec) -> Snapshot:
+    async def _snapshot(self, spec: BoilerSpec, watch: Watch | None = None) -> Snapshot:
+        """`watch`: the status is looked at after each read, as the reads may take long on a busy bus."""
         circuit = spec.message.circuit
         slot = await self._bytes(circuit, spec.message.name, f"500301{spec.slot:02x}", 6)
+        if watch is not None:
+            await self._look(circuit, watch)
         held: dict[int, int] = {}
         for name, first, count in BLOCKS[circuit].reads:
             data = await self._memory(circuit, name, first, count)
             held.update(enumerate(data, first))
+            if watch is not None:
+                await self._look(circuit, watch)
         return Snapshot(slot[1], held)
 
     async def _memory(self, circuit: str, name: str, first: int, count: int) -> bytes:
@@ -400,7 +409,7 @@ class BoilerWrites:
         """A snapshot after the telegram went out; None when it cannot be read."""
         for left in range(READ_TRIES - 1, -1, -1):
             try:
-                return await self._snapshot(spec)
+                return await self._snapshot(spec, watch)
             except EbusdError as err:
                 _LOGGER.warning("Boiler settings not read after a write: %s", err)
             await self._look(spec.message.circuit, watch)
@@ -431,17 +440,21 @@ class BoilerWrites:
 
     async def _look(self, circuit: str, watch: Watch) -> str | None:
         """When the last status came, None when it cannot be read. Keeps the first fault one shows, and whether the
-        boiler was not heard for too long: what it said meanwhile is not known."""
-        now, when = self._clock(), None
+        boiler was not heard, or not looked at, for too long: what it said meanwhile is not known. The time between two
+        statuses is taken at its longest: from the last look that did not show the earlier one yet to now."""
+        began, when = self._clock(), None
         try:
             when, status = await self._status(circuit)
         except EbusdError as err:
             _LOGGER.debug("No status of %s: %s", circuit, err)
-        watch.lost = watch.lost or now - watch.heard > STATUS_WAIT
-        if when is not None and when != watch.when:
-            watch.when, watch.heard = when, now
-            if watch.fault is None:
+        now = self._clock()
+        watch.lost = watch.lost or now - watch.heard > STATUS_WAIT or now - watch.seen > UNSEEN
+        if when is not None:
+            if watch.fault is None:  # whatever its time says: two statuses may come within one second
                 watch.fault = fault_of(status)
+            if when != watch.when:
+                watch.when, watch.heard = when, watch.seen
+            watch.seen = began
         return when
 
     async def _settle(self, circuit: str, watch: Watch) -> str | None:
@@ -717,7 +730,8 @@ class BoilerWrites:
             # it may have reached the boiler all the same: the reads tell
             sent_with = str(err)
 
-        watch = Watch(self._sent_at, self._clock())
+        given = self._sent[-1]  # when the telegram was given to ebusd
+        watch = Watch(self._sent_at, heard=given, seen=given)
         at_once = await self._snapshot_again(spec, watch)
         known = await self._settle(circuit, watch)
         after = await self._snapshot_again(spec, watch)
@@ -799,6 +813,13 @@ class BoilerWrites:
             if not spec.same(now.slot, now.block):
                 raise WriteRefused("boiler_store_differs", setting=key)
             self.host.states.setdefault(spec.message.circuit, {})[spec.message.name] = spec.value(now.slot)
+        for circuit in sorted({spec.message.circuit for spec in self.specs.values()}):  # it may have changed during the reads
+            try:
+                _, status = await self._status(circuit)
+            except EbusdError as err:
+                raise WriteRefused("boiler_status_unknown", reason=str(err)) from err
+            if fault_of(status) is not None:
+                raise WriteRefused("boiler_fault")
         blocked, self.blocked = self.blocked, None
         try:
             self._save()

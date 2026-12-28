@@ -313,6 +313,78 @@ class Sequence(BoilerCase):
         automat.last_status = last_status  # type: ignore[method-assign]
         self.assertEqual((await self.write(writer))["reason"], "status_lost")
 
+    def bus(self, *statuses: tuple[float, str], read: float = 0.0, late: tuple[float, float] = (0.0, 0.0),
+            fails: tuple[float, float] = (0.0, 0.0)) -> BoilerWrites:
+        """A writer on a bus where statuses come at given seconds after the telegram. `read`: seconds each read of the settings
+        takes; `late`: a look after the first number of seconds is answered so much later, once; `fails`: from, to."""
+        automat, writer, _ = self.writer()
+        last, reads, sent_at, slow = automat.last_status, automat.read_from_bus, [0.0], [late]
+
+        async def last_status(circuit: str) -> tuple[str, str]:
+            if not automat.sent:
+                return await last(circuit)
+            after = automat.now - sent_at[0]
+            if slow[0][1] and after >= slow[0][0]:
+                automat.now += slow[0][1]
+                slow[0] = (0.0, 0.0)
+            after = automat.now - sent_at[0]
+            if fails[0] <= after < fails[1]:
+                raise EbusdError("ebusd does not answer")
+            come = [(when, what) for when, what in statuses if when <= after]
+            return (f"after {int(come[-1][0])}", f"f1fe500a05{come[-1][1]}") if come else (first[0], "f1fe500a05" + IDLE.hex())
+
+        async def read_from_bus(circuit: str, name: str) -> tuple[str, ...]:
+            automat.now += read if automat.sent else 0.0
+            return await reads(circuit, name)
+
+        def given() -> None:
+            sent_at[0], first[0] = automat.now, f"turn {int(automat.now // 30)}"
+        first = [""]
+        automat.then, automat.last_status, automat.read_from_bus = given, last_status, read_from_bus  # type: ignore[method-assign]
+        return writer
+
+    async def test_what_the_bridge_may_have_missed(self) -> None:
+        """`ok` needs every status since the telegram to have been seen, on a slow bus too."""
+        good, bad = "0100000000", "0133800000"
+        every = [(float(t), good) for t in range(5, 500, 30)]
+        after = [(t, s) for t, s in every if t > 120]
+        fault = [(5.0, bad), *every[1:]]
+        for name, statuses, options, expected in (
+                ("every 30 s", every, {}, "ok"),
+                ("one is missing", [x for x in every if x[0] != 65], {}, "ok"),
+                ("reads of 3 s", every, {"read": 3.0}, "ok"),
+                ("84 s apart", [(11.0, good), (95.0, good), *after], {}, "status_lost"),
+                ("77 s apart", [(11.0, good), (88.0, good), *after], {}, "status_lost"),
+                ("a look answered late", [(1.0, good), (82.0, good), (110.0, good), *after], {"late": (65.0, 19.0)}, "status_lost"),
+                ("a fault while a look waits", [(10.0, bad), (40.0, good), (70.0, good), (100.0, good), *after],
+                 {"late": (5.0, 36.0)}, "status_lost"),
+                ("a fault during slow reads", fault, {"read": 8.0}, "fault_after_write"),
+                ("a fault during the last reads", [(float(t), bad if t == 170 else good) for t in range(20, 500, 30)],
+                 {"read": 8.0}, "fault_after_write"),
+                ("a read longer than a status lasts", fault, {"read": 40.0}, "status_lost"),
+                ("a fault within the same second", [(5.0, good), (5.5, bad), *every[1:]], {"read": 1.0}, "fault_after_write"),
+                ("a fault while looks fail", fault, {"fails": (4.0, 36.0)}, "status_lost"),
+                ("looks fail for a moment", every, {"fails": (4.0, 16.0)}, "ok"),
+                ("silent after the last look", [*every[:4], (119.0, good)], {}, "status_lost"),
+                ("the look at 120 s fails, then silence", [*every[:4], (119.0, good)], {"fails": (118.0, 121.0)}, "status_lost")):
+            with self.subTest(name):
+                result = await self.write(self.bus(*statuses, **options))
+                self.assertEqual(result.get("reason", result["status"]), expected)
+
+    async def test_no_unblock_on_a_fault_during_its_reads(self) -> None:
+        automat, writer, _ = self.writer("stale")
+        await self.write(writer)
+        automat.seal()
+        read = automat.read_from_bus
+
+        async def read_from_bus(circuit: str, name: str) -> tuple[str, ...]:
+            automat.status = bytes.fromhex("0133800000")
+            return await read(circuit, name)
+        automat.read_from_bus = read_from_bus  # type: ignore[method-assign]
+        with self.assertRaisesRegex(Exception, "reports a fault"):
+            await writer.unblock()
+        self.assertEqual(self.kept(), "blocked")
+
     async def test_not_sent(self) -> None:
         automat, writer, _ = self.writer("not found")
         result = await self.write(writer)

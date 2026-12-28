@@ -1270,16 +1270,20 @@ Two results come, with the same `correlation_id`: `in_progress` at once, then th
    last look at the switches and at the status, which may be 40 s old at most. ebusd repeats the same telegram on the bus when
    the boiler does not acknowledge it.
 4. Read all of it at once and again after two minutes. The second reading decides.
-5. Look at the status of the boiler every ten seconds from the telegram on (it sends one every 30 s), and wait for one more after the
-   two minutes (up to 75 s). None may show a fault, and 75 s without a new readable one make the write doubtful. This is the fault bit of the status, whose operating phase is then the number of the fault: seen once on a boiler of
+5. Look at the status of the boiler every five seconds from the telegram on, and between the reads (it sends one every 30 s), and wait for one more after the
+   two minutes (up to 75 s). None may show a fault, and 75 s without a new readable one make the write doubtful, as do 25 s in which the bridge could not look: a status with a
+   fault may have been replaced by the next one meanwhile. This is the fault bit of the status, whose operating phase is then the number of the fault: seen once on a boiler of
    software 03.15, with warning 33. How a boiler that locks with fault 51 says so was not seen, so a phase of 51 counts without the bit too.
+
+The result covers these steps only. A fault that shows up after them, at the next start of the boiler for example, changes no result and
+blocks nothing.
 
 | `status` | Meaning |
 |---|---|
 | `ok` | The value is there, the check byte fits, no other setting changed, and the boiler reports no fault. `applied`: whether the boiler works with the value (`null`: not known) |
 | `unchanged` | The boiler had the value already; nothing sent |
 | `not_taken` | Nothing changed in the boiler, and it reports no fault |
-| `doubtful` | Something else than the above (`reason`: `check_byte_wrong`, `value_wrong`, `other_bytes_changed` with the addresses in `changed`, `not_read_back`, `fault_after_write`, `status_lost` when no readable status came for 75 s or after the two minutes, `internal_error`). `fault`: the number of the first fault the boiler reported since the telegram, whatever the reason. **Boiler writes are blocked**, and `restore` gives the setting and the value to set at the panel of the boiler |
+| `doubtful` | Something else than the above (`reason`: `check_byte_wrong`, `value_wrong`, `other_bytes_changed` with the addresses in `changed`, `not_read_back`, `fault_after_write`, `status_lost` when no readable status came for 75 s or after the two minutes, or when one may have been missed, `internal_error`). `fault`: the number of the first fault the boiler reported since the telegram, whatever the reason. **Boiler writes are blocked**, and `restore` gives the setting and the value to set at the panel of the boiler |
 | `error`, `not_sent` | ebusd or the broker failed before anything was sent |
 | `refused` | Nothing sent: `boiler_writes_disabled`, `boiler_writes_blocked`, `boiler_state_unreadable`, `boiler_write_running`, `boiler_busy`, `boiler_fault`, `boiler_dhw`, `boiler_status_unknown` (also beside a system manager, whose status is the one on the bus), `boiler_check_byte`, `boiler_store_differs`, `value_changed`, or one of the reasons below. At most 6 an hour (`rate_limit`) |
 

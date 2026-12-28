@@ -34,7 +34,7 @@ RUN set -e; \
 
 # Pinned Weishaupt CSV definitions verified by SHA-256
 ARG DEFS_VERSION=4.10.0
-ARG DEFS_SHA256=7f29a59123cb7efac81c57df6879bb06e06755da58a52e55c7f11808f43198bd
+ARG DEFS_SHA256=ce8988560d207185c171ef2a512e5de7042e6eea7a223911cb3821ca8bf7ba99
 RUN set -e; \
     mkdir -p /etc/weishaupt/config; \
     curl -fsSL -o /tmp/defs.tar.gz \
