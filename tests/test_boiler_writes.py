@@ -675,6 +675,22 @@ class Definitions(BoilerCase):
         self.assertEqual(check_byte(STORED[:block.last + 1 - FIRST]), STORED[block.check - FIRST])
         self.assertEqual(master_of("08"), "03")
 
+    def test_what_was_not_seen_on_a_real_boiler_is_logged_once(self) -> None:
+        document = json.loads(METADATA.read_text(encoding="utf-8"))
+        document["messages"]["ga315/PumpSpeedMin"]["write"] |= {"proof": "reported", "open": ["check-byte"]}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "metadata.json"
+            path.write_text(json.dumps(document), encoding="utf-8")
+            specs = boiler_specs(Model.load(path), LINES)
+        self.assertEqual(set(specs), {"ga315/PumpSpeedMin", "ga315/PumpSpeedMax"})
+        _, writer, _ = self.writer()
+        writer.specs = {}
+        with self.assertLogs("weishaupt2mqtt.boiler_writes", "WARNING") as log:
+            writer.take_specs(specs)
+            writer.take_specs(specs)
+        self.assertEqual(len(log.output), 1)
+        self.assertIn("ga315/PumpSpeedMin", log.output[0])
+
     def test_only_the_expected_line(self) -> None:
         model = Model.load(METADATA)
         self.assertEqual(set(boiler_specs(model, LINES)), {"ga315/PumpSpeedMin", "ga315/PumpSpeedMax"})

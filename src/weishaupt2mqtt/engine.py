@@ -451,7 +451,7 @@ class WeishauptEngine:
             self.slot_specs,
             self.clock_writable,
         ) = discovery.take_definitions(self.model, loaded)
-        self.boiler_writes.specs = boiler_specs(self.model, loaded) if self.config.boiler_writes_enabled else {}
+        self.boiler_writes.take_specs(boiler_specs(self.model, loaded) if self.config.boiler_writes_enabled else {})
         self.install_hidden, self.hypotheses_listed = await discovery.check_access_levels(
             self.client,
             self.model,

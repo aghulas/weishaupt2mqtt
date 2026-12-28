@@ -305,6 +305,15 @@ class BoilerWrites:
         """Whether this run has something to say in `STATE_TOPIC`. Before, it would cover what an earlier run left."""
         return bool(self.blocked or self._unblocked or self.last or (self.running and self._announced))
 
+    def take_specs(self, specs: dict[str, BoilerSpec]) -> None:
+        """The settings that can be written. What was not seen on a real boiler is said once in the log."""
+        unseen = sorted(k for k, s in specs.items() if s.message.write and "check-byte" in s.message.write.open)
+        if unseen and not self.specs:
+            _LOGGER.warning("Boiler writes are on (%s). Whether the boiler renews the check byte of its stored settings after "
+                            "such a write was not seen on a real one: it may lock with fault 51. Note its settings first, "
+                            "and stay at the boiler", ", ".join(unseen))
+        self.specs = specs
+
     def take_retained(self, payload: Any) -> bool:
         """The state an earlier run left in the broker: a block goes to the file too. Returns whether it blocked this run."""
         if not self._take(payload):

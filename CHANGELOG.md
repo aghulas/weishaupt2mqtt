@@ -6,8 +6,14 @@ release. What a published version does differently from the contract is kept in
 
 ## 0.8.0 (not released)
 
-The first settings of a boiler can be written: the minimum and maximum pump speed (P42, P43) of a WTC-A with software
-03.15, with the definitions 4.10.0. **Off by default**, with a switch of its own.
+The first setting of a boiler can be written: the minimum pump speed (P42) of a WTC-A with software 03.15, with the
+definitions 4.10.0. **Off by default**, with a switch of its own.
+
+> **Before you turn this on.** This write is not proven like the others. One owner of a WTC 25-A with software 03.15 reports writing P42
+> this way and reading it back; the raw answers were not given. Whether the boiler then renews the check byte of its stored
+> settings was not seen on a real boiler, and this bridge wrote to a simulated boiler only. If the byte is not renewed, the
+> boiler may lock with fault 51 (settings not valid), at once or at its next start: no heating and no hot water until its settings
+> are entered again. Do it only when you can stand at the boiler, and note all its settings (P10 to P72) first.
 
 **What you may have to do**: nothing, if you do not write to a boiler. To do so, turn on the option `boiler_writes_enabled` in
 addition to `writes_enabled` and `installer_writes_enabled`, and restart. Read "Settings of a boiler" in the README first.

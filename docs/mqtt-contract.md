@@ -1245,7 +1245,7 @@ left untouched.
 ### Settings of a boiler: `weishaupt/<circuit>/boiler/set` (from 0.8.0)
 
 One setting per command. A boiler keeps its settings in one block of its memory with a check byte, and one that does not fit may
-stop it with fault F51. The write is therefore a sequence of about three minutes, with its own topic, switch and results.
+lock it with fault 51. Whether the boiler renews that byte after this write was not seen on a real one (`open`: `check-byte`). The write is therefore a sequence of about three minutes, with its own topic, switch and results.
 
 ```json
 {"setting": "PumpSpeedMin", "value": 41, "expected": 40, "confirm": true, "correlation_id": "req-50"}
