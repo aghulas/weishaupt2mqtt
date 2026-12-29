@@ -608,7 +608,8 @@ A clock broadcast (`"kind": "clock"`):
 `requested` is the local date and time the broadcast carries, `late` the seconds after second `00`
 at which it was handed to ebusd, `offset_before` the seconds the clock master was ahead of the
 bridge's host (absent when it cannot be told: the last broadcast held was the bridge's own, or an
-old one). A refused or failed one carries `reason` and `detail` instead of `late`.
+old one). With a clock master that sends no second (a WCM-FS), it is counted from second `00`,
+exact to the minute only. A refused or failed one carries `reason` and `detail` instead of `late`.
 
 An entry is sent once: one that the bridge cannot send because its MQTT connection fails is lost, as is the `result` of the
 command. The value written is in `<circuit>/state` after the reconnection when the bridge had read it back before.

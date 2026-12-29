@@ -755,6 +755,17 @@ class TestWeishaupt2Mqtt(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(now.slept, [])
             self.assertEqual(pub.last("weishaupt/bridge/journal")["reason"], "clock_unknown")
 
+    async def test_sync_clock_when_the_clock_master_sends_no_second(self) -> None:
+        # a WCM-FS without a system manager broadcasts second `ff` (telegram of an owner's log)
+        fake, pub, _, bridge, _ = await self._clock_bridge(datetime(2025, 1, 6, 23, 16, 20))
+        fake.clock_find = ("broadcast Datetime = 30fe0700090009ff142306010125 / - "
+                           "[lastup=2025-01-06 23:16:00, active read]")
+        await bridge.handle_message("weishaupt/bridge/config/set", json.dumps({"sync_clock": True}))
+        self.assertEqual(pub.last("weishaupt/bridge/result")["status"], "ok")
+        target = datetime(2025, 1, 6, 23, 17, 0)
+        self.assertEqual(fake.broadcasts, [(clock.telegram(target, 9.0), target)])
+        self.assertEqual(pub.last("weishaupt/bridge/journal")["offset_before"], -120.0)
+
     async def test_sync_clock_refusals_before_anything_is_sent(self) -> None:
         when = datetime(2026, 11, 27, 10, 14, 50)
         fake, pub, _, bridge, _ = await self._clock_bridge(when, writes_enabled=False)

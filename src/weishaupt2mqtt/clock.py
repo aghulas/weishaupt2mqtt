@@ -47,9 +47,11 @@ def parse_find(answer: str) -> Broadcast | None:
     if len(raw) != 5 + LENGTH or raw[1:4].hex() != COMMAND or raw[4] != LENGTH:
         return None
     data = raw[5:]
+    # A room unit that is the clock master (WCM-FS, from `30`) sends no second: `ff`, taken as second 00.
+    second = 0 if data[2] == 0xFF else _from_bcd(data[2])
     try:
         carried = datetime(2000 + _from_bcd(data[8]), _from_bcd(data[6]), _from_bcd(data[5]),
-                           _from_bcd(data[4]), _from_bcd(data[3]), _from_bcd(data[2]))
+                           _from_bcd(data[4]), _from_bcd(data[3]), second)
         received = datetime(
             int(match[2]), int(match[3]), int(match[4]), int(match[5]), int(match[6]), int(match[7])
         )
