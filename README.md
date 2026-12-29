@@ -497,8 +497,8 @@ that differ are written, and none is written if they do not all fit in the hourl
 
 ### Set the date and time
 
-The system manager broadcasts the date and time once a minute and takes over the time of any such
-broadcast it hears. The bridge can send one, carrying the clock of the machine it runs on:
+The system manager, or the room unit where there is none, broadcasts the date and time once a minute
+and takes over the time of any such broadcast it hears. The bridge can send one, carrying the clock of the machine it runs on:
 
 ```bash
 mosquitto_pub -h <broker-address> -q 1 -t weishaupt/bridge/config/set -m '{"sync_clock": true}'
@@ -514,18 +514,19 @@ mosquitto_pub -h <broker-address> -q 1 -t weishaupt/bridge/config/set -m '{"sync
 - The broadcast goes out at second 00 of the next minute, so the answer on
   `weishaupt/bridge/result` (and the entry on `weishaupt/bridge/journal`, `"kind": "clock"`) comes
   up to a minute after the command. Other commands wait meanwhile.
-- Nothing is sent, and the answer is `refused`, when ebusd has not heard a broadcast of the system
-  manager yet (`clock_unknown`: wait a minute after a start), or when the broadcast could not go
+- Nothing is sent, and the answer is `refused`, when ebusd has not heard such a broadcast yet (`clock_unknown`: wait a minute after a start), or when the broadcast could not go
   out within 2 s of second 00 (`clock_late`: sent late it would set the installation behind; ask
   again).
 - The option `clock_sync_enabled` does the same every 30 minutes, the first time 30 minutes after
   the start. With writes off each attempt is refused (`writes_disabled`) and nothing else happens.
 - To undo: there is nothing to restore; set the time again, here or on the system manager.
 
-**Not checked on a bus in this version.** The telegram and the timing are those the integration
+**Checked on two installations without a system manager**, each with one WCM-FS room unit as the clock
+master (software 96.34 and 27.30): with `clock_sync_enabled`, both took over the date and time the
+bridge sent. Beside a system manager, the bridge's own sending was only run against a simulated ebusd;
+the telegram and the timing are those the integration
 [ha-weishaupt](https://github.com/aghulas/ha-weishaupt) uses for its *set clock* button, which was
-checked on the test installation; the bridge's own sending was only run against a simulated ebusd.
-Watch the time shown on a room unit after the first use.
+checked on the test installation. Watch the time shown on a room unit after the first use.
 
 ### The guards, in one place
 
