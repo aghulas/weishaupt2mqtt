@@ -14,7 +14,8 @@ One container holds everything:
   and their metadata (labels, ranges, write conditions);
 - the **bridge** itself (Python), with the write guards.
 
-Unofficial: not made or endorsed by Weishaupt, Kromschröder or the ebusd project. MQTT topics and
+Unofficial: not made or endorsed by Weishaupt, Kromschröder or the ebusd project. The Weishaupt name and
+logo are trademarks of their owner, used here only to say which heating systems the app is for. MQTT topics and
 payloads are specified in [docs/mqtt-contract.md](docs/mqtt-contract.md).
 
 **What it is not.** It does not create Home Assistant entities by itself (no MQTT discovery): the
@@ -498,7 +499,8 @@ that differ are written, and none is written if they do not all fit in the hourl
 ### Set the date and time
 
 The system manager, or the room unit where there is none, broadcasts the date and time once a minute
-and takes over the time of any such broadcast it hears. The bridge can send one, carrying the clock of the machine it runs on:
+and takes over the time of any such broadcast it hears. The bridge can send one, carrying the clock of
+the machine it runs on:
 
 ```bash
 mosquitto_pub -h <broker-address> -q 1 -t weishaupt/bridge/config/set -m '{"sync_clock": true}'
@@ -514,8 +516,8 @@ mosquitto_pub -h <broker-address> -q 1 -t weishaupt/bridge/config/set -m '{"sync
 - The broadcast goes out at second 00 of the next minute, so the answer on
   `weishaupt/bridge/result` (and the entry on `weishaupt/bridge/journal`, `"kind": "clock"`) comes
   up to a minute after the command. Other commands wait meanwhile.
-- Nothing is sent, and the answer is `refused`, when ebusd has not heard such a broadcast yet (`clock_unknown`: wait a minute after a start), or when the broadcast could not go
-  out within 2 s of second 00 (`clock_late`: sent late it would set the installation behind; ask
+- Nothing is sent, and the answer is `refused`, when ebusd has not heard such a broadcast yet
+  (`clock_unknown`: wait a minute after a start), or when the broadcast could not go out within 2 s of second 00 (`clock_late`: sent late it would set the installation behind; ask
   again).
 - The option `clock_sync_enabled` does the same every 30 minutes, the first time 30 minutes after
   the start. With writes off each attempt is refused (`writes_disabled`) and nothing else happens.

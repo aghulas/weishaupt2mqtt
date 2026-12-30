@@ -4,6 +4,20 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where earlier versions differ from this contract".
 
+## 0.8.1 (2026-12-30)
+
+The clock can be set on an installation without a system manager. There the room unit (WCM-FS) broadcasts the date and time
+without a second; the bridge took that for no broadcast, and answered `clock_unknown` each time. Found, corrected and checked
+on two installations by [raedically](https://github.com/raedically) (#25).
+
+**What you may have to do**: nothing. If the options `clock_sync_enabled` and `writes_enabled` are on and a room unit is your
+clock master, the bridge now does set the clock, 30 minutes after its start and then every 30 minutes: make sure that the
+machine it runs on has the right time and time zone.
+
+- Of such a clock master `offset_before` is counted from second `00`: it is exact to the minute only.
+- With a system manager nothing changes.
+- The definitions stay 4.10.0. No topic and no option changes.
+
 ## 0.8.0 (2026-12-28)
 
 The first setting of a boiler can be written: the minimum pump speed (P42) of a WTC-A with software 03.15, with the

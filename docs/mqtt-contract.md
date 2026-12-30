@@ -1358,6 +1358,12 @@ A payload that is not a JSON object gets a short result without `timestamp`, `ci
 
 What each version did otherwise, with the version that corrected it. The text above is the interface of the present one.
 
+### Where 0.8.0 and before differ from this contract
+
+Corrected in 0.8.1.
+
+- **`sync_clock`** is refused with `clock_unknown` where the clock master sends no second (a WCM-FS, without a system manager).
+
 ### Where 0.4.1 and before differ from this contract
 
 Corrected in 0.4.2.
