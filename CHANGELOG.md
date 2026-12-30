@@ -4,6 +4,18 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where earlier versions differ from this contract".
 
+## 0.8.2 (not released)
+
+A missing sensor is published as `null`, no longer as a temperature, in four more readings, with the definitions 4.10.1 (4.10.0 before).
+Seen on two oil boilers by [raedically](https://github.com/raedically) (aghulas/weishaupt-ebus#23).
+
+**What you may have to do**: nothing, unless a script of yours compares one of these values with -100 or -40: it gets `null` now.
+
+- `RoomTemp` and `OutsideTemp` of the room units: `null` for -100.0.
+- `DHWTemp` of an oil boiler WTC-OB: `null` for -40.0; `dhwtemp` in the entries of its fault history: `null` for -60, -50 and -40.
+- A room unit that loses its outside temperature for a moment is held back as before: its last good values stay for up to three minutes.
+- The files ebusd loads are those of 4.10.0. No topic, no option and no write changes.
+
 ## 0.8.1 (2026-12-30)
 
 The clock can be set on an installation without a system manager. There the room unit (WCM-FS) broadcasts the date and time
