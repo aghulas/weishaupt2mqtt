@@ -641,11 +641,13 @@ are aggregated under `/program/<program_id>`, and raw fault slots, which are agg
   since the bridge started.
 - `null` for a number the metadata marks as no value, on any field that carries the key:
   - `absent`: the value equals it, the number a device sends when the sensor is not fitted
-    (-40.0 on the boilers, -100.0 on the system manager and the heating modules);
+    (-40.0 on the boilers, -100.0 on the system manager and the heating modules, and with the definitions 4.10.1 on
+    the room units: `RoomTemp`, `OutsideTemp`);
   - `absent_below` (definitions 3.0.2 and later): the value is strictly below it, a number the
     device sends for none that varies from telegram to telegram. A value equal to the threshold
     is a reading. First case: `roomtemp` of `HcMode` (`em1`–`em3`), -50.0: a room unit that
-    sends no room temperature puts about -100 there (-99.3 to -99.9 seen).
+    sends no room temperature puts about -100 there (-99.3 to -99.9 seen). With the definitions 4.10.1 also
+    `dhwtemp` in the fault history of an oil boiler, -39: -60, -50 and -40 stand for no value there.
 
   `absent` is checked first, then `absent_below`. With metadata that has no `absent_below`
   (before 3.0.2) such a value is published as the number.
@@ -1357,6 +1359,13 @@ A payload that is not a JSON object gets a short result without `timestamp`, `ci
 ## Where earlier versions differ from this contract
 
 What each version did otherwise, with the version that corrected it. The text above is the interface of the present one.
+
+### Where 0.8.1 and before differ from this contract
+
+Corrected in 0.8.2, by the definitions 4.10.1 it carries.
+
+- **`RoomTemp` and `OutsideTemp` of the room units** are published as -100.0, not `null`, when the unit has no value; **`ob/DHWTemp`**
+  as -40.0; `dhwtemp` in the fault history of an oil boiler as -60, -50 or -40.
 
 ### Where 0.8.0 and before differ from this contract
 
