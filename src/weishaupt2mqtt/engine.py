@@ -981,7 +981,7 @@ class WeishauptEngine:
 
     def take_retained_state(self, circuit: str, state: dict[str, Any]) -> None:
         """What the broker kept of `<circuit>/state` from an earlier run: a room unit that had an outside temperature there
-        has a sensor. Without this a unit that starts together with the bridge would pass for one that never had any, and
+        has a sensor. Without this a unit that has none when the bridge starts would pass for one that never had any, and
         its first answers (-100.0 outside, setpoints of 0 or 45 °C) would be published."""
         if circuit in self._room_units and self._outside_known(state.get("OutsideTemp")):
             self._outside_seen.add(circuit)

@@ -35,7 +35,7 @@ class NoSensor(unittest.TestCase):
         self.assertIsNone(self._value("fs1/OutsideWeightedTemp", "-100.0"))
         for text, shown in (("-12.5", -12.5), ("-99.9", -99.9), ("0.0", 0), ("8.3", 8.3)):
             self.assertEqual(self._value("fs1/OutsideWeightedTemp", text), shown)
-        # a setpoint of 0 is a number: a unit that starts answers 0 or 45 for it, neither is a replacement value
+        # a setpoint of 0 is a number: a unit without an outside temperature answers 0 or 45 for it
         self.assertEqual(self._value("fs1/HeatDemandTemp", "0.0"), 0)
         # not marked: nobody has seen what it reads without a sensor
         self.assertEqual(self._value("ob/OutsideTemp", "-40.0"), -40)
