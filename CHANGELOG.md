@@ -4,7 +4,7 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where earlier versions differ from this contract".
 
-## 2027.1.0 (not released)
+## 2027.1.0 (2026-12-31)
 
 Two cases in which a room unit without an outside temperature for a moment had its answers published as measurements. Why it loses
 it is not known. With the definitions 4.11.0 (4.10.1 before), which add readings of three
