@@ -1368,7 +1368,7 @@ What each version did otherwise, with the version that corrected it. The text ab
 Corrected after 0.8.2, not released yet.
 
 - **`OutsideWeightedTemp` of the room units** is published as -100.0, not `null`, when the unit has no value.
-- **A room unit that starts together with the bridge** is not held back: its first answers are published, -100.0 (`null` for
+- **A room unit that has no outside temperature when the bridge starts** is not held back: its first answers are published, -100.0 (`null` for
   `OutsideTemp` in 0.8.2) outside and 0 or 45 °C for its setpoints, until the next pass.
 
 ### Where 0.8.1 and before differ from this contract

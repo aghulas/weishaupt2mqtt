@@ -6,18 +6,19 @@ release. What a published version does differently from the contract is kept in
 
 ## Not released
 
-Two cases in which a room unit that starts had its first answers published as measurements. The definitions stay 4.10.1.
+Two cases in which a room unit without an outside temperature for a moment had its answers published as measurements. Why it loses
+it is not known. The definitions stay 4.10.1.
 
 **What you may have to do**: nothing, unless a script of yours compares `OutsideWeightedTemp` with -100: it gets `null` now.
 
 - `OutsideWeightedTemp` of the room units: `null` for -100.0, as `OutsideTemp` since 0.8.2. A unit without an outside temperature
   answers -100.0 for both. The definitions 4.10.1 say so for `OutsideTemp` only; the bridge adds the other.
-- **A room unit that starts together with the bridge** is held back too. Until now the bridge held back only a unit that had answered an
-  outside temperature since its own start: on its first pass it published what the unit answers without one, -100.0 outside and
+- **A room unit that has no outside temperature when the bridge starts** is held back too. Until now the bridge held back only a
+  unit that had answered an outside temperature since its own start: on its first pass it published what the unit answers without one, -100.0 outside and
   0 or 45 °C for the setpoints (`HeatDemandTemp`, `SupplyHCSetTemp`, `RoomSetpointTemp`). It now takes from the state the broker
   kept that the unit has an outside temperature. Its live values are missing from `<circuit>/state` meanwhile, for about three minutes at most.
-- `HeatDemandTemp` is not made `null` for 0: the same unit answers 45 or 0 while it starts, so 0 is a number it worked out,
-  not a replacement value. A unit that goes on without an outside temperature is shown with it after three minutes, as before.
+- `HeatDemandTemp` is not made `null` for 0: without an outside temperature the same unit answers 45 at one time and 0 at another, so nothing
+  shows that 0 is a replacement value. A unit that goes on without an outside temperature is shown with it after three minutes, as before.
 - Without a state kept by the broker (first start, a broker that keeps nothing), the first answers are published as before.
 
 ## 0.8.2 (2026-12-30)

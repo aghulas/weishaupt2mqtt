@@ -170,8 +170,8 @@ class StartingDevices(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.engine.states["fs1"]["SupplyHCSetTemp"], 45)
 
 
-class StartingTogether(unittest.IsolatedAsyncioTestCase):
-    """The bridge starts while a room unit does (2026-12-27 and 28, fs2, three times): the unit answers -100.0 outside and
+class NoOutsideAtTheStart(unittest.IsolatedAsyncioTestCase):
+    """The bridge starts while a room unit has no outside temperature (2026-12-27 and 28, fs2, three times): it answers -100.0 outside and
     setpoints of 0 from the first pass on, and the bridge has not read it before. The state the broker kept tells it."""
 
     BAD = {"SupplyHCSetTemp": "0.0", "HeatDemandTemp": "0.0", "OutsideTemp": "-100.0", "OutsideWeightedTemp": "-100.0",
