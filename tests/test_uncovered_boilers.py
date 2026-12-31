@@ -3,6 +3,7 @@ only once ebusd had the time to load their file (0.6.6). No bus, no broker."""
 from __future__ import annotations
 
 import json
+import math
 import time
 import unittest
 from pathlib import Path
@@ -46,7 +47,8 @@ class CascadeEbusd(Ebusd47):
         self.down = False
         self.scan = "finished"  # what `info` says of the scan
         self.looks = 0
-        self.now = time.monotonic()  # the clock of the bridge, moved by the tests and by each read
+        # From a whole second on: with a fraction, the rounding of each step can put a sum just over a limit
+        self.now = float(math.ceil(time.monotonic()))  # the clock of the bridge, moved by the tests and by each read
         self.read_cost = 0.0
 
     async def info(self) -> EbusdInfo:

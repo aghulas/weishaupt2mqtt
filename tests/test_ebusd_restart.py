@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import time
 import unittest
 from collections import Counter
@@ -33,7 +34,8 @@ class RestartingEbusd(Ebusd47):
 
     def __init__(self, levels: frozenset[str] = INSTALL, loaded: tuple[str, ...] = tuple(FILES)) -> None:
         super().__init__(json.loads(METADATA_47.read_text(encoding="utf-8")), FILES, levels)
-        self.now = time.monotonic()  # the clock of the bridge
+        # From a whole second on: with a fraction, the rounding of each step can put a sum just over a limit
+        self.now = float(math.ceil(time.monotonic()))  # the clock of the bridge
         self.load(*loaded)
         self.down = False
         self.never: set[str] = set()  # the messages it never answers in time
