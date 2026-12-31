@@ -12,6 +12,7 @@ bus; a read ebusd answers from its cache (younger than `-m`) costs nothing.
 """
 from __future__ import annotations
 
+import math
 import time
 import unittest
 from pathlib import Path
@@ -52,7 +53,8 @@ class SimulatedEbusd:
         self.on_bus: list[str] = []  # keys of the reads that went out on the bus and were answered
         self.not_found: list[str] = []  # circuits of the reads ebusd refused for want of definitions
         # The clock the bridge goes by (`engine._monotonic`): seconds, moved by each read sent to the bus
-        self.start = self.now = time.monotonic()
+        # From a whole second on: with a fraction, the rounding of each step can put a sum just over a limit
+        self.start = self.now = float(math.ceil(time.monotonic()))
         self.read_cost = read_cost
         self._cache: dict[str, float] = {}  # time of the last answer from the bus, by message key
         # (seconds after the start, addresses): when ebusd's scan of these devices gets through and loads their files
