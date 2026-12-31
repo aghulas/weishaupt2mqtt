@@ -38,12 +38,15 @@ def listed_circuits(model: Model, info: EbusdInfo) -> list[str]:
     return circuits
 
 
-async def circuit_readable(client: EbusdClient, circuit: str) -> bool:
+async def circuit_readable(client: EbusdClient, circuit: str, model: Model) -> bool:
     """Whether ebusd holds read definitions of the circuit (`find -f -c`, nothing sent to the bus). ebusd compares a
     part of the name: asked for `ga12`, it also lists `ga12_2`, another boiler's. A passive line alone does not count:
-    ebusd holds that of `ka/Status` (`broadcast.csv`, loaded with the first device) before the file of the manager."""
+    ebusd holds that of `ka/Status` (`broadcast.csv`, loaded with the first device) before the file of the manager.
+    It does for a circuit the metadata has no read of (`wcmsol`, definitions 4.11.0): nothing else can show it."""
+    heard_only = not any(m.read for m in model.messages.values() if m.circuit == circuit)
     try:
-        return any(d.circuit.lower() == circuit and d.is_read for d in await client.definitions(circuit))
+        return any(d.circuit.lower() == circuit and (d.is_read or heard_only and d.is_passive)
+                   for d in await client.definitions(circuit))
     except EbusdConnectionError:
         raise
     except EbusdError as err:
@@ -71,7 +74,7 @@ async def boilers_without_definitions(client: EbusdClient, model: Model, info: E
         elif ours and slave.manufacturer is None and slave.ident is None:
             covered = True  # not scanned yet: not known
         else:  # an ebusd that loads its files without a scan names none, and holds the definitions all the same
-            covered = any([await circuit_readable(client, circuit) for circuit in sorted(ours)])
+            covered = any([await circuit_readable(client, circuit, model) for circuit in sorted(ours)])
         if not covered:
             (no_file if ours and not slave.files else found).append(slave.address)
     return sorted(found), sorted(no_file)

@@ -17,16 +17,18 @@ METADATA = Path(__file__).parent / "data" / "metadata-4.10.1-sensors.json"
 
 
 class NoSensor(unittest.TestCase):
+    version = "4.10.1"
+
     def setUp(self) -> None:
         self.model = Model.load(METADATA)
 
     def _value(self, key: str, text: str) -> Any:
-        valid, value = decode_message(self.model.messages[key], (text,))
+        valid, value = decode_message(self.model.messages[key], tuple(text.split(";")))
         self.assertTrue(valid)
         return value
 
     def test_readings_of_one_value(self) -> None:
-        self.assertEqual(self.model.version, "4.10.1")
+        self.assertEqual(self.model.version, self.version)
         for key, none in (("fs1/RoomTemp", "-100.0"), ("fs1/OutsideTemp", "-100.0"), ("ob/DHWTemp", "-40.0")):
             self.assertIsNone(self._value(key, none), key)
             self.assertEqual(self._value(key, "-12.5"), -12.5, key)

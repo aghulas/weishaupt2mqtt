@@ -4,15 +4,20 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where earlier versions differ from this contract".
 
-## Not released
+## 2027.1.0 (not released)
 
 Two cases in which a room unit without an outside temperature for a moment had its answers published as measurements. Why it loses
-it is not known. The definitions stay 4.10.1.
+it is not known. With the definitions 4.11.0 (4.10.1 before), which add readings of three
+boilers and a solar controller.
 
-**What you may have to do**: nothing, unless a script of yours compares `OutsideWeightedTemp` with -100: it gets `null` now.
+**What you may have to do**: nothing, unless a script of yours compares `OutsideWeightedTemp` with -100: it gets `null` now. If you have a solar
+controller WCM-SOL and wrote a setting under `ka`: check it at the controller, that setting is not its own.
+
+From this version on the number is the year, the month and a counter, as Home Assistant's; it follows 0.8.2. It no longer says whether
+something breaks: what you have to do stands here first.
 
 - `OutsideWeightedTemp` of the room units: `null` for -100.0, as `OutsideTemp` since 0.8.2. A unit without an outside temperature
-  answers -100.0 for both. The definitions 4.10.1 say so for `OutsideTemp` only; the bridge adds the other.
+  answers -100.0 for both. The definitions say so from 4.11.0; with older ones the bridge adds it.
 - **A room unit that has no outside temperature when the bridge starts** is held back too. Until now the bridge held back only a
   unit that had answered an outside temperature since its own start: on its first pass it published what the unit answers without one, -100.0 outside and
   0 or 45 °C for the setpoints (`HeatDemandTemp`, `SupplyHCSetTemp`, `RoomSetpointTemp`). It now takes from the state the broker
@@ -20,6 +25,16 @@ it is not known. The definitions stay 4.10.1.
 - `HeatDemandTemp` is not made `null` for 0: without an outside temperature the same unit answers 45 at one time and 0 at another, so nothing
   shows that 0 is a replacement value. A unit that goes on without an outside temperature is shown with it after three minutes, as before.
 - Without a state kept by the broker (first start, a broker that keeps nothing), the first answers are published as before.
+- **Solar controller WCM-SOL** (software 42.41): a circuit of its own, `wcmsol`, with the status the boiler sends to it. The definitions
+  before 4.11.0 took it for a system manager, with settings that are not its own. The bridge now also shows a device that is only
+  heard and never read; it would have stayed in `circuits_waiting`. Run on a simulated bus only.
+- **Gas boilers WTC-GB** (`bc1`, `bc2`): `OutsideSensorConfigured` (P10), read only.
+- **Gas boiler WTC-A 03.15** (`ga315`): `Counters`, the burner hours and starts since a reset (I41, I40).
+- **Gas boiler WTC-A 02.16** (`ga216`): ten more readings, from the definitions: flue gas temperature, ionisation, fan and pump signals and others.
+- **Oil boiler WTC-OB**: the labels of `ParameterA17` to `ParameterA43` say what they are. The values do not change.
+- With the option `experimental_reads` only: `AutomatEventCounters` of a WTC-A 12.00 or 02.16 is now `Counters` too, its `burnerhourstoday` `burnerhours` and its
+  `ignitionstoday` `burnerstarts`: they count since a reset, not over a day.
+- No option changes and no write is added.
 
 ## 0.8.2 (2026-12-30)
 

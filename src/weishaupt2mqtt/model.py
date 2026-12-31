@@ -331,7 +331,7 @@ class Model:
                       for key, m in data["messages"].items() if is_hypothesis(m)}
         messages = {key: _message(key, m, write_levels) for key, m in data["messages"].items()
                     if experimental or key not in hypotheses}
-        # The definitions (4.10.1) mark -100.0 as no value on `OutsideTemp` of the room units, not yet on the weighted one:
+        # The definitions 4.10.1 mark -100.0 as no value on `OutsideTemp` of the room units, on the weighted one only from 4.11.0:
         # the units answer it for both at once (six times on the test installation, 2026-12-20 to 28).
         for key, message in messages.items():
             if message.name == "OutsideWeightedTemp" and devices[message.device].type == "room":
