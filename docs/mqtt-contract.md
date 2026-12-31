@@ -1380,6 +1380,7 @@ Corrected in 2027.1.0.
 - **`OutsideWeightedTemp` of the room units** is published as -100.0, not `null`, when the unit has no value.
 - **A room unit that has no outside temperature when the bridge starts** is not held back: its first answers are published, -100.0 (`null` for
   `OutsideTemp` in 0.8.2) outside and 0 or 45 °C for its setpoints, until the next pass.
+- **`check` of `weishaupt/bridge/config/set`** is not known, and `weishaupt/bridge/info` has no `field_checks`.
 - **A device the definitions only hear and never read** (`wcmsol`, definitions 4.11.0) stays in `circuits_waiting`, and nothing is published for it.
 
 ### Where 0.8.1 and before differ from this contract
