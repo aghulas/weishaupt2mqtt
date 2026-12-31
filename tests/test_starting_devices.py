@@ -170,6 +170,54 @@ class StartingDevices(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.engine.states["fs1"]["SupplyHCSetTemp"], 45)
 
 
+class StartingTogether(unittest.IsolatedAsyncioTestCase):
+    """The bridge starts while a room unit does (2026-12-27 and 28, fs2, three times): the unit answers -100.0 outside and
+    setpoints of 0 from the first pass on, and the bridge has not read it before. The state the broker kept tells it."""
+
+    BAD = {"SupplyHCSetTemp": "0.0", "HeatDemandTemp": "0.0", "OutsideTemp": "-100.0", "OutsideWeightedTemp": "-100.0",
+           "OutsideMixedTemp": "0.0"}
+    GOOD = {"SupplyHCSetTemp": "12.4", "HeatDemandTemp": "14.4", "OutsideTemp": "9.0", "OutsideWeightedTemp": "9.1",
+            "OutsideMixedTemp": "9.0"}
+
+    async def _started(self, retained: dict[str, Any] | None) -> None:
+        self.bus = FakeEbusdClient()
+        self.engine = WeishauptEngine(Config(), client=self.bus)  # type: ignore[arg-type]
+        self.now = 1000.0
+        self.engine._monotonic = lambda: self.now
+        await self.engine.start()
+        bridge = MqttBridge(self.engine.config, self.engine, FakePublisher())
+        await bridge.publish_startup()
+        if retained is not None:  # handed over by the broker on subscription, before the first pass
+            await bridge.handle_message("weishaupt/fs1/state", json.dumps(retained), retained=True)
+
+    async def _pass(self, values: dict[str, str]) -> dict[str, Any]:
+        self.now += 60
+        self.bus.values.update({("fs1", name): (value,) for name, value in values.items()})
+        await self.engine.poll_messages(("cyclic",))
+        return {name: self.engine.states["fs1"].get(name, "not published") for name in values}
+
+    async def test_nothing_of_the_first_pass_is_published(self) -> None:
+        await self._started({"OutsideTemp": 9.0, "HeatDemandTemp": 14.4})
+        nothing = dict.fromkeys(self.BAD, "not published")
+        self.assertEqual(await self._pass(self.BAD), nothing)
+        self.assertEqual(await self._pass(self.GOOD), nothing)
+        self.assertEqual(await self._pass(self.GOOD), {name: float(value) for name, value in self.GOOD.items()})
+
+    async def test_a_loss_that_lasts_is_shown_without_the_replacement_value(self) -> None:
+        await self._started({"OutsideTemp": 9.0})
+        for _ in range(3):
+            await self._pass(self.BAD)
+        shown = await self._pass(self.BAD)
+        self.assertIsNone(shown["OutsideWeightedTemp"])
+        self.assertEqual((shown["HeatDemandTemp"], shown["SupplyHCSetTemp"]), (0, 0))  # numbers, not replacement values
+
+    async def test_a_unit_without_a_known_sensor_is_shown_at_once(self) -> None:
+        for retained in (None, {}, {"OutsideTemp": None}, {"OutsideTemp": -100}):
+            with self.subTest(retained=retained):
+                await self._started(retained)
+                self.assertEqual((await self._pass(self.BAD))["HeatDemandTemp"], 0)
+
+
 class Hearing(SimulatedEbusd):
     """A bus on which the broadcast of the second heating module is heard `after` seconds after the start of ebusd."""
 

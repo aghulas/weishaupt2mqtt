@@ -4,6 +4,22 @@ Release history of the bridge `weishaupt2mqtt`. The text of a version is also th
 release. What a published version does differently from the contract is kept in
 [docs/mqtt-contract.md](docs/mqtt-contract.md), "Where earlier versions differ from this contract".
 
+## Not released
+
+Two cases in which a room unit that starts had its first answers published as measurements. The definitions stay 4.10.1.
+
+**What you may have to do**: nothing, unless a script of yours compares `OutsideWeightedTemp` with -100: it gets `null` now.
+
+- `OutsideWeightedTemp` of the room units: `null` for -100.0, as `OutsideTemp` since 0.8.2. A unit without an outside temperature
+  answers -100.0 for both. The definitions 4.10.1 say so for `OutsideTemp` only; the bridge adds the other.
+- **A room unit that starts together with the bridge** is held back too. Until now the bridge held back only a unit that had answered an
+  outside temperature since its own start: on its first pass it published what the unit answers without one, -100.0 outside and
+  0 or 45 °C for the setpoints (`HeatDemandTemp`, `SupplyHCSetTemp`, `RoomSetpointTemp`). It now takes from the state the broker
+  kept that the unit has an outside temperature. Its live values are missing from `<circuit>/state` meanwhile, for about three minutes at most.
+- `HeatDemandTemp` is not made `null` for 0: the same unit answers 45 or 0 while it starts, so 0 is a number it worked out,
+  not a replacement value. A unit that goes on without an outside temperature is shown with it after three minutes, as before.
+- Without a state kept by the broker (first start, a broker that keeps nothing), the first answers are published as before.
+
 ## 0.8.2 (2026-12-30)
 
 A missing sensor is published as `null`, no longer as a temperature, in four more readings, with the definitions 4.10.1 (4.10.0 before).

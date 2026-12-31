@@ -498,15 +498,19 @@ class MqttBridge:
         await self.pub.publish(self.topic(f"{circuit}/state"), json.dumps(state, ensure_ascii=False), retain=True, qos=0)
 
     async def _retained_state(self, circuit: str, raw_payload: str | bytes) -> None:
-        # Never answered: a state is not a command. Only a state this connection has not published is looked at.
-        if circuit == "bridge" or circuit in self._stated:
+        # Never answered: a state is not a command. Only a state this connection has not published is cleaned.
+        if circuit == "bridge":
             return
         text = raw_payload.decode("utf-8", errors="replace") if isinstance(raw_payload, bytes) else raw_payload
         try:
             state = json.loads(text) if text else None
         except ValueError:
             return
-        if isinstance(state, dict):
+        if not isinstance(state, dict):
+            return
+        # also when a broadcast value was published just before: the state kept from the earlier run comes all the same
+        self.engine.take_retained_state(circuit, state)
+        if circuit not in self._stated:
             self._retained[circuit] = state
             await self.clean_retained(circuit)
 
