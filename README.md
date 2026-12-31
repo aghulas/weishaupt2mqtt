@@ -10,7 +10,7 @@ One container holds everything:
 - **ebusd** (the build [aghulas/ebusd v26.1-weishaupt.2](https://github.com/aghulas/ebusd/releases/tag/v26.1-weishaupt.2)),
   bound to the loopback interface of the container: no ebusd port is published, ebusd's own MQTT
   is off;
-- the **Weishaupt definitions** [weishaupt-4.10.1](https://github.com/aghulas/ebusd-configuration/releases/tag/weishaupt-4.10.1)
+- the **Weishaupt definitions** [weishaupt-4.11.0](https://github.com/aghulas/ebusd-configuration/releases/tag/weishaupt-4.11.0)
   and their metadata (labels, ranges, write conditions);
 - the **bridge** itself (Python), with the write guards.
 

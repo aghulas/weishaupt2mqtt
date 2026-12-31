@@ -383,7 +383,7 @@ class WeishauptEngine:
         listed = discovery.listed_circuits(self.model, self.info)
         for circuit in listed:
             if circuit not in self.present_circuits and (
-                circuit == "broadcast" or await discovery.circuit_readable(self.client, circuit)
+                circuit == "broadcast" or await discovery.circuit_readable(self.client, circuit, self.model)
             ):
                 self.present_circuits.append(circuit)
                 self._new_circuits.append(circuit)
@@ -856,7 +856,7 @@ class WeishauptEngine:
         left = {key.split("/", 1)[0] for key in self.unread | self._unreported}
         try:
             return [circuit for circuit in self._of_present(sorted(left))
-                    if circuit == "broadcast" or await discovery.circuit_readable(self.client, circuit)]
+                    if circuit == "broadcast" or await discovery.circuit_readable(self.client, circuit, self.model)]
         except EbusdConnectionError as err:
             _LOGGER.warning("ebusd does not answer: %s", err)
             self.ebusd_reachable = False
@@ -883,7 +883,7 @@ class WeishauptEngine:
                 return await self.client.read(circuit, name, max_age=max_age)
             except EbusdNotFound as err:
                 if (full and circuit != "broadcast" and circuit in self.present_circuits
-                        and not await discovery.circuit_readable(self.client, circuit)):
+                        and not await discovery.circuit_readable(self.client, circuit, self.model)):
                     raise EbusdNotLoaded(str(err)) from err
                 raise
         except EbusdConnectionError:

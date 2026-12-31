@@ -642,8 +642,8 @@ are aggregated under `/program/<program_id>`, and raw fault slots, which are agg
 - `null` for a number the metadata marks as no value, on any field that carries the key:
   - `absent`: the value equals it, the number a device sends when the sensor is not fitted
     (-40.0 on the boilers, -100.0 on the system manager and the heating modules, and with the definitions 4.10.1 on
-    the room units: `RoomTemp`, `OutsideTemp`). After 0.8.2 also `OutsideWeightedTemp` of the room units, which the
-    metadata does not mark yet: the bridge does;
+    the room units: `RoomTemp`, `OutsideTemp`). From 2027.1.0 also `OutsideWeightedTemp` of the room units, which the
+    metadata marks from the definitions 4.11.0: with older ones the bridge does;
   - `absent_below` (definitions 3.0.2 and later): the value is strictly below it, a number the
     device sends for none that varies from telegram to telegram. A value equal to the threshold
     is a reading. First case: `roomtemp` of `HcMode` (`em1`–`em3`), -50.0: a room unit that
@@ -661,7 +661,7 @@ are aggregated under `/program/<program_id>`, and raw fault slots, which are agg
 - From 0.6.4, values a device sends while it starts are held back, the last good ones staying, until the first
   reading after three minutes: a status without operating phase, and the live values of a room unit that had an
   outside temperature and answers none, or whose read of it fails, until it has answered one in two passes in a row.
-  After 0.8.2 a unit counts as having had one also when the retained `<circuit>/state` of an earlier run holds one: its live
+  From 2027.1.0 a unit counts as having had one also when the retained `<circuit>/state` of an earlier run holds one: its live
   values are then missing after a start of the bridge until they are taken. 0 for a setpoint is a number, never `null`.
   A `refresh` of them meanwhile is answered `read_failed`.
 - Includes `"_updated"` (ISO-8601 timestamp of the last update).
@@ -931,7 +931,8 @@ P34, `gastype` P11, `pumploadmax` % P43), `ga12/InstallerParameters3` (`loadmin`
 - **`HolidayStartDay`, `HolidayStartMonth`, `HolidayEndDay`, `HolidayEndMonth`** are `0` when the date is not set (`off` of
   the field in the metadata). `0` is never written: a command is refused `out_of_range`.
 - **The WTC-A with software 02.16** has its own circuit, `ga216` at 08 (device `gas-boiler-a-early`, type
-  `gas_boiler_a_early`): `ga216/state` with `UserSettings`, read only. Its status broadcast stays `broadcast/KaStatus`. It
+  `gas_boiler_a_early`): `ga216/state` with `UserSettings`, and from the definitions 4.11.0 ten readings of the automat (`AutomatFlueGasTemp`,
+  `AutomatIonisation`, `AutomatFanSpeed`…), read only. Its status broadcast stays `broadcast/KaStatus`. It
   has no regulation in the descriptor, and no `ga216/faults`.
 - **More of the WTC-A is public**, read only: `UserSettings` of `ga12` and `ga315`; `AutomatFanSpeed`, `AutomatPumpSignal`
   and `AutomatPumpSignalRange` of `ga315` to `ga315_5`; `AutomatLoad` of `ga315_2` to `ga315_5`. On `ga315` itself the load is
@@ -1365,11 +1366,12 @@ What each version did otherwise, with the version that corrected it. The text ab
 
 ### Where 0.8.2 and before differ from this contract
 
-Corrected after 0.8.2, not released yet.
+Corrected in 2027.1.0.
 
 - **`OutsideWeightedTemp` of the room units** is published as -100.0, not `null`, when the unit has no value.
 - **A room unit that has no outside temperature when the bridge starts** is not held back: its first answers are published, -100.0 (`null` for
   `OutsideTemp` in 0.8.2) outside and 0 or 45 °C for its setpoints, until the next pass.
+- **A device the definitions only hear and never read** (`wcmsol`, definitions 4.11.0) stays in `circuits_waiting`, and nothing is published for it.
 
 ### Where 0.8.1 and before differ from this contract
 
