@@ -767,6 +767,11 @@ integration, or `{"report": true}` on `weishaupt/bridge/config/set`) has a secti
 hypothesis read on your devices, and what to compare on the panel. Its `issue_url` opens a new issue with those
 lines filled in: replace each `?` by what the panel shows, and attach the report. Nothing is sent by the bridge.
 
+To compare a single value with the display, publish its name on the same topic, for example
+`{"check": ["ka/OutsideTemp"]}` (up to 10 names): the bridge reads it twice at once, five seconds apart, and answers on
+`weishaupt/bridge/result` with the value and its bytes. Only a message the bridge reads itself can be named, and a hypothesis only with
+the experimental reads on. The page *Checks* of the integration does this for you.
+
 On <https://github.com/aghulas/weishaupt-ebus/issues>, with the bridge version, the payload of
 `weishaupt/bridge/info`, the lines of the log around the problem, what you published and the
 result you got. Replace the adapter's and the broker's addresses.

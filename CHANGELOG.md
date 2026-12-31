@@ -16,6 +16,9 @@ controller WCM-SOL and wrote a setting under `ka`: check it at the controller, t
 From this version on the number is the year, the month and a counter, as Home Assistant's; it follows 0.8.2. It no longer says whether
 something breaks: what you have to do stands here first.
 
+- **`check` of `weishaupt/bridge/config/set`** (new): up to 10 messages of the metadata read twice at once, with their bytes, answered on
+  `weishaupt/bridge/result`, to compare a value with the display. Reads only; names, never bytes. One at a time, not beside an
+  installation report or a write to a boiler. `field_checks: true` in `weishaupt/bridge/info` says that the bridge knows it.
 - `OutsideWeightedTemp` of the room units: `null` for -100.0, as `OutsideTemp` since 0.8.2. A unit without an outside temperature
   answers -100.0 for both. The definitions say so from 4.11.0; with older ones the bridge adds it.
 - **A room unit that has no outside temperature when the bridge starts** is held back too. Until now the bridge held back only a

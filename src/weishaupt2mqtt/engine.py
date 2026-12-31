@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from . import __version__, clock, comparison, descriptor, discovery, faults, hypotheses, report_core
+from . import __version__, check_core, clock, comparison, descriptor, discovery, faults, hypotheses, report_core
 from .config import Config
 from .decoding import (
     decode_message,
@@ -84,6 +84,7 @@ CLOCK_KEY = "broadcast/Datetime"
 CLOCK_REGISTER = "fe:0700"  # key of the clock broadcast in the write guard
 CLOCK_QUIET = 1.0  # seconds before second 00 during which the reading loop sends nothing to ebusd
 REPORT_GAP = report_core.DEFAULT_GAP  # seconds between two requests of the installation report
+CHECK_PAUSE = check_core.PAUSE  # seconds between the two reads of a field check
 # Seconds for which the values of a device that is starting are held back (`WeishauptEngine._starting`)
 SETTLE = 180.0
 # Seconds without a passive message after which it is named silent (`_silent`). The devices send them every 10 to 30 s
@@ -109,6 +110,19 @@ _ANSWERS = (EbusdNoData, EbusdNotFound, EbusdOtherFields, EbusdInvalidArgument, 
 # requests in a row of the installation report without an answer of ebusd, or without a signal, after which it is given up
 REPORT_LOSSES_AT_MOST = 5
 STALL_AFTER = 300.0  # seconds without any reading activity after which the reading loop counts as stalled
+
+
+def _paced() -> Callable[[], Awaitable[None]]:
+    """Waits, before each request, until REPORT_GAP seconds after the one before."""
+    last = [0.0]
+
+    async def slot() -> None:
+        wait = last[0] + REPORT_GAP - time.monotonic()
+        if wait > 0:
+            await asyncio.sleep(wait)
+        last[0] = time.monotonic()
+
+    return slot
 
 
 class _ReportEbusd:
@@ -638,6 +652,8 @@ class WeishauptEngine:
                 "hypotheses": len(self._hypotheses_here()),
                 "listed": len(self.hypotheses_listed),
             },
+            # `check` of `bridge/config/set` is known: a few messages read at once, with their bytes
+            "field_checks": True,
             # installer settings whose write line ebusd hides (not granted the level install): read only here
             "install_level_missing": bool(self.install_hidden),
             "writes": {
@@ -1863,35 +1879,63 @@ class WeishauptEngine:
         async with self._report_lock:
             return await self._installation_report()
 
+    def _report_slaves(self) -> list[report_core.Slave]:
+        return [report_core.Slave(a.address, a.manufacturer, a.ident, a.software, a.hardware,
+                                  tuple(report_core.circuit_of(f) for f in a.files))
+                for a in (self.info.addresses.values() if self.info else ()) if a.role == "slave" and not a.own]
+
+    def _report_versions(self) -> dict[str, Any]:
+        return {"bridge": __version__, "addon": self.config.addon_version, "definitions": self.model.version,
+                "definitions_set": self.config.definitions_set, "ebusd": self.info.version if self.info else None}
+
     async def _installation_report(self) -> dict[str, Any]:
         self.info = await self.client.info()
-        slaves = [report_core.Slave(a.address, a.manufacturer, a.ident, a.software, a.hardware,
-                                    tuple(report_core.circuit_of(f) for f in a.files))
-                  for a in self.info.addresses.values() if a.role == "slave" and not a.own]
+        slaves = self._report_slaves()
         ebusd = _ReportEbusd(self)
         definitions = report_core.parse_read_definitions(await ebusd.command("find -f"))
-        last = [0.0]
-
-        async def slot() -> None:
-            wait = last[0] + REPORT_GAP - time.monotonic()
-            if wait > 0:
-                await asyncio.sleep(wait)
-            last[0] = time.monotonic()
-
+        slot = _paced()
         report = await report_core.collect(ebusd, slaves, definitions, slot)
         # the hypotheses of the definitions (4.0.0 and later): with the experimental reads, each of a device on this
         # bus read once after the list, for the owner to compare with the panel and send back; off, only how many
         if self.model.hypotheses:
             if self.model.experimental:
-                versions = {"bridge": __version__, "addon": self.config.addon_version,
-                            "definitions": self.model.version, "definitions_set": self.config.definitions_set,
-                            "ebusd": self.info.version if self.info else None}
                 report["hypotheses"] = await hypotheses.collect(
-                    ebusd, self.model.hypotheses.values(), slaves, definitions, slot, versions)
+                    ebusd, self.model.hypotheses.values(), slaves, definitions, slot, self._report_versions())
             else:
                 report["hypotheses"] = hypotheses.off(self.model.hypotheses.values(),
                                                       {c for s in slaves for c in s.circuits})
         return report
+
+    def check_keys(self, items: Any) -> list[str]:
+        """The messages of a field check (`check` of `bridge/config/set`): names of the loaded metadata, never bytes.
+        ValueError for anything else, and for a message whose fields ebusd has otherwise."""
+        if not isinstance(items, list) or not 1 <= len(items) <= check_core.MAX_MESSAGES:
+            raise ValueError(f"check must be a list of 1 to {check_core.MAX_MESSAGES} \"<circuit>/<message>\"")
+        keys = []
+        for item in items:
+            key = self.model.current_key(item) if isinstance(item, str) else None
+            message = self.model.messages.get(key) if key else None
+            hypothesis = self.model.hypotheses.get(item) if isinstance(item, str) else None
+            if hypothesis is not None and not self.model.experimental:
+                raise ValueError(f"{item}: a hypothesis, read with the experimental reads only")
+            if hypothesis is None and (message is None or message.passive or message.key in self.mismatched):
+                raise ValueError(f"{_echo(item)}: not a message read on request here")
+            keys.append(message.key if message is not None else item)
+        return keys
+
+    async def field_check(self, keys: list[str]) -> dict[str, Any]:
+        """Read the messages of a field check now, twice, with their bytes (check_core.py), at the pace of the
+        installation report and like it in place of the reading loop."""
+        async with self._report_lock:
+            self.info = await self.client.info()
+            ebusd = _ReportEbusd(self)
+            definitions = report_core.parse_read_definitions(await ebusd.command("find -f"))
+
+            async def pause() -> None:
+                await asyncio.sleep(CHECK_PAUSE)
+
+            entries = await check_core.collect(ebusd, keys, self._report_slaves(), definitions, _paced(), pause)
+        return {"entries": entries, "versions": self._report_versions()}
 
     async def _refresh_messages(self, targets: list[Any]) -> tuple[list[str], list[dict[str, Any]]]:
         """Read each `<circuit>/<message>` in `targets` directly from the bus and update `self.states`. A slot of a weekly

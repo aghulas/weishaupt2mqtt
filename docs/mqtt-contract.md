@@ -33,7 +33,7 @@ supervision tools — operates the heating installation exclusively through this
 | `weishaupt/bridge/metadata` | pub | yes | Schema-1 metadata for the scanned devices (ranges, units, menus, risk classes); from 0.5.1 the index of its parts |
 | `weishaupt/bridge/metadata/<circuit>/<n>` | pub | yes | From 0.5.1: part `n` of the full messages of one circuit (see below) |
 | `weishaupt/bridge/descriptor` | pub | yes | Regulation descriptor: the control loops of every device on the bus, with where each value is read and written |
-| `weishaupt/bridge/config/set` | sub | no | Runtime bridge controls (`writes_enabled`, `sync_clock`, `refresh`) |
+| `weishaupt/bridge/config/set` | sub | no | Runtime bridge controls (`writes_enabled`, `sync_clock`, `refresh`, `report`, `check`) |
 | `weishaupt/bridge/result` | pub | no | Result of a `bridge/config/set` command |
 | `weishaupt/bridge/journal` | pub | no | Audit event for every write attempt (success, refused, failed) |
 | `weishaupt/<circuit>/state` | pub | yes | Latest decoded values of the circuit |
@@ -559,6 +559,15 @@ Accepted keys (one or more per payload, optional `correlation_id`):
   characters at most, shortened past that). Nothing is sent to GitHub: the owner opens the link,
   replaces each `?` by the panel's value and attaches the report. Nothing in the section names a
   site: no ebusd host, no name, no serial number.
+
+- `check` (a list of 1 to 10 `"<circuit>/<message>"`, alone with an optional `correlation_id`; known to a bridge whose
+  `bridge/info` has `field_checks` `true`): reads these messages now, twice, 5 s between the two rounds and 2 s between two requests,
+  in place of the reading loop, to compare a value with the display. Names of messages the bridge reads on request, never bytes; a
+  hypothesis only with the experimental reads on. `bridge/result` then carries `check`: `versions` (as in `hypotheses` above) and
+  `entries`, per message `key`, `address`, `device` (`manufacturer`, `ident`, `software`, `hardware`), `telegram`, `error` (it was not
+  sent) and `reads`, each with `at`, `decoded` (as ebusd gives it), `answer` = the slave's bytes, `error`. Refused with
+  `invalid_payload`, `report_running` (an installation report or another check is being read) or `boiler_write_running`; `check_failed`
+  when ebusd is lost meanwhile. The states are not published anew for it.
 
 Outcome is published on `weishaupt/bridge/result`: `status` (`ok`, `refused` or `error`),
 `changed` (the keys that were applied), for `refresh`, `not_refreshed` (above), and, for

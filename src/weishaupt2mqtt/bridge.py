@@ -574,6 +574,40 @@ class MqttBridge:
                                json.dumps({**base, "status": "refused", "reason": reason, "detail": detail}),
                                retain=False, qos=1)
 
+    async def _start_check(self, payload: dict[str, Any]) -> None:
+        """`{"check": ["<circuit>/<message>", ...]}`: a few messages read now, twice, answered on `bridge/result` with
+        `check`. Names of the metadata only. One at a time, and none beside an installation report or a write to a
+        boiler."""
+        base = {"timestamp": _now(), "correlation_id": payload.get("correlation_id"), "kind": "bridge_config"}
+        try:
+            if set(payload) - {"check", "correlation_id"}:
+                raise ValueError("check goes alone, with an optional correlation_id")
+            keys = self.engine.check_keys(payload["check"])
+        except ValueError as err:
+            reason, detail = "invalid_payload", str(err)
+        else:
+            if self._report_task is not None and not self._report_task.done():
+                reason, detail = "report_running", "an installation report or another check is being read"
+            elif self.engine.boiler_writes.running is not None:
+                reason, detail = "boiler_write_running", "a setting of a boiler is being written"
+            else:
+                self._report_task = asyncio.create_task(self._run_check(base, keys), name="field check")
+                return
+        await self.pub.publish(self.topic("bridge/result"),
+                               json.dumps({**base, "status": "refused", "reason": reason, "detail": detail}),
+                               retain=False, qos=1)
+
+    async def _run_check(self, base: dict[str, Any], keys: list[str]) -> None:
+        try:
+            result = {**base, "status": "ok", "changed": {}, "check": await self.engine.field_check(keys)}
+        except Exception as err:  # noqa: BLE001 - answered, never left without a result
+            _LOGGER.warning("Field check failed: %s: %s", type(err).__name__, err)
+            result = {**base, "status": "error", "reason": "check_failed", "detail": f"{type(err).__name__}: {err}"}
+        try:
+            await self.pub.publish(self.topic("bridge/result"), json.dumps(result, ensure_ascii=False), retain=False, qos=1)
+        except self.transport_errors:
+            _LOGGER.warning("Field check finished after MQTT disconnected; result not published")
+
     async def _run_report(self, base: dict[str, Any]) -> None:
         try:
             raw = await self.engine.installation_report()
@@ -594,6 +628,9 @@ class MqttBridge:
     async def _handle_bridge_config_cmd(self, payload: dict[str, Any]) -> None:
         if "report" in payload:
             await self._start_report(payload)
+            return
+        if "check" in payload:
+            await self._start_check(payload)
             return
         if "boiler_unblock" in payload:  # waits for a status of the boiler: the other commands do not
             task = asyncio.create_task(self._bridge_config(payload), name="boiler unblock")
