@@ -10,11 +10,12 @@ https://github.com/aghulas/weishaupt-ebus). A message is identified by `<circuit
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterable
 
 SCHEMA = 1
+NO_OUTSIDE = -100.0  # what a room unit answers for the outside temperature, and the weighted one, while it has none
 METADATA_FILE = Path(__file__).parent / "metadata.json"
 # Definitions releases this version of the integration accepts. The second number of a definitions version changes
 # when a message or a field is renamed, removed or retyped; the third only adds. 0.5.0 renamed a message of the
@@ -330,6 +331,12 @@ class Model:
                       for key, m in data["messages"].items() if is_hypothesis(m)}
         messages = {key: _message(key, m, write_levels) for key, m in data["messages"].items()
                     if experimental or key not in hypotheses}
+        # The definitions (4.10.1) mark -100.0 as no value on `OutsideTemp` of the room units, not yet on the weighted one:
+        # the units answer it for both at once (six times on the test installation, 2026-12-20 to 28).
+        for key, message in messages.items():
+            if message.name == "OutsideWeightedTemp" and devices[message.device].type == "room":
+                messages[key] = replace(message, fields=tuple(
+                    f if f.absent is not None else replace(f, absent=NO_OUTSIDE) for f in message.fields))
         groups = {
             f"{g['circuit']}/{g['id']}": Group(
                 f"{g['circuit']}/{g['id']}", g["family"], g["circuit"], g["device"],

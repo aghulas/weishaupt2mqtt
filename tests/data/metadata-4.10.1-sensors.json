@@ -4005,6 +4005,61 @@
     }
    ]
   },
+  "fs1/OutsideWeightedTemp": {
+   "circuit": "fs1",
+   "name": "OutsideWeightedTemp",
+   "address": "35",
+   "device": "room1",
+   "menu": "info",
+   "kind": "live",
+   "label": {
+    "en": "Weighted outside temperature",
+    "fr": "Température extérieure pondérée",
+    "de": "Gedämpfte Außentemperatur",
+    "nl": "Gedempte buitentemperatuur",
+    "pl": "Uśredniona temperatura zewnętrzna",
+    "it": "Temperatura esterna ponderata"
+   },
+   "description": {
+    "en": "outside temperature, weighted over time",
+    "fr": "température extérieure pondérée",
+    "de": "gedämpfte Außentemperatur",
+    "nl": "gedempte buitentemperatuur",
+    "pl": "temperatura zewnętrzna, uśredniona w czasie",
+    "it": "temperatura esterna, ponderata nel tempo"
+   },
+   "read": true,
+   "passive": false,
+   "poll": "cyclic",
+   "poll_basis": "default",
+   "evidence": [
+    "room-units-reads",
+    "vendor-codes"
+   ],
+   "vendor_codes": [
+    {
+     "code": "P331",
+     "scheme": "wcm-fs-2",
+     "source": "room unit and module manual 83277504, p. 36 and p. 52, installer menu System info"
+    }
+   ],
+   "fields": [
+    {
+     "name": "value",
+     "type": "SIN",
+     "divisor": 10,
+     "unit": "°C",
+     "description": {
+      "en": "temperature",
+      "fr": "température",
+      "de": "Temperatur",
+      "nl": "temperatuur",
+      "pl": "temperatura",
+      "it": "temperatura"
+     }
+    }
+   ]
+  },
   "fs1/OutsideMixedTemp": {
    "circuit": "fs1",
    "name": "OutsideMixedTemp",

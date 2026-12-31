@@ -1,5 +1,5 @@
 """What a device gives for a sensor that is not fitted, with the metadata of the definitions 4.10.1: `null`, never a
-temperature. The metadata is a part of the release (ten messages). No bus, no broker."""
+temperature. The metadata is a part of the release (eleven messages). No bus, no broker."""
 from __future__ import annotations
 
 import unittest
@@ -31,6 +31,12 @@ class NoSensor(unittest.TestCase):
             self.assertIsNone(self._value(key, none), key)
             self.assertEqual(self._value(key, "-12.5"), -12.5, key)
             self.assertEqual(self._value(key, "0.0"), 0, key)
+        # not marked by the definitions 4.10.1, and answered with the other one: the bridge marks it
+        self.assertIsNone(self._value("fs1/OutsideWeightedTemp", "-100.0"))
+        for text, shown in (("-12.5", -12.5), ("-99.9", -99.9), ("0.0", 0), ("8.3", 8.3)):
+            self.assertEqual(self._value("fs1/OutsideWeightedTemp", text), shown)
+        # a setpoint of 0 is a number: a unit that starts answers 0 or 45 for it, neither is a replacement value
+        self.assertEqual(self._value("fs1/HeatDemandTemp", "0.0"), 0)
         # not marked: nobody has seen what it reads without a sensor
         self.assertEqual(self._value("ob/OutsideTemp", "-40.0"), -40)
 

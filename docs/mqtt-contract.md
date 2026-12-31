@@ -642,7 +642,8 @@ are aggregated under `/program/<program_id>`, and raw fault slots, which are agg
 - `null` for a number the metadata marks as no value, on any field that carries the key:
   - `absent`: the value equals it, the number a device sends when the sensor is not fitted
     (-40.0 on the boilers, -100.0 on the system manager and the heating modules, and with the definitions 4.10.1 on
-    the room units: `RoomTemp`, `OutsideTemp`);
+    the room units: `RoomTemp`, `OutsideTemp`). After 0.8.2 also `OutsideWeightedTemp` of the room units, which the
+    metadata does not mark yet: the bridge does;
   - `absent_below` (definitions 3.0.2 and later): the value is strictly below it, a number the
     device sends for none that varies from telegram to telegram. A value equal to the threshold
     is a reading. First case: `roomtemp` of `HcMode` (`em1`–`em3`), -50.0: a room unit that
@@ -660,6 +661,8 @@ are aggregated under `/program/<program_id>`, and raw fault slots, which are agg
 - From 0.6.4, values a device sends while it starts are held back, the last good ones staying, until the first
   reading after three minutes: a status without operating phase, and the live values of a room unit that had an
   outside temperature and answers none, or whose read of it fails, until it has answered one in two passes in a row.
+  After 0.8.2 a unit counts as having had one also when the retained `<circuit>/state` of an earlier run holds one: its live
+  values are then missing after a start of the bridge until they are taken. 0 for a setpoint is a number, never `null`.
   A `refresh` of them meanwhile is answered `read_failed`.
 - Includes `"_updated"` (ISO-8601 timestamp of the last update).
 - From 0.6.9 `"_run"`: the `run` of `bridge/info` at the time of publication. Another one than in `bridge/info` now: the state
@@ -1359,6 +1362,14 @@ A payload that is not a JSON object gets a short result without `timestamp`, `ci
 ## Where earlier versions differ from this contract
 
 What each version did otherwise, with the version that corrected it. The text above is the interface of the present one.
+
+### Where 0.8.2 and before differ from this contract
+
+Corrected after 0.8.2, not released yet.
+
+- **`OutsideWeightedTemp` of the room units** is published as -100.0, not `null`, when the unit has no value.
+- **A room unit that starts together with the bridge** is not held back: its first answers are published, -100.0 (`null` for
+  `OutsideTemp` in 0.8.2) outside and 0 or 45 °C for its setpoints, until the next pass.
 
 ### Where 0.8.1 and before differ from this contract
 
