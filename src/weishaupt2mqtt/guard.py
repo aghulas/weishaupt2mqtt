@@ -40,6 +40,7 @@ REASONS = {
     "boiler_fault": "the boiler reports a fault",
     "boiler_dhw": "the boiler is heating hot water: try again afterwards",
     "boiler_status_unknown": "the state of the boiler is not known: {reason}",
+    "boiler_settings_moved": "the stored settings of the boiler changed while they were read: nothing is written to it",
     "boiler_check_byte": "the check byte of the stored settings of the boiler does not fit: nothing is written to it",
     "boiler_store_differs": "{setting}: the boiler shows another value than it stores: nothing is written",
     "value_changed": "{setting} is {current} now, not the value that was confirmed",

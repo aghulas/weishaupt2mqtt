@@ -4,6 +4,10 @@ What each version of the bridge changes for you, in a line or two. The versions 
 
 From 2027.1.0 on, the number is the year, the month and a count, as in Home Assistant, and the add-on has the same one. **Do this first** marks what needs you.
 
+## Not released
+
+- New, off by default: P32 (flow switching difference) of a boiler WTC-GB 210 to 300, software 11.04, under a system manager can be written. **Read "Settings of a boiler" in the README first.** Needs definitions that open it.
+
 ## 2027.1.0 (2026-12-31)
 
 - New: compare a value with the display of the device. The bridge reads a few values twice, when you ask, and gives their bytes. The integration 2027.1.0 has a page for it, *Checks*.

@@ -1270,6 +1270,10 @@ lock it with fault 51. Whether the boiler renews that byte after this write was 
 - **What can be written**: the messages with `boiler_write` in `bridge/metadata` (`min`, `max`, `step`, `unit` or `values`, and
   `below` / `above`, the settings that bound it further). Their `mqtt_level` stays `readonly`, so that a client that does
   not know this topic does not offer them. The key is there only when the option is on and ebusd is granted the level `boiler`.
+- **On a WTC-GB** (`bc1`, `bc2`, not released yet) the setting is written in the EEPROM together with the check byte of the block, in one telegram
+  (`50 01`, source `ff`). The bridge computes that byte from the block, so it reads the block a second time right before sending:
+  `boiler_settings_moved` when anything changed in between. It needs a system manager, which receives the status of these boilers
+  (`ka/Boiler<n>Status`); without one: `boiler_status_unknown`. The bounds set by other settings are computed from the block: `linked_bound`.
 - **`expected`** is the value the user saw when confirming. Another value in the boiler: `refused`, `value_changed`, with the value in
   `current`; the state of the circuit is published again with it.
 - Without `expected` or `"confirm": true`: `confirmation_required`, with `current` and the range. Nothing is sent.

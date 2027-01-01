@@ -1,0 +1,297 @@
+"""The guarded write of a setting of a WTC-GB 11.04 in its EEPROM (`boiler_writes`), on a simulated automat. The telegram,
+the answers to the reads and the block are those of a real one (records `bc-p32-memory-write-2027-01-01` and
+`bc-parameter-block-check-byte` of the definitions); what the faults do is assumed."""
+from __future__ import annotations
+
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+from weishaupt2mqtt.boiler_writes import BLOCKS, BoilerWrites, boiler_specs, check_byte
+from weishaupt2mqtt.ebusd import (
+    MEMORY_SETTINGS, CommandRefused, Definition, EbusdClient, EbusdError, EbusdLate, FieldDefinition, check_memory_write,
+)
+from weishaupt2mqtt.guard import WriteGuard
+from weishaupt2mqtt.model import Model
+
+METADATA = Path(__file__).resolve().parent / "data" / "metadata-wtc-gb-trial.json"
+FIRST, P32, CHECK = 0x1B, 0x1D, 0x51
+STORED = bytes.fromhex("500844000c0a023c00285c25" "19e078780121171764323264" "62251428" "19013c1e500a1717"
+                       "64640309080d21a14122a719" "c20215450c4bc8")
+IDLE, BURNING, CHARGING = "01000700000000000000", "01060f30320000000000", "01000780000000000000"
+REQUESTS = {"InstallerParameters1": ("dfb21b", 0x1B, 12), "InstallerParameters2": ("e3b227", 0x27, 12),
+            "InstallerParameters3": ("f7b233", 0x33, 12), "InstallerParameters4": ("fbb23f", 0x3F, 12),
+            "InstallerParameters5": ("ab624b02440237", 0x4B, 7)}
+P32_TO_5 = "13500107" "8f021d4502513f"  # taken by a real boiler
+WRITE = {"setting": "SupplySwitchDiff", "value": 5, "expected": 4, "confirm": True}
+
+
+def lines(circuit: str = "bc2", **changes: Any) -> dict[str, list[Definition]]:
+    fields = tuple(FieldDefinition(n, "m", t, "", "") for n, t in
+                   (("storedbyte", "UCH"), ("checkaddress", "HEX:2"), ("checkbyte", "UCH")))
+    spec = {"zz": "13" if circuit == "bc2" else "03", "pbsb": "5001", "id": "00021d", **changes}
+    return {circuit: [Definition("w", circuit, "SupplySwitchDiff", "", fields, **spec)]}
+
+
+class Automat:
+    """The part of the ebusd client the sequence uses, over a model of the boiler. `fault` names what goes wrong."""
+
+    def __init__(self, fault: str = "") -> None:
+        self.fault, self.now, self.sent = fault, 1000.0, []
+        self.store = bytearray(STORED)
+        self.status = IDLE
+        self.later: list[tuple[float, Any]] = []
+        self.reads = 0
+        self.invalid = 0  # answers to come that hold no data
+        self.unread = False
+        self.mute = ""
+        self.at_read: dict[int, Any] = {}  # what happens at the read of this number
+
+    async def sleep(self, seconds: float) -> None:
+        self.now += seconds
+        for due, action in [x for x in self.later if x[0] <= self.now]:
+            action()
+        self.later = [x for x in self.later if x[0] > self.now]
+        await asyncio.sleep(0)
+
+    def set(self, address: int, value: int, seal: bool = True) -> None:
+        self.store[address - FIRST] = value
+        if seal:
+            self.store[CHECK - FIRST] = check_byte(bytes(self.store[:CHECK - FIRST]))
+
+    async def read_from_bus(self, circuit: str, name: str) -> tuple[str, ...]:
+        if self.unread:
+            raise EbusdError("read timeout")
+        return ("0",)
+
+    async def last_bytes(self, circuit: str, name: str) -> tuple[str, bytes]:
+        self.reads += 1
+        if action := self.at_read.pop(self.reads, None):
+            action()
+        request, first, size = REQUESTS[name]
+        extra = b"\x01\x02" if name == "InstallerParameters5" else b""
+        head = 0
+        if self.invalid:
+            self.invalid -= 1
+            head = size + len(extra)
+        address = {"bc1": "08", "bc2": "18"}[circuit]
+        data = bytes((head,)) + bytes(self.store[first - FIRST:first - FIRST + size]) + extra
+        return f"31{address}5000{len(request) // 2:02x}{request}", bytes((len(data),)) + data
+
+    async def last_status(self, circuit: str, name: str = "Status") -> tuple[str, str]:
+        assert (circuit, name) in (("ka", "Boiler2Status"), ("ka", "Boiler1Status"))
+        source = {"Boiler1Status": "03", "Boiler2Status": "13"}[name]
+        when = self.mute or f"turn {int(self.now // 15)}"
+        return when, f"{source}10500a{len(self.status) // 2:02x}{self.status}"
+
+    async def write_memory(self, circuit: str, telegram: str, status: tuple[str, str], ready: Any) -> str:
+        check_memory_write(f"write -s ff -c {circuit} -h {telegram}")
+        ready(*await self.last_status(*status))
+        self.sent.append(telegram)
+        groups = bytes.fromhex(telegram)[5:]
+        fault = self.fault
+        if fault == "not sent":
+            raise EbusdLate("not sent")
+        if fault in ("nak", "silent"):
+            raise EbusdError("write failed")
+        if fault == "falls silent":
+            self.mute = (await self.last_status(*status))[0]
+        if fault == "locks":
+            self.later.append((self.now + 30, lambda: setattr(self, "status", "01338000000000000000")))
+        if fault != "ignored":  # acknowledged, refused by 50 02, which nobody here hears
+            for area, address, value in (groups[:3], groups[3:]):
+                assert area == 2
+                if not (fault == "value alone" and address == CHECK or fault == "check alone" and address != CHECK):
+                    self.set(address, value, seal=False)
+        if fault == "other byte":
+            self.store[0x30 - FIRST] ^= 1
+        if fault == "reverts":
+            self.later.append((self.now + 60, lambda: self.set(P32, 0x44)))
+        if fault == "deaf":
+            self.unread = True
+        if fault == "lost ack":
+            raise EbusdError("write failed: ACK error")
+        return "done"
+
+
+class Case(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.file = Path(folder.name) / "boiler_write.json"
+
+    def writer(self, fault: str = "", circuit: str = "bc2", **options: Any) -> tuple[Automat, BoilerWrites]:
+        self.file.unlink(missing_ok=True)
+        automat, model = Automat(fault), Model.load(METADATA)
+        guard = WriteGuard(writes_enabled=options.get("writes", True), installer_writes_enabled=True)
+        host = SimpleNamespace(client=automat, model=model, guard=guard, states={circuit: {}}, own_address="31", info=None,
+                               present_circuits=options.get("circuits", ["ka", "bc1", "bc2"]))
+        writer = BoilerWrites(host, options.get("enabled", True), self.file, automat.sleep, lambda: automat.now)  # type: ignore[arg-type]
+        writer.specs = boiler_specs(model, lines(circuit))
+
+        async def publish(state: dict[str, Any]) -> None:
+            pass
+        writer.publish_state = publish
+        return automat, writer
+
+    async def refused(self, automat: Automat, writer: BoilerWrites, reason: str, circuit: str = "bc2", **changes: Any) -> dict[str, Any]:
+        result = await writer.write(circuit, {**WRITE, **changes})
+        self.assertEqual((result["status"], result.get("reason")), ("refused", reason))
+        self.assertEqual(automat.sent, [])
+        self.assertIsNone(writer.blocked)
+        return result
+
+
+class Sequence(Case):
+    def test_the_block_of_a_real_boiler(self) -> None:
+        self.assertEqual(len(STORED), 55)
+        self.assertEqual(check_byte(STORED[:-1]), STORED[-1])
+
+    async def test_written_with_the_bytes_a_real_boiler_took(self) -> None:
+        for fault in ("", "lost ack"):
+            automat, writer = self.writer(fault)
+            result = await writer.write("bc2", WRITE)
+            self.assertEqual((result["status"], result["before"], result["after"]), ("ok", 4, 5), result)
+            self.assertEqual(automat.sent, [P32_TO_5])
+            self.assertEqual(automat.store, STORED[:2] + b"\x45" + STORED[3:-1] + b"\x3f")  # the other half of 0x1d kept
+            self.assertIsNone(writer.blocked)
+
+    async def test_and_back(self) -> None:
+        automat, writer = self.writer()
+        automat.set(P32, 0x45)
+        self.assertEqual((await writer.write("bc2", {**WRITE, "value": 4, "expected": 5}))["status"], "ok")
+        self.assertEqual(automat.sent, ["13500107" "70021d440251c8"])
+        self.assertEqual(automat.store, STORED)
+
+    async def test_the_first_boiler(self) -> None:
+        automat, writer = self.writer(circuit="bc1")
+        self.assertEqual((await writer.write("bc1", WRITE))["status"], "ok")
+        self.assertEqual(automat.sent, ["03" + P32_TO_5[2:]])
+
+    async def test_not_taken(self) -> None:
+        for fault in ("nak", "silent", "ignored"):
+            automat, writer = self.writer(fault)
+            self.assertEqual((await writer.write("bc2", WRITE))["status"], "not_taken", fault)
+            self.assertEqual(len(automat.sent), 1)
+            self.assertIsNone(writer.blocked)
+
+    async def test_doubtful_blocks_and_is_never_repaired(self) -> None:
+        for fault, reason in {"value alone": "check_byte_wrong", "check alone": "check_byte_wrong", "other byte": None,
+                              "reverts": "value_wrong", "deaf": "not_read_back", "locks": "fault_after_write",
+                              "falls silent": "status_lost"}.items():
+            with self.subTest(fault):
+                automat, writer = self.writer(fault)
+                result = await writer.write("bc2", WRITE)
+                self.assertEqual(result["status"], "doubtful", result)
+                if reason:
+                    self.assertEqual(result["reason"], reason)
+                self.assertEqual((result["restore"]["setting"], result["restore"]["value"]), ("SupplySwitchDiff", 4))
+                self.assertEqual((await writer.write("bc2", WRITE))["reason"], "boiler_writes_blocked")
+                self.assertEqual(len(automat.sent), 1)
+                self.assertEqual(json.loads(self.file.read_text())["state"], "blocked")
+
+
+class Refusals(Case):
+    async def test_the_state_of_the_boiler(self) -> None:
+        for status, reason in ((BURNING, "boiler_busy"), (CHARGING, "boiler_dhw"), ("01338000000000000000", "boiler_fault")):
+            automat, writer = self.writer()
+            automat.status = status
+            await self.refused(automat, writer, reason)
+
+    async def test_the_burner_starts_while_the_block_is_read(self) -> None:
+        automat, writer = self.writer()
+        automat.at_read[7] = lambda: setattr(automat, "status", BURNING)
+        await self.refused(automat, writer, "boiler_busy")
+
+    async def test_a_setting_moves_between_the_two_reads(self) -> None:
+        """Somebody at the panel: the check byte computed from the first read would not hold any more."""
+        automat, writer = self.writer()
+        automat.at_read[6] = lambda: automat.set(0x1C, 0x0A)
+        await self.refused(automat, writer, "boiler_settings_moved")
+
+    async def test_a_block_that_does_not_add_up(self) -> None:
+        automat, writer = self.writer()
+        automat.set(0x30, 0x11, seal=False)
+        await self.refused(automat, writer, "boiler_check_byte")
+
+    async def test_the_expected_value(self) -> None:
+        automat, writer = self.writer()
+        await self.refused(automat, writer, "value_changed", expected=3)
+
+    async def test_answers_without_data(self) -> None:
+        automat, writer = self.writer()
+        automat.at_read[11] = lambda: setattr(automat, "invalid", 1)  # after the telegram: read again
+        self.assertEqual((await writer.write("bc2", WRITE))["status"], "ok")
+        automat, writer = self.writer()
+        automat.invalid = 1  # before it: nothing is sent
+        await self.refused(automat, writer, "read_failed")
+
+    async def test_the_range_and_the_other_flow_settings(self) -> None:
+        for value in (0, 8, 4.5):
+            automat, writer = self.writer()
+            result = await writer.write("bc2", {**WRITE, "value": value})
+            self.assertEqual((result["status"], automat.sent), ("refused", []))
+        automat, writer = self.writer()
+        automat.set(0x1C, 0x4C)  # P30 76, P31 80: 4 K at most
+        result = await self.refused(automat, writer, "linked_bound")
+        self.assertIn("4", json.dumps(result))
+        automat, writer = self.writer()  # P31 80: 5 K at most, for 85 °C
+        await self.refused(automat, writer, "linked_bound", value=6)
+
+    async def test_without_a_system_manager(self) -> None:
+        automat, writer = self.writer(circuits=["bc1", "bc2"])
+        await self.refused(automat, writer, "boiler_status_unknown")
+
+    async def test_closed(self) -> None:
+        for options in ({"enabled": False}, {"writes": False}):
+            automat, writer = self.writer(**options)
+            self.assertEqual((await writer.write("bc2", WRITE))["status"], "refused")
+            self.assertEqual(automat.sent, [])
+
+
+class Definitions(unittest.TestCase):
+    def test_only_the_expected_line(self) -> None:
+        model = Model.load(METADATA)
+        self.assertEqual(set(boiler_specs(model, lines() | lines("bc1"))), {"bc1/SupplySwitchDiff", "bc2/SupplySwitchDiff"})
+        for changes in ({"zz": "18"}, {"zz": "03"}, {"pbsb": "5004"}, {"id": "00021c"}, {"id": "00011d"}, {"id": "1d"}):
+            self.assertEqual(boiler_specs(model, lines(**changes)), {}, changes)
+
+    def test_what_the_metadata_may_not_open(self) -> None:
+        for stored in ({"address": 0x1D}, {"address": 0x1D, "shift": 4, "bits": 4}, {"address": 0x51}, {"address": 0x1E}):
+            model = Model.load(METADATA)
+            object.__setattr__(model.messages["bc2/SupplySwitchDiff"].write, "stored", stored)
+            self.assertEqual(boiler_specs(model, lines(id=f"0002{stored['address']:02x}")), {}, stored)
+
+    def test_the_bytes_that_may_be_written(self) -> None:
+        block = BLOCKS["bc2"]
+        self.assertTrue(all(block.first <= a <= block.last for a in MEMORY_SETTINGS))
+
+    def test_the_client_sends_nothing_else(self) -> None:
+        good = f"write -s ff -c bc2 -h {P32_TO_5}"
+        check_memory_write(good)
+        for bad in (good.replace("8f", "8e"), good.replace("-s ff ", ""), good.replace("bc2", "fs1"), good + "00",
+                    good.replace("021d", "011d"), good.replace("0251", "0252"), "write -s ff -c bc2 -h 135001047002" "1d44",
+                    good.replace("8f021d45", "00023045")):
+            with self.assertRaises(CommandRefused, msg=bad):
+                check_memory_write(bad)
+
+
+class Client(unittest.IsolatedAsyncioTestCase):
+    async def test_the_status_of_this_boiler_is_asked_for(self) -> None:
+        client, sent = EbusdClient("127.0.0.1", 1), []
+
+        async def exchange(text: str, ready: Any = None) -> str:
+            sent.append(text)
+            return "status" if text.startswith("find") else "done"
+        client._exchange = exchange  # type: ignore[method-assign]
+        client._status_of = lambda circuit, name, answer: ("then", answer)  # type: ignore[method-assign,assignment]
+        await client.write_memory("bc2", P32_TO_5, ("ka", "Boiler2Status"), lambda *_: None)
+        self.assertEqual(sent, ["find -e -p -d -h -vvv -c ka Boiler2Status", f"write -s ff -c bc2 -h {P32_TO_5}"])
+
+
+if __name__ == "__main__":
+    unittest.main()

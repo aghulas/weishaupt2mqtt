@@ -50,6 +50,15 @@ CLOCK_WRITE = re.compile(r"^write -c Broadcast -h fe070009[0-9a-f]{18}$")
 # The one write to a boiler automat: a display slot (50 04, slot and value), from ebusd's own address to a master address,
 # matched by ebusd to a write definition of the circuit. Sent only by `write_slot`, for the sequence of `boiler_writes`.
 SLOT_WRITE = re.compile(r"^write -c [a-z0-9_]+ -h [0-9a-f]{2}500402[0-9a-f]{4}$")
+# The write of a setting of a WTC-GB in its EEPROM (50 01): in one telegram the byte of the setting and the check byte of its
+# block, from the address of the vendor service tool to a master address. Sent only by `write_memory`, for the same sequence.
+MEMORY_WRITE = re.compile(r"^write -s ff -c bc[0-9]+ -h [0-9a-f]{2}500107([0-9a-f]{2})(02([0-9a-f]{2})[0-9a-f]{2}0251[0-9a-f]{2})$")
+# The bytes that may be written there, with the bits that are a setting: P31, P30, P32, P18, P20, P70, P44, P45, P49, P48, P41 and
+# P40, P51, P50, P46, P42, P43 (evidence of the definitions, `bc-installer-parameters` and `bc-packed-parameters`). Never
+# the gas and the flue gas, the power of the burner, the frost protection, the address, the supply of the bus, the
+# inputs and the outputs, nor anything outside the block. Which of them is open is for the definitions to say.
+MEMORY_SETTINGS = {0x1B: 0xFF, 0x1C: 0xFF, 0x1D: 0x0F, 0x22: 0xFF, 0x23: 0xFF, 0x24: 0xFF, 0x31: 0xFF, 0x32: 0xFF, 0x33: 0x1F,
+                   0x35: 0xFF, 0x38: 0xFF, 0x3B: 0xF0, 0x3C: 0xFF, 0x40: 0xFF, 0x41: 0xFF, 0x4B: 0xC0}
 _LAST_BYTES = re.compile(r"= ([0-9a-f]+)(?: / ([0-9a-f]*))?")
 
 
@@ -117,6 +126,13 @@ def check_slot_write(command: str) -> None:
     """Raise CommandRefused unless the command writes one display slot of a boiler automat."""
     if not SLOT_WRITE.match(command):
         raise CommandRefused(f"refused, not a write of a display slot: {command!r}")
+
+
+def check_memory_write(command: str) -> None:
+    """Raise CommandRefused unless the command writes one setting of a WTC-GB with the check byte of its block."""
+    match = MEMORY_WRITE.match(command)
+    if match is None or int(match[3], 16) not in MEMORY_SETTINGS or int(match[1], 16) != report_core.crc(bytes.fromhex(match[2])):
+        raise CommandRefused(f"refused, not a write of a boiler setting: {command!r}")
 
 
 def check_read_only(command: str) -> None:
@@ -330,9 +346,19 @@ class EbusdClient:
         telegram alone proves nothing."""
         text = f"write -c {circuit} -h {telegram}"
         check_slot_write(text)
+        return await self._write_boiler(text, circuit, "Status", ready)
+
+    async def write_memory(self, circuit: str, telegram: str, status: tuple[str, str], ready: Callable[[str, str], None]) -> str:
+        """Send the write of a setting of a WTC-GB in its EEPROM, as `write_slot` does. `status`: circuit and name of the
+        message that carries the status of this boiler."""
+        text = f"write -s ff -c {circuit} -h {telegram}"
+        check_memory_write(text)
+        return await self._write_boiler(text, *status, ready)
+
+    async def _write_boiler(self, text: str, circuit: str, name: str, ready: Callable[[str, str], None]) -> str:
         async with self._lock:
             try:
-                status = self._status_of(circuit, await self._exchange(self._status_command(circuit)))
+                status = self._status_of(circuit, name, await self._exchange(self._status_command(circuit, name)))
             except EbusdError as err:
                 raise EbusdLate(f"not sent, no status: {err}") from err
             return await self._exchange(text, lambda: ready(*status))
@@ -345,19 +371,19 @@ class EbusdClient:
             raise EbusdError(f"ebusd gave no bytes for {circuit}/{name}")
         return match[1], bytes.fromhex(match[2])
 
-    async def last_status(self, circuit: str) -> tuple[str, str]:
-        """When ebusd last received the `Status` broadcast of a circuit, and its bytes in hex, from its memory."""
-        return self._status_of(circuit, await self._command(self._status_command(circuit)))
+    async def last_status(self, circuit: str, name: str = "Status") -> tuple[str, str]:
+        """When ebusd last received the status of a boiler, and its bytes in hex, from its memory."""
+        return self._status_of(circuit, name, await self._command(self._status_command(circuit, name)))
 
     @staticmethod
-    def _status_command(circuit: str) -> str:
-        return f"find -e -p -d -h -vvv -c {circuit} Status"
+    def _status_command(circuit: str, name: str) -> str:
+        return f"find -e -p -d -h -vvv -c {circuit} {name}"
 
     @staticmethod
-    def _status_of(circuit: str, answer: str) -> tuple[str, str]:
-        heard, match = parse_last_heard(answer).get(f"{circuit}/Status"), _LAST_BYTES.search(answer)
+    def _status_of(circuit: str, name: str, answer: str) -> tuple[str, str]:
+        heard, match = parse_last_heard(answer).get(f"{circuit}/{name}"), _LAST_BYTES.search(answer)
         if heard is None or match is None:
-            raise EbusdError(f"ebusd holds no status of {circuit}")
+            raise EbusdError(f"ebusd holds no {circuit}/{name}")
         return heard, match[1]
 
     async def write_broadcast(self, telegram: str, in_time: Callable[[], bool]) -> str:

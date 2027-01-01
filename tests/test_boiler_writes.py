@@ -932,7 +932,7 @@ class Definitions(BoilerCase):
         def no(when: str, status: str) -> None:
             raise EbusdError(f"{when} {status}")
         client._exchange = exchange  # type: ignore[method-assign]
-        client._status_of = lambda circuit, answer: ("then", answer)  # type: ignore[method-assign,assignment]
+        client._status_of = lambda circuit, name, answer: ("then", answer)  # type: ignore[method-assign,assignment]
         self.assertEqual(await client.write_slot("ga315", "035004022a29", lambda *_: None), "done")
         with self.assertRaisesRegex(EbusdError, "then status"):
             await client.write_slot("ga315", "035004022a29", no)

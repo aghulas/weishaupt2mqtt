@@ -387,7 +387,14 @@ options `writes_enabled` and `installer_writes_enabled` are in force again.
 
 ### Settings of a boiler
 
-One setting: the minimum pump speed (P42) of a gas boiler WTC-A with software 03.15.
+Two settings, one for each of two boilers: the minimum pump speed (P42) of a WTC-A with software 03.15, and, with definitions that open
+it, the flow switching difference (P32) of a WTC-GB with software 11.04 under a system manager.
+
+**P32 of a WTC-GB** (`bc1`, `bc2`, setting `SupplySwitchDiff`, 1 to 7 K) is written in the memory of the boiler: the bridge reads all the
+stored settings twice, computes their check byte with the new value and sends both in one telegram. One boiler took such a telegram, from 4 to
+5 K and back, sent by a separate test program; this bridge wrote to a simulated boiler only. Whether the boiler then works with the new value was not
+seen. The bridge also refuses a value the other flow settings do not allow: P30 + P32 above P31, P31 + P32 above 85 °C. What follows holds for
+both, but for the check byte: the warning is about P42.
 
 > **Before you turn this on.** This write is not proven like the others. One owner of a WTC 25-A with software 03.15 reports writing P42
 > this way and reading it back; the raw answers were not given. Whether the boiler then renews the check byte of its stored
