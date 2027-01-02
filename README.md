@@ -89,7 +89,7 @@ candidate 4.0.0-rc.2 of the definitions, which runs instead only with the option
 | `base_topic` | `weishaupt` | First level of every topic. |
 | `writes_enabled` | `false` | Start value of the user-level write switch. See [Writing](#writing). |
 | `installer_writes_enabled` | `false` | Start value of the installer-level write switch. It only acts when `writes_enabled` is on too. |
-| `boiler_writes_enabled` | `false` | **One setting tried by this project on one real boiler, the other never: read [Settings of a boiler](#settings-of-a-boiler) first.** Allows the writes to a boiler automat, on top of the two switches above. Only this option turns them on. With `ebusd_external`, grant the level to that ebusd yourself (`--accesslevel=install;boiler`). |
+| `boiler_writes_enabled` | `false` | **One setting tried by this project on one real boiler, the others never: read [Settings of a boiler](#settings-of-a-boiler) first.** Allows the writes to a boiler automat, on top of the two switches above. Only this option turns them on. With `ebusd_external`, grant the level to that ebusd yourself (`--accesslevel=install;boiler`). |
 | `allow_stock_ebusd` | `false` | Only for `ebusd_external` with an official ebusd, which does not compute the write checksum: allow writes to the system manager, heating modules and room units with the placeholder checksum of the definitions. No effect with the bundled ebusd. |
 | `max_writes_per_hour` | `30` | Hourly write budget, 1 to 200. |
 | `clock_sync_enabled` | `false` | `true`: the bridge sets the date and time of the installation from its own clock every 30 minutes (first time 30 minutes after the start). It is a write: it also needs `writes_enabled`. See [Set the date and time](#set-the-date-and-time) before switching it on. |
@@ -387,14 +387,20 @@ options `writes_enabled` and `installer_writes_enabled` are in force again.
 
 ### Settings of a boiler
 
-Two settings, one for each of two boilers: the minimum pump speed (P42) of a WTC-A with software 03.15, and, with definitions that open
-it, the flow switching difference (P32) of a WTC-GB with software 11.04 under a system manager.
+The minimum pump speed (P42) of a WTC-A with software 03.15, and, with definitions that open them, seventeen settings of a WTC-GB with
+software 11.04 under a system manager.
 
 **P32 of a WTC-GB** (`bc1`, `bc2`, setting `SupplySwitchDiff`, 1 to 7 K) is written in the memory of the boiler: the bridge reads all the
 stored settings twice, computes their check byte with the new value and sends both in one telegram. On one
 boiler, its burner off, this code wrote 5 K in place of 4 K and put 4 K back; both writes were confirmed and no other setting moved. Whether the
-boiler then works with the new value was not seen. The bridge also refuses a value the other flow settings do not allow: P30 + P32 above P31, P31 + P32 above 85 °C. What follows holds for
-both, but for the check byte: the warning is about P42.
+boiler then works with the new value was not seen. The bridge also refuses a value the other flow settings do not allow: P30 + P32 above P31, P31 + P32 above 85 °C.
+
+**Sixteen more settings of a WTC-GB** go the same way: P18, P20, P30, P31, P40 to P46, P48 to P51 and P70. **No real boiler was written
+with them yet**, only a simulated one: the log of the bridge names them at its start. Limits that depend on another setting are
+computed from the boiler: P18 not above P31, P44 not above A33, P45 not below A33. "Off" of P42 and P70 is not offered, as its
+stored value is not known. P48 works only with the pump mode P43 that uses it, P18 only when an input calls for it.
+
+What follows holds for both boilers, but for the check byte: the warning is about P42 of the WTC-A.
 
 > **Before you turn this on.** This write is not proven like the others. One owner of a WTC 25-A with software 03.15 reports writing P42
 > this way and reading it back; the raw answers were not given. Whether the boiler then renews the check byte of its stored

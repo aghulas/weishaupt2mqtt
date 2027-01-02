@@ -33,7 +33,7 @@ import secrets
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -84,7 +84,10 @@ def _wtc_gb(number: int) -> Block:
                   ("InstallerParameters4", 0x3F, 12), ("InstallerParameters5", 0x4B, 7)), 0x1B, 0x50, 0x51,
                  memory=True, tail="02440237", status=("ka", f"Boiler{number}Status"),
                  linked=((((0x1C, 0xFF), (0x1D, 0x0F)), (0x1B, 0xFF)),  # P30 + P32 <= P31
-                         (((0x1B, 0xFF), (0x1D, 0x0F)), 85)))  # P31 + P32 <= 85, by the manual of the boiler
+                         (((0x1B, 0xFF), (0x1D, 0x0F)), 85),  # P31 + P32 <= 85, by the manual of the boiler
+                         (((0x22, 0xFF),), (0x1B, 0xFF)),  # P18 <= P31
+                         (((0x31, 0xFF),), (0x30, 0xFF)),  # P44 <= A33, which nothing here writes
+                         (((0x30, 0xFF),), (0x32, 0xFF))))  # A33 <= P45
 
 
 # By circuit, which ebusd loads by the software of the automat. ga315: WTC-A 03.15, at 08 only. bc1, bc2: WTC-GB 11.04.
@@ -171,7 +174,7 @@ class BoilerSpec:
         steps = (value - self.minimum) / self.step
         if abs(steps - round(steps)) > 1e-6:
             raise WriteRefused("invalid_step", value=value, step=self.step, minimum=self.minimum)
-        raw = round(value * (self.field.divisor or 1)) & 0xFF
+        raw = round(_scaled(value, self.field)) & 0xFF
         if abs(self.value(raw) - value) > 1e-6:  # a step finer than the register: not the value that was confirmed
             raise WriteRefused("invalid_step", value=value, step=self.step, minimum=self.minimum)
         return raw
@@ -181,7 +184,7 @@ class BoilerSpec:
             return self.field.values.get(str(raw), raw)
         number = raw - 0x100 if self.signed and raw > 0x7F else raw
         divisor = self.field.divisor or 1
-        return number if divisor == 1 else number / divisor
+        return number * -divisor if divisor < 0 else number if divisor == 1 else number / divisor
 
     def stored(self, block: dict[int, int]) -> int:
         """The value in the block, as the byte the slot would show (of a signed part of a byte: its bits only)."""
@@ -195,12 +198,18 @@ class BoilerSpec:
         return self.stored(block) == raw & ((1 << self.bits) - 1)
 
 
+def _scaled(value: float, field: Field) -> float:
+    """The stored number of a value: ebusd divides by a positive divisor, and multiplies by a negative one."""
+    divisor = field.divisor or 1
+    return value * divisor if divisor > 0 else value / -divisor
+
+
 def _fits_in(bits: int, field: Field, minimum: float | None, maximum: float | None) -> bool:
     """Whether every value that may be asked for has a place in `bits` bits. A list on a signed field never has."""
     if field.values:
         return field.type != "SCH" and all(raw.isdigit() and int(raw) < 1 << bits for raw in field.values)
     low, high = (-(1 << bits - 1), (1 << bits - 1) - 1) if field.type == "SCH" else (0, (1 << bits) - 1)
-    return all(low <= bound * (field.divisor or 1) <= high for bound in (minimum, maximum) if bound is not None)
+    return all(low <= _scaled(bound, field) <= high for bound in (minimum, maximum) if bound is not None)
 
 
 def boiler_specs(model: Model, loaded: dict[str, list[Definition]]) -> dict[str, BoilerSpec]:
@@ -215,14 +224,15 @@ def boiler_specs(model: Model, loaded: dict[str, list[Definition]]) -> dict[str,
         reason = ""
         fields = [f for f in message.fields if not f.type.startswith("IGN") and not f.guard]
         stored = write.stored or {}
-        line = next((d for d in loaded.get(message.circuit, []) if d.name == message.name and d.direction == "w"), None)
+        name = stored.get("line", message.name) if block.memory else message.name  # of two settings in one byte, one has the line
+        line = next((d for d in loaded.get(message.circuit, []) if d.name == name and d.direction == "w"), None)
         if line is None:
             continue  # the level boiler is not granted
         address, shift, bits = stored.get("address"), stored.get("shift", 0), stored.get("bits", 8)
         types = ("UCH", "SCH", f"BI{shift}", f"BI{shift}:{bits}") if block.memory else ("UCH", "SCH")
         if write.level != LEVEL or write.source != ("ff" if block.memory else "31"):
             reason = "level or source"
-        elif len(fields) != 1 or fields[0].type not in types or (fields[0].divisor or 1) < 1:
+        elif len(fields) != 1 or fields[0].type not in types:
             reason = "not one byte"
         elif not isinstance(address, int) or not block.first <= address <= block.last or not (
                 0 <= shift and 1 <= bits and shift + bits <= 8):
@@ -364,12 +374,16 @@ class BoilerWrites:
 
     def take_specs(self, specs: dict[str, BoilerSpec]) -> None:
         """The settings that can be written. What was not seen on a real boiler is said once in the log."""
+        untried = sorted(k for k, s in specs.items() if s.message.write and "not-tried" in s.message.write.open)
+        if untried and not self._warned:
+            _LOGGER.warning("The option boiler_writes_enabled is on. These settings were never written on a real boiler, only others of "
+                            "the same block: %s. Note the settings of the boiler first, and stay at it", ", ".join(untried))
         unseen = sorted(k for k, s in specs.items() if s.message.write and "check-byte" in s.message.write.open)
         if unseen and not self._warned:
-            self._warned = True
             _LOGGER.warning("The option boiler_writes_enabled is on (%s). Whether the boiler renews the check byte of its stored settings after "
                             "such a write was not seen on a real one: it may lock with fault 51. Note its settings first, "
                             "and stay at the boiler", ", ".join(unseen))
+        self._warned = self._warned or bool(specs)
         self.specs = specs
 
     def take_retained(self, payload: Any) -> bool:
@@ -874,9 +888,13 @@ class BoilerWrites:
         for circuit in sorted({spec.message.circuit for spec in self.specs.values()}):
             if fault_of(await self._new_status(circuit)) is not None:
                 raise WriteRefused("boiler_fault")
+        read: dict[str, Snapshot] = {}  # settings that have no slot are all in the block: one reading of it for each boiler
         for key, spec in self.specs.items():
             try:
-                now = await self._snapshot(spec)
+                now = read.get(spec.message.circuit) if spec.slot is None else None
+                now = replace(now, slot=spec.stored(now.block)) if now else await self._snapshot(spec)
+                if spec.slot is None:
+                    read[spec.message.circuit] = now
             except EbusdError as err:
                 raise WriteRefused("read_failed", setting=key, reason=str(err)) from err
             if not now.fits(BLOCKS[spec.message.circuit]):

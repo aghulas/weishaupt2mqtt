@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from weishaupt2mqtt.boiler_writes import BLOCKS, BoilerWrites, boiler_specs, check_byte
+from weishaupt2mqtt.boiler_writes import BLOCKS, BoilerWrites, boiler_specs, check_byte, master_of
 from weishaupt2mqtt.ebusd import (
     MEMORY_SETTINGS, CommandRefused, Definition, EbusdClient, EbusdError, EbusdLate, FieldDefinition, check_memory_write,
 )
@@ -28,6 +28,22 @@ REQUESTS = {"InstallerParameters1": ("dfb21b", 0x1B, 12), "InstallerParameters2"
             "InstallerParameters5": ("ab624b02440237", 0x4B, 7)}
 P32_TO_5 = "13500107" "8f021d4502513f"  # taken by a real boiler
 WRITE = {"setting": "SupplySwitchDiff", "value": 5, "expected": 4, "confirm": True}
+
+# The other settings: byte, value in STORED, another value, and the byte it gives (records `bc-installer-parameters`,
+# `bc-packed-parameters` and `bc-packed-parameters-simulator-2026-12-24` of the definitions). No real boiler took them yet.
+OTHERS: dict[str, tuple[int, Any, Any, int]] = {
+    "SupplyMaxTemp": (0x1B, 80, 79, 0x4F), "SupplyMinTemp": (0x1C, 8, 9, 0x09), "SpecialLevelTemp": (0x22, 60, 59, 0x3B),
+    "OutsideTempCorrection": (0x23, 0, -3, 0xFD), "ServiceInterval": (0x24, 4000, 4100, 0x29), "PumpLoadMin": (0x31, 50, 49, 0x31),
+    "PumpLoadMax": (0x32, 100, 99, 0x63), "PumpControlInterval": (0x33, "4", "6", 0x63), "FlowReturnDiffTemp": (0x35, 20, 19, 0x13),
+    "PumpContinuous": (0x38, "off", "on", 0x81), "PumpRunOnHeating": (0x38, 1, 2, 0x02), "DHWSwitchDiff": (0x3B, "-5", "-4", 0x40),
+    "DHWBoostTemp": (0x3C, 10, 11, 0x0B), "PumpLoadDHW": (0x40, 100, 99, 0x63), "PumpRunOnDHW": (0x41, 3, 4, 0x04),
+    "PumpControlMode": (0x4B, "PlateHeatExchanger", "LowLossHeader", 0x82)}
+
+
+def other_lines(circuit: str = "bc2") -> dict[str, list[Definition]]:
+    """The write lines ebusd loads for them. P40 has none: it goes by that of P41, in the same byte."""
+    return {circuit: [Definition("w", circuit, name, "", (), zz=master_of({"bc1": "08", "bc2": "18"}[circuit]), pbsb="5001", id=f"0002{at:02x}")
+                      for name, (at, *_) in OTHERS.items() if name != "PumpContinuous"]}
 
 
 def lines(circuit: str = "bc2", **changes: Any) -> dict[str, list[Definition]]:
@@ -193,6 +209,63 @@ class Sequence(Case):
                 self.assertEqual((await writer.write("bc2", WRITE))["reason"], "boiler_writes_blocked")
                 self.assertEqual(len(automat.sent), 1)
                 self.assertEqual(json.loads(self.file.read_text())["state"], "blocked")
+
+
+class OtherSettings(Case):
+    def other(self, circuit: str = "bc2") -> tuple[Automat, BoilerWrites]:
+        automat, writer = self.writer(circuit=circuit)
+        writer.specs = boiler_specs(writer.host.model, other_lines(circuit))
+        self.assertEqual(set(writer.specs), {f"{circuit}/{name}" for name in OTHERS})
+        return automat, writer
+
+    async def test_each_one_written_and_put_back(self) -> None:
+        for circuit, head in (("bc2", "13"), ("bc1", "03")):
+            for name, (at, old, new, byte) in OTHERS.items():
+                with self.subTest(name, circuit=circuit):
+                    automat, writer = self.other(circuit)
+                    ask = {"setting": name, "value": new, "expected": old, "confirm": True}
+                    result = await writer.write(circuit, ask)
+                    self.assertEqual((result["status"], result["before"], result["after"]), ("ok", old, new), result)
+                    self.assertEqual([x for x in range(54) if automat.store[x] != STORED[x]], [at - FIRST])
+                    self.assertEqual(automat.store[at - FIRST], byte)
+                    self.assertEqual(automat.store[-1], check_byte(bytes(automat.store[:-1])))
+                    self.assertRegex(automat.sent[0], f"^{head}500107..02{at:02x}{byte:02x}0251..$")
+                    result = await writer.write(circuit, {**ask, "value": old, "expected": new})
+                    self.assertEqual((result["status"], automat.store, len(automat.sent)), ("ok", STORED, 2), result)
+                    self.assertIsNone(writer.blocked)
+
+    async def test_two_settings_of_one_byte(self) -> None:
+        automat, writer = self.other()
+        automat.set(0x38, 0x81)  # the pump runs all the time, 1 min
+        result = await writer.write("bc2", {"setting": "PumpRunOnHeating", "value": 60, "expected": 1, "confirm": True})
+        self.assertEqual((result["status"], automat.store[0x38 - FIRST]), ("ok", 0x80 | 60))
+
+    async def test_the_ends_of_each_range(self) -> None:
+        """The last value that is taken and the first that is not, with the other settings as on a real boiler."""
+        for name, good, bad in (
+                ("SupplyMaxTemp", (60, 81), (59, 82)), ("SupplyMinTemp", (76,), (7, 77)), ("SpecialLevelTemp", (8, 80), (7, 81)),
+                ("OutsideTempCorrection", (-4, 4), (-5, 5)), ("ServiceInterval", (1000, 5000), (900, 5100, 4050, 0)),
+                ("PumpLoadMin", (20,), (19, 51)), ("PumpLoadMax", (50,), (49, 101)), ("PumpControlInterval", ("2", "62"), ("0", "5", "64", 6)),
+                ("FlowReturnDiffTemp", (10, 22), (9, 23)), ("PumpContinuous", ("on",), ("1", 1, True)), ("PumpRunOnHeating", (60,), (0, 61)),
+                ("DHWSwitchDiff", ("-3", "-10"), ("-2", "-11", "5", -4)), ("DHWBoostTemp", (30,), (9, 31)), ("PumpLoadDHW", (20,), (19, 101)),
+                ("PumpRunOnDHW", (1, 10), (0, 11)), ("PumpControlMode", ("BurnerRating", "FlowReturnDifference"), ("4", 3))):
+            for value in good + bad:
+                with self.subTest(name, value=value):
+                    automat, writer = self.other()
+                    result = await writer.write("bc2", {"setting": name, "value": value, "expected": OTHERS[name][1], "confirm": True})
+                    self.assertEqual(result["status"], "ok" if value in good else "refused", result)
+                    self.assertEqual(len(automat.sent), int(value in good))
+
+    async def test_taking_the_block_away_reads_each_boiler_once(self) -> None:
+        automat, writer = self.other()
+        writer.blocked, automat.reads = {"reason": "interrupted"}, 0
+        await writer.unblock()
+        self.assertEqual((writer.blocked, automat.reads), (None, 5))
+
+    def test_the_shared_line_is_needed(self) -> None:
+        model = Model.load(METADATA)
+        loaded = {"bc2": [d for d in other_lines()["bc2"] if d.name != "PumpRunOnHeating"]}
+        self.assertEqual({f"bc2/{n}" for n in OTHERS} - set(boiler_specs(model, loaded)), {"bc2/PumpContinuous", "bc2/PumpRunOnHeating"})
 
 
 class Refusals(Case):
