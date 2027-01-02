@@ -21,7 +21,7 @@ payloads are specified in [docs/mqtt-contract.md](docs/mqtt-contract.md).
 **What it is not.** It does not create Home Assistant entities by itself (no MQTT discovery): the
 entities come from the integration [ha-weishaupt](https://github.com/aghulas/ha-weishaupt), or from
 MQTT sensors you declare yourself. It does not write to the boiler
-automats, except one setting of one automat when you turn that on ([Settings of a boiler](#settings-of-a-boiler)). It is not a
+automats, except some of their settings when you turn that on ([Settings of a boiler](#settings-of-a-boiler)). It is not a
 general ebusd-to-MQTT gateway: it knows only the devices of these definitions.
 
 **Checked on one installation:** two Weishaupt WTC-GB 250 condensing boilers in cascade (automat
@@ -89,7 +89,7 @@ candidate 4.0.0-rc.2 of the definitions, which runs instead only with the option
 | `base_topic` | `weishaupt` | First level of every topic. |
 | `writes_enabled` | `false` | Start value of the user-level write switch. See [Writing](#writing). |
 | `installer_writes_enabled` | `false` | Start value of the installer-level write switch. It only acts when `writes_enabled` is on too. |
-| `boiler_writes_enabled` | `false` | **One setting tried by this project on one real boiler, the others never: read [Settings of a boiler](#settings-of-a-boiler) first.** Allows the writes to a boiler automat, on top of the two switches above. Only this option turns them on. With `ebusd_external`, grant the level to that ebusd yourself (`--accesslevel=install;boiler`). |
+| `boiler_writes_enabled` | `false` | **25 settings tried by this project on one real boiler, the others never: read [Settings of a boiler](#settings-of-a-boiler) first.** Allows the writes to a boiler automat, on top of the two switches above. Only this option turns them on. With `ebusd_external`, grant the level to that ebusd yourself (`--accesslevel=install;boiler`). |
 | `allow_stock_ebusd` | `false` | Only for `ebusd_external` with an official ebusd, which does not compute the write checksum: allow writes to the system manager, heating modules and room units with the placeholder checksum of the definitions. No effect with the bundled ebusd. |
 | `max_writes_per_hour` | `30` | Hourly write budget, 1 to 200. |
 | `clock_sync_enabled` | `false` | `true`: the bridge sets the date and time of the installation from its own clock every 30 minutes (first time 30 minutes after the start). It is a write: it also needs `writes_enabled`. See [Set the date and time](#set-the-date-and-time) before switching it on. |
@@ -395,19 +395,21 @@ stored settings twice, computes their check byte with the new value and sends bo
 boiler, its burner off, this code wrote 5 K in place of 4 K and put 4 K back; both writes were confirmed and no other setting moved. Whether the
 boiler then works with the new value was not seen. The bridge also refuses a value the other flow settings do not allow: P30 + P32 above P31, P31 + P32 above 85 °C.
 
-**Sixteen more settings of a WTC-GB** go the same way: P18, P20, P30, P31, P40 to P46, P48 to P51 and P70. Each was
+**Twenty-four more settings of a WTC-GB** go the same way: P14, P15, P18, P20, P23, P30, P31, P34, P36 to P38, P40 to P51 and P70. Each was
 written on one real boiler by one step, its burner off, and put back. The boiler was not seen running with the new values. Limits that
 depend on another setting are computed from the boiler: P18 not above P31, P44 not above A33, P45 not below A33. "Off" of P42 and P70 is not offered, as its
 stored value is not known. P48 works only with the pump mode P43 that uses it, P18 only when an input calls for it.
 
-**Thirteen more were never written on a real boiler**: P34 (0 to 15 min, 0 is off), P14, P15, P47 (1 to 7 K) and, on a boiler without a flue gas
-damper, P13, P16 and P17. With a damper the boiler imposes these three: they are not offered, and a write is refused. P13 to P17 say what is
+**Five were never written on a real boiler**: A14, A33 and, on a boiler without a flue gas
+damper, P13, P16 and P17. With a damper the boiler imposes these three: they are not offered, and a write is refused.
+
+**What to know of some of them.** P34 goes from 0 to 15 min, 0 is off; P47 from 1 to 7 K. P13 to P17 say what is
 wired to the outputs and inputs: a wrong choice stops or starts a pump. P23 (frost protection, -10 to 10 °C): a lower value starts the
 protection later, and pipes may freeze. P36, P37 and P38 (burner rating, %): P36 not above P37 nor P38, P37 not below A14, and P36 not below
 the lowest rating of the boiler, which depends on its model (26, 23 or 22 %). The bridge does not know the model: it takes
 the lower of P36 and A14, which have the same lowest value, or 26 % when both are higher. A14 (rating during the heating delay, not above P37)
 and A33 (pump output during pre-purge, from P44 to P45) are not in the menus of the boiler: if their write fails, only the service tool of
-the vendor can put the value back, not the panel. The log names these settings at the start.
+the vendor can put the value back, not the panel. The log names the five settings at the start.
 
 What follows holds for both boilers, but for the check byte: the warning is about P42 of the WTC-A.
 
