@@ -395,8 +395,9 @@ stored settings twice, computes their check byte with the new value and sends bo
 boiler, its burner off, this code wrote 5 K in place of 4 K and put 4 K back; both writes were confirmed and no other setting moved. Whether the
 boiler then works with the new value was not seen. The bridge also refuses a value the other flow settings do not allow: P30 + P32 above P31, P31 + P32 above 85 °C.
 
-**Sixteen more settings of a WTC-GB** go the same way: P18, P20, P30, P31, P40 to P46, P48 to P51 and P70. **No real boiler was written
-with them yet**, only a simulated one: the log of the bridge names them at its start. Limits that depend on another setting are
+**Sixteen more settings of a WTC-GB** go the same way: P18, P20, P30, P31, P40 to P46, P48 to P51 and P70. P18, P20, P48 and P70
+were written on one real boiler and put back. **No real boiler was written with the twelve others yet**, only a simulated one: the log of
+the bridge names them at its start. Limits that depend on another setting are
 computed from the boiler: P18 not above P31, P44 not above A33, P45 not below A33. "Off" of P42 and P70 is not offered, as its
 stored value is not known. P48 works only with the pump mode P43 that uses it, P18 only when an input calls for it.
 
