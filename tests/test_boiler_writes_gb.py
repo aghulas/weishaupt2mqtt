@@ -43,7 +43,7 @@ OTHERS: dict[str, tuple[int, Any, Any, int]] = {
     "FunctionH1": (0x47, "HeatingReducedNormal", "StandbyFrostProtection", 0x42),
     "FunctionH2": (0x47, "DHWRelease", "SpecialLevel", 0x51), "FunctionMFA1": (0x48, "FeedPump", "FaultSignal", 0x21),
     "FrostProtectionTemp": (0x42, "5", "-5", 0x1F), "LoadMin": (0x2D, 23, 24, 0x18), "LoadMaxHeating": (0x2F, 100, 99, 0x63),
-    "LoadMaxDHW": (0x3F, 100, 99, 0x63)}
+    "LoadMaxDHW": (0x3F, 100, 99, 0x63), "LoadHeatingDelay": (0x2E, 23, 24, 0x18), "PumpLoadPrePurge": (0x30, 50, 51, 0x33)}
 SHARED = {"PumpContinuous": "PumpRunOnHeating", "PumpControlDiff": "PumpControlMode", "FunctionH2": "FunctionH1", "FunctionMFA1": "FunctionMFA2"}
 IMPOSED = {"FunctionH1", "FunctionH2", "FunctionMFA1"}  # with a flue gas damper, which the boiler of STORED has
 NO_DAMPER = 0x41
@@ -266,7 +266,8 @@ class OtherSettings(Case):
                 ("FunctionH1", ("HeatingRelease",), ("NotUsed", "3")), ("FunctionH2", ("BurnerLock",), ("7", "5")),
                 ("FunctionMFA1", ("OperationSignal", "ContinuousVoltage"), ("9",)),
                 ("FrostProtectionTemp", ("-10", "0", "10"), ("-11", "11", 5)), ("LoadMin", (24, 100), (21, 22, 101)),
-                ("LoadMaxHeating", (23,), (22, 101)), ("LoadMaxDHW", (23,), (22, 101))):
+                ("LoadMaxHeating", (23,), (22, 101)), ("LoadMaxDHW", (23,), (22, 101)),
+                ("LoadHeatingDelay", (24, 100), (21, 22, 101)), ("PumpLoadPrePurge", (51, 100), (19, 49, 101))):
             for value in good + bad:
                 with self.subTest(name, value=value):
                     automat, writer = self.other()
@@ -309,9 +310,24 @@ class OtherSettings(Case):
                     self.assertIn(str(limit), result["detail"])
                     self.assertEqual(automat.sent, [])
 
+    async def test_neither_of_the_two_lowers_the_other(self) -> None:
+        """P36 and A14 both raised, 26 is the lowest left; one still at 23, the other may go back there and no lower."""
+        for name, mine, other in (("LoadMin", 0x2D, 0x2E), ("LoadHeatingDelay", 0x2E, 0x2D)):
+            for held, value, limit in ((23, 23, None), (23, 22, 23), (40, 25, 26), (40, 26, None)):
+                with self.subTest(name, other=held, value=value):
+                    automat, writer = self.other()
+                    automat.set(mine, 30)
+                    automat.set(other, held)
+                    result = await writer.write("bc2", {"setting": name, "value": value, "expected": 30, "confirm": True})
+                    self.assertEqual(result["status"], "refused" if limit else "ok", result)
+                    self.assertEqual(len(automat.sent), 0 if limit else 1)
+                    if limit:
+                        self.assertIn(str(limit), result["detail"])
+
     async def test_the_three_ratings_bound_each_other(self) -> None:
         for name, value, held in (("LoadMin", 81, {0x2F: 80}), ("LoadMin", 81, {0x3F: 80}), ("LoadMaxHeating", 39, {0x2D: 40}),
-                                  ("LoadMaxHeating", 39, {0x2E: 40}), ("LoadMaxDHW", 39, {0x2D: 40})):
+                                  ("LoadMaxHeating", 39, {0x2E: 40}), ("LoadMaxDHW", 39, {0x2D: 40}), ("LoadHeatingDelay", 81, {0x2F: 80}),
+                                  ("PumpLoadPrePurge", 59, {0x31: 60}), ("PumpLoadPrePurge", 81, {0x32: 80})):
             with self.subTest(name, held=held):
                 automat, writer = self.other()
                 for at, byte in held.items():

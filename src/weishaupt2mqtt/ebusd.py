@@ -54,10 +54,12 @@ SLOT_WRITE = re.compile(r"^write -c [a-z0-9_]+ -h [0-9a-f]{2}500402[0-9a-f]{4}$"
 # block, from the address of the vendor service tool to a master address. Sent only by `write_memory`, for the same sequence.
 MEMORY_WRITE = re.compile(r"^write -s ff -c bc[0-9]+ -h [0-9a-f]{2}500107([0-9a-f]{2})(02([0-9a-f]{2})[0-9a-f]{2}0251[0-9a-f]{2})$")
 # The bytes that may be written there, with the bits that are a setting: P31, P30, P32, P18, P20, P70, P44, P45, P49, P48, P41 and
-# P40, P51, P50, P46, P42, P43 and P47, P34, P16 and P17, P14 and P13, P15 (evidence of the definitions, `bc-installer-parameters` and `bc-packed-parameters`). Never
-# the gas and the flue gas, the power of the burner, the frost protection, the address, the supply of the bus,
+# P40, P51, P50, P46, P42, P43 and P47, P34, P16 and P17, P14 and P13, P15, P23, P36, A14,
+# P37, A33, P38 (evidence of the definitions, `bc-installer-parameters` and `bc-packed-parameters`). Never
+# the gas and the flue gas, the speed of the fan, the address, the supply of the bus,
 # nor anything outside the block. Which of them is open is for the definitions to say.
-MEMORY_SETTINGS = {0x1B: 0xFF, 0x1C: 0xFF, 0x1D: 0x0F, 0x1E: 0xFF, 0x22: 0xFF, 0x23: 0xFF, 0x24: 0xFF, 0x2D: 0xFF, 0x2F: 0xFF, 0x31: 0xFF, 0x32: 0xFF, 0x33: 0x1F,
+MEMORY_SETTINGS = {0x1B: 0xFF, 0x1C: 0xFF, 0x1D: 0x0F, 0x1E: 0xFF, 0x22: 0xFF, 0x23: 0xFF, 0x24: 0xFF, 0x2D: 0xFF, 0x2E: 0xFF,
+                   0x2F: 0xFF, 0x30: 0xFF, 0x31: 0xFF, 0x32: 0xFF, 0x33: 0x1F,
                    0x35: 0xFF, 0x38: 0xFF, 0x3B: 0xF0, 0x3C: 0xFF, 0x3F: 0xFF, 0x40: 0xFF, 0x41: 0xFF, 0x42: 0x1F,
                    0x47: 0xFF, 0x48: 0xFF, 0x49: 0x0F, 0x4B: 0xC7}
 _LAST_BYTES = re.compile(r"= ([0-9a-f]+)(?: / ([0-9a-f]*))?")
