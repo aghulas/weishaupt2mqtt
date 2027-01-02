@@ -6,7 +6,7 @@ From 2027.1.0 on, the number is the year, the month and a count, as in Home Assi
 
 ## Not released
 
-- New, off by default: P32 (flow switching difference) of a boiler WTC-GB 210 to 300, software 11.04, under a system manager can be written, and sixteen more of its settings, four of which (P30, P31, P40, P43) no real boiler has taken yet. **Read "Settings of a boiler" in the README first.** Needs definitions that open it.
+- New, off by default: P32 (flow switching difference) of a boiler WTC-GB 210 to 300, software 11.04, under a system manager can be written, and sixteen more of its settings. **Read "Settings of a boiler" in the README first.** Needs definitions that open it.
 
 ## 2027.1.0 (2026-12-31)
 
