@@ -4,9 +4,13 @@ What each version of the bridge changes for you, in a line or two. The versions 
 
 From 2027.1.0 on, the number is the year, the month and a count, as in Home Assistant, and the add-on has the same one. **Do this first** marks what needs you.
 
-## Not released
+## 2027.1.1 (2027-01-02)
 
-- New, off by default: P32 (flow switching difference) of a boiler WTC-GB 210 to 300, software 11.04, under a system manager can be written, and 29 more of its settings. 25 were changed and set back on a real boiler, five only on a simulated one. **Read "Settings of a boiler" in the README first.** Needs definitions that open it.
+- New, off by default: 30 settings of a boiler WTC-GB 210 to 300, software 11.04, under a system manager can be written. 25 were changed and set back on a real boiler, five (P13, P16, P17, A14, A33) only on a simulated one. **Read "Settings of a boiler" in the README before you turn it on.**
+- Definitions 5.0.0 (4.11.0 before): names and values that were wrong or bare numbers change on the gas boilers WTC-A and the oil boilers WTC-OB; frost protection and hot-water operation of a WTC-A; inputs H1 and H2, output MFA2 and pump of a WTC-GB.
+- More settings can be written at the installer level: the boiler boost offset of the heating modules, the function of input H1 of modules 2 and 3, and the order of two boilers.
+
+**Do this first**: with a WTC-A or a WTC-OB, check your own automations on `<circuit>/state`: `burnerrunning` of `ga12` and `ga315` is now `burnerheating`, and seven settings of `ob` give a name in place of a number ([the list](docs/mqtt-contract.md#with-the-definitions-500)). With `ebusd_external`, load 5.0.0 in that ebusd too. Update the integration to 2027.1.3.
 
 ## 2027.1.0 (2026-12-31)
 
