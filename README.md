@@ -387,7 +387,7 @@ options `writes_enabled` and `installer_writes_enabled` are in force again.
 
 ### Settings of a boiler
 
-The minimum pump speed (P42) of a WTC-A with software 03.15, and, with definitions that open them, twenty-four settings of a WTC-GB with
+The minimum pump speed (P42) of a WTC-A with software 03.15, and, with definitions that open them, twenty-eight settings of a WTC-GB with
 software 11.04 under a system manager.
 
 **P32 of a WTC-GB** (`bc1`, `bc2`, setting `SupplySwitchDiff`, 1 to 7 K) is written in the memory of the boiler: the bridge reads all the
@@ -400,9 +400,12 @@ written on one real boiler by one step, its burner off, and put back. The boiler
 depend on another setting are computed from the boiler: P18 not above P31, P44 not above A33, P45 not below A33. "Off" of P42 and P70 is not offered, as its
 stored value is not known. P48 works only with the pump mode P43 that uses it, P18 only when an input calls for it.
 
-**Seven more were never written on a real boiler**: P34 (0 to 15 min, 0 is off), P14, P15, P47 (1 to 7 K) and, on a boiler without a flue gas
+**Eleven more were never written on a real boiler**: P34 (0 to 15 min, 0 is off), P14, P15, P47 (1 to 7 K) and, on a boiler without a flue gas
 damper, P13, P16 and P17. With a damper the boiler imposes these three: they are not offered, and a write is refused. P13 to P17 say what is
-wired to the outputs and inputs: a wrong choice stops or starts a pump. The log names these settings at the start.
+wired to the outputs and inputs: a wrong choice stops or starts a pump. P23 (frost protection, -10 to 10 °C): a lower value starts the
+protection later, and pipes may freeze. P36, P37 and P38 (burner rating, %): P36 not above P37 nor P38, P37 not below A14, and P36 not below
+the lowest rating of the boiler, which depends on its model (26, 23 or 22 %). The bridge does not know the model: it takes A14, which
+has the same lowest value, or 26 % when A14 is higher. The log names these settings at the start.
 
 What follows holds for both boilers, but for the check byte: the warning is about P42 of the WTC-A.
 

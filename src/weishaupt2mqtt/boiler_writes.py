@@ -76,6 +76,9 @@ class Block:
     status: tuple[str, str] | None = None  # circuit and name of the status, when a system manager receives it
     # Settings bound by others: the sum of the first ones (address, bits) is at most the last one, or a number
     linked: tuple[tuple[tuple[tuple[int, int], ...], tuple[int, int] | int], ...] = ()
+    # Settings (address) whose lowest value depends on the model of the boiler, which nothing here knows: one that is the
+    # lowest of every model, and the address of another setting of the same lowest value, which nothing here writes
+    lowest: tuple[tuple[int, int, int], ...] = ()
     # Settings (address, bits) the boiler imposes while it has a flue gas damper, whatever is stored; the bit that says
     # so; and the write line ebusd offers only without one
     damper: tuple[dict[int, int], tuple[int, int], str] = ({}, (0, 0), "")
@@ -94,7 +97,11 @@ def _wtc_gb(number: int) -> Block:
                          (((0x1B, 0xFF), (0x1D, 0x0F)), 85),  # P31 + P32 <= 85, by the manual of the boiler
                          (((0x22, 0xFF),), (0x1B, 0xFF)),  # P18 <= P31
                          (((0x31, 0xFF),), (0x30, 0xFF)),  # P44 <= A33, which nothing here writes
-                         (((0x30, 0xFF),), (0x32, 0xFF))),  # A33 <= P45
+                         (((0x30, 0xFF),), (0x32, 0xFF)),  # A33 <= P45
+                         (((0x2D, 0xFF),), (0x2F, 0xFF)),  # P36 <= P37
+                         (((0x2D, 0xFF),), (0x3F, 0xFF)),  # P36 <= P38
+                         (((0x2E, 0xFF),), (0x2F, 0xFF))),  # A14 <= P37
+                 lowest=((0x2D, 26, 0x2E),),  # P36 and A14: from 26 % on a WTC 210, 23 % on a 250, 22 % on a 300
                  damper=({0x47: 0xFF, 0x48: 0x0F}, (0x4E, 0x04), "FunctionH1"))  # P16 and P17, P13; P11
 
 
@@ -699,6 +706,9 @@ class BoilerWrites:
                 raise WriteRefused("linked_bound", value=value, maximum=spec.maximum, minimum=max(spec.minimum, sum(held.values())))
             if own in lows and requested > (room := top - sum(held[place] for place in lows if place != own)):
                 raise WriteRefused("linked_bound", value=value, minimum=spec.minimum, maximum=min(spec.maximum, room))
+        for address, safe, other in BLOCKS[spec.message.circuit].lowest:
+            if spec.address == address and requested < (least := min(safe, block[other])):
+                raise WriteRefused("linked_bound", value=value, minimum=max(spec.minimum, least), maximum=spec.maximum)
         for name, sign in ((write.above, 1), (write.below, -1)):
             if not name:
                 continue

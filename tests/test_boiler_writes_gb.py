@@ -41,7 +41,9 @@ OTHERS: dict[str, tuple[int, Any, Any, int]] = {
     "PumpControlDiff": (0x4B, 2, 3, 0xC3), "BurnerBlockingTime": (0x1E, 0, 5, 0x05),
     "FunctionMFA2": (0x48, "FeedPump", "ContinuousVoltage", 0x82), "FunctionVA1": (0x49, "HeatingPumpByRoomUnit", "FeedPump", 0xA2),
     "FunctionH1": (0x47, "HeatingReducedNormal", "StandbyFrostProtection", 0x42),
-    "FunctionH2": (0x47, "DHWRelease", "SpecialLevel", 0x51), "FunctionMFA1": (0x48, "FeedPump", "FaultSignal", 0x21)}
+    "FunctionH2": (0x47, "DHWRelease", "SpecialLevel", 0x51), "FunctionMFA1": (0x48, "FeedPump", "FaultSignal", 0x21),
+    "FrostProtectionTemp": (0x42, "5", "-5", 0x1F), "LoadMin": (0x2D, 23, 24, 0x18), "LoadMaxHeating": (0x2F, 100, 99, 0x63),
+    "LoadMaxDHW": (0x3F, 100, 99, 0x63)}
 SHARED = {"PumpContinuous": "PumpRunOnHeating", "PumpControlDiff": "PumpControlMode", "FunctionH2": "FunctionH1", "FunctionMFA1": "FunctionMFA2"}
 IMPOSED = {"FunctionH1", "FunctionH2", "FunctionMFA1"}  # with a flue gas damper, which the boiler of STORED has
 NO_DAMPER = 0x41
@@ -262,7 +264,9 @@ class OtherSettings(Case):
                 ("FunctionMFA2", ("OperationSignal", "HeatingPumpByRoomUnit"), ("CirculationPump", "9")),
                 ("FunctionVA1", ("OperationSignal", "CirculationPumpByRoomUnit"), ("ContinuousVoltage", 7)),
                 ("FunctionH1", ("HeatingRelease",), ("NotUsed", "3")), ("FunctionH2", ("BurnerLock",), ("7", "5")),
-                ("FunctionMFA1", ("OperationSignal", "ContinuousVoltage"), ("9",))):
+                ("FunctionMFA1", ("OperationSignal", "ContinuousVoltage"), ("9",)),
+                ("FrostProtectionTemp", ("-10", "0", "10"), ("-11", "11", 5)), ("LoadMin", (24, 100), (21, 22, 101)),
+                ("LoadMaxHeating", (23,), (22, 101)), ("LoadMaxDHW", (23,), (22, 101))):
             for value in good + bad:
                 with self.subTest(name, value=value):
                     automat, writer = self.other()
@@ -289,6 +293,30 @@ class OtherSettings(Case):
         self.assertEqual((result["status"], automat.store[0x48 - FIRST]), ("ok", 0x32))
         loaded = {"bc2": [d for d in other_lines()["bc2"] if d.name != "FunctionH1"]}
         self.assertEqual({f"bc2/{n}" for n in OTHERS} - set(boiler_specs(Model.load(METADATA), loaded)), {f"bc2/{n}" for n in IMPOSED})
+
+    async def test_the_lowest_rating_is_that_of_the_model(self) -> None:
+        """P36 from A14 on, which has the same lowest value, and from 26 % on whatever A14 is: 26 is that of the smallest."""
+        for held, start, value, limit in ((23, 30, 22, 23), (23, 30, 23, None), (22, 30, 22, None), (60, 30, 25, 26), (60, 30, 26, None),
+                                          (26, 30, 25, 26), (0, 30, 22, None), (0, 30, 21, 22)):
+            with self.subTest(a14=held, value=value):
+                automat, writer = self.other()
+                automat.set(0x2E, held)
+                automat.set(0x2D, start)
+                ask = {"setting": "LoadMin", "value": value, "expected": start, "confirm": True}
+                result = await writer.write("bc2", ask)
+                self.assertEqual(result["status"], "refused" if limit else "ok", result)
+                if limit:
+                    self.assertIn(str(limit), result["detail"])
+                    self.assertEqual(automat.sent, [])
+
+    async def test_the_three_ratings_bound_each_other(self) -> None:
+        for name, value, held in (("LoadMin", 81, {0x2F: 80}), ("LoadMin", 81, {0x3F: 80}), ("LoadMaxHeating", 39, {0x2D: 40}),
+                                  ("LoadMaxHeating", 39, {0x2E: 40}), ("LoadMaxDHW", 39, {0x2D: 40})):
+            with self.subTest(name, held=held):
+                automat, writer = self.other()
+                for at, byte in held.items():
+                    automat.set(at, byte)
+                await self.refused(automat, writer, "linked_bound", setting=name, value=value, expected=OTHERS[name][1])
 
     def test_the_shared_line_is_needed(self) -> None:
         model = Model.load(METADATA)
@@ -362,7 +390,7 @@ class Definitions(unittest.TestCase):
             self.assertEqual(boiler_specs(model, lines(**changes)), {}, changes)
 
     def test_what_the_metadata_may_not_open(self) -> None:
-        for stored in ({"address": 0x1D}, {"address": 0x1D, "shift": 4, "bits": 4}, {"address": 0x51}, {"address": 0x42}):
+        for stored in ({"address": 0x1D}, {"address": 0x1D, "shift": 4, "bits": 4}, {"address": 0x51}, {"address": 0x29}, {"address": 0x42}, {"address": 0x2E}):
             model = Model.load(METADATA)
             object.__setattr__(model.messages["bc2/SupplySwitchDiff"].write, "stored", stored)
             self.assertEqual(boiler_specs(model, lines(id=f"0002{stored['address']:02x}")), {}, stored)
