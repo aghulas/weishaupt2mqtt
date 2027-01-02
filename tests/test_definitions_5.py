@@ -41,6 +41,7 @@ from weishaupt2mqtt.model import Field, Model, accepts
 WTC_A_STATUS = ("ga12/Status", "ga315/Status")
 ACTIONS = {"3": "CirculationOff", "4": "CirculationOn", "5": "HeatingOff", "6": "HeatingOn"}
 OFF_ON = {"0": "off", "1": "on"}
+BITS_GB = {"Inputs": {"ukn4": "inputh1", "ukn5": "inputh2"}, "Outputs": {"ukn5": "mfa2", "ukn6": "pump"}}  # of bc1 to bc5
 MODULES = ("em1/HcMode", "em2/HcMode", "em3/HcMode")  # of the reference installation
 WTC_A_12 = {"08": "08.w.ga12.SW1200", "50": "50.w.em1", "35": "35.w.fs1"}
 OIL = {"08": "08.w.ob.HW5103", "15": "15.w.ka", "51": "51.w.em2", "35": "35.w.fs1"}
@@ -68,6 +69,8 @@ def definitions_5(shown: bool = False) -> dict[str, Any]:
         elif key in WTC_A_STATUS:
             _rename(fields, "ukn2_8", "error", OFF_ON)
             _rename(fields, "burnerrunning", "burnerheating", OFF_ON)
+        for old, new in BITS_GB.get(message["name"], {}).items():
+            _rename(fields, old, new, OFF_ON)
     return raw
 
 
@@ -247,6 +250,26 @@ class TwoReleases(Case):
                 pub, _, _ = await self._start(metadata, bus)
                 self.assertEqual(pub.last(f"{BASE}/fs1/state")["PowerDemand"]["action"], "HeatingOn")
                 self.assertEqual(pub.last(f"{BASE}/ga12/state")["Status"]["error"], "on")
+
+    async def test_the_bits_of_a_wtc_gb_are_named_from_either_release(self) -> None:
+        metadata = definitions_5()
+        for name, bits in BITS_GB.items():
+            for fld in metadata["messages"][f"bc1/{name}"]["fields"]:
+                if fld["name"] in bits.values():
+                    fld["skip"] = False
+        for ebusd, off, on in ((RAW_49, "0", "1"), (metadata, "off", "on")):
+            with self.subTest(ebusd["definitions"]["version"]):
+                bus = Ebusd(ebusd, REFERENCE)
+                for name, bits in BITS_GB.items():
+                    names, held = [f["name"] for f in metadata["messages"][f"bc1/{name}"]["fields"]], list(bus.recorded[f"bc1/{name}"])
+                    for new, value in zip(bits.values(), (on, off)):
+                        held[names.index(new)] = value
+                    bus.recorded[f"bc1/{name}"] = tuple(held)
+                pub, engine, _ = await self._start(metadata, bus)
+                self.assertFalse([key for key in engine.mismatched if key.startswith("bc1/")])
+                state = pub.last(f"{BASE}/bc1/state")
+                self.assertEqual({new: state[name][new] for name in BITS_GB for new in BITS_GB[name].values()},
+                                 {"inputh1": "on", "inputh2": "off", "mfa2": "on", "pump": "off"})
 
     def test_which_numbers_are_named(self) -> None:
         def field(values: dict[str, str], renamed_from: str | None = "ukn2") -> Field:

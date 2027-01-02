@@ -977,6 +977,8 @@ Not released yet: this is what is planned, and what the bridge is ready for. The
 | `Status` of `ga12` and `ga315` | `burnerrunning` | `burnerheating` (`renamed_from`), the same value |
 | `Status` of `ga12` and `ga315` | `ukn2_8`, not published | `error` (`renamed_from`), published when the metadata does not hide it |
 | `PowerDemand` | `ukn2`, not published | `action` (`renamed_from`), published when the metadata does not hide it |
+| `Inputs` of `bc1`…`bc5` | `ukn4`, `ukn5`, not published | `inputh1`, `inputh2` (`renamed_from`), `on` / `off` |
+| `Outputs` of `bc1`…`bc5` | `ukn5`, `ukn6`, not published | `mfa2`, `pump` (`renamed_from`), `on` / `off` |
 | `HcMode` of `em1`…`em8` | no such field | `dhwsettemp` (°C), before `opmode`, published when the metadata does not hide it |
 | `InstallerParameters1` to `3` of `ob` to `ob_5` | `fluegasdamper` (P11), `functionmfa1`, `functionmfa2`, `functionva1`, `functionh1`, `functionh2` (P13 to P17) and `pumpcontrolmode` (P46): numbers | the same fields, names of a list |
 
