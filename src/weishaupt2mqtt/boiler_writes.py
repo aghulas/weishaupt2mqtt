@@ -76,6 +76,13 @@ class Block:
     status: tuple[str, str] | None = None  # circuit and name of the status, when a system manager receives it
     # Settings bound by others: the sum of the first ones (address, bits) is at most the last one, or a number
     linked: tuple[tuple[tuple[tuple[int, int], ...], tuple[int, int] | int], ...] = ()
+    # Settings (address, bits) the boiler imposes while it has a flue gas damper, whatever is stored; the bit that says
+    # so; and the write line ebusd offers only without one
+    damper: tuple[dict[int, int], tuple[int, int], str] = ({}, (0, 0), "")
+
+    def imposed(self, address: int, mask: int) -> bool:
+        """Whether a setting has no effect with a flue gas damper."""
+        return bool(self.damper[0].get(address, 0) & mask)
 
 
 def _wtc_gb(number: int) -> Block:
@@ -87,7 +94,8 @@ def _wtc_gb(number: int) -> Block:
                          (((0x1B, 0xFF), (0x1D, 0x0F)), 85),  # P31 + P32 <= 85, by the manual of the boiler
                          (((0x22, 0xFF),), (0x1B, 0xFF)),  # P18 <= P31
                          (((0x31, 0xFF),), (0x30, 0xFF)),  # P44 <= A33, which nothing here writes
-                         (((0x30, 0xFF),), (0x32, 0xFF))))  # A33 <= P45
+                         (((0x30, 0xFF),), (0x32, 0xFF))),  # A33 <= P45
+                 damper=({0x47: 0xFF, 0x48: 0x0F}, (0x4E, 0x04), "FunctionH1"))  # P16 and P17, P13; P11
 
 
 # By circuit, which ebusd loads by the software of the automat. ga315: WTC-A 03.15, at 08 only. bc1, bc2: WTC-GB 11.04.
@@ -247,6 +255,9 @@ def boiler_specs(model: Model, loaded: dict[str, list[Definition]]) -> dict[str,
                 (line.pbsb.lower(), line.id.lower()[2:]) != ("5001", f"02{address:02x}") if block.memory
                 else line.pbsb.lower() != "5004" or len(line.id) != 2):
             reason = "ebusd loaded another write line"
+        elif block.imposed(address, (1 << bits) - 1 << shift) and not any(
+                d.name == block.damper[2] and d.direction == "w" for d in loaded.get(message.circuit, [])):
+            continue  # with a flue gas damper
         if reason:
             _LOGGER.warning("%s is not writable: %s", key, reason)
             continue
@@ -765,6 +776,9 @@ class BoilerWrites:
             raise WriteRefused("boiler_check_byte")
         if not spec.same(before.slot, before.block):
             raise WriteRefused("boiler_store_differs", setting=spec.message.key)
+        address, bit = block.damper[1]
+        if block.imposed(spec.address, spec.mask) and before.block[address] & bit:
+            raise WriteRefused("boiler_damper", setting=spec.message.key)
         shown = {"before": spec.value(before.slot)}
         self.host.states.setdefault(circuit, {})[spec.message.name] = shown["before"]
         if before.slot != expected:

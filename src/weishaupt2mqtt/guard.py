@@ -42,6 +42,7 @@ REASONS = {
     "boiler_status_unknown": "the state of the boiler is not known: {reason}",
     "boiler_settings_moved": "the stored settings of the boiler changed while they were read: nothing is written to it",
     "boiler_check_byte": "the check byte of the stored settings of the boiler does not fit: nothing is written to it",
+    "boiler_damper": "{setting}: the boiler has a flue gas damper (P11) and imposes this setting: nothing is written",
     "boiler_store_differs": "{setting}: the boiler shows another value than it stores: nothing is written",
     "value_changed": "{setting} is {current} now, not the value that was confirmed",
     "clock_unknown": "ebusd holds no date and time broadcast of the clock master yet: nothing sent",

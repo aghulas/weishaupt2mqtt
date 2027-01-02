@@ -37,13 +37,20 @@ OTHERS: dict[str, tuple[int, Any, Any, int]] = {
     "PumpLoadMax": (0x32, 100, 99, 0x63), "PumpControlInterval": (0x33, "4", "6", 0x63), "FlowReturnDiffTemp": (0x35, 20, 19, 0x13),
     "PumpContinuous": (0x38, "off", "on", 0x81), "PumpRunOnHeating": (0x38, 1, 2, 0x02), "DHWSwitchDiff": (0x3B, "-5", "-4", 0x40),
     "DHWBoostTemp": (0x3C, 10, 11, 0x0B), "PumpLoadDHW": (0x40, 100, 99, 0x63), "PumpRunOnDHW": (0x41, 3, 4, 0x04),
-    "PumpControlMode": (0x4B, "PlateHeatExchanger", "LowLossHeader", 0x82)}
+    "PumpControlMode": (0x4B, "PlateHeatExchanger", "LowLossHeader", 0x82),
+    "PumpControlDiff": (0x4B, 2, 3, 0xC3), "BurnerBlockingTime": (0x1E, 0, 5, 0x05),
+    "FunctionMFA2": (0x48, "FeedPump", "ContinuousVoltage", 0x82), "FunctionVA1": (0x49, "HeatingPumpByRoomUnit", "FeedPump", 0xA2),
+    "FunctionH1": (0x47, "HeatingReducedNormal", "StandbyFrostProtection", 0x42),
+    "FunctionH2": (0x47, "DHWRelease", "SpecialLevel", 0x51), "FunctionMFA1": (0x48, "FeedPump", "FaultSignal", 0x21)}
+SHARED = {"PumpContinuous": "PumpRunOnHeating", "PumpControlDiff": "PumpControlMode", "FunctionH2": "FunctionH1", "FunctionMFA1": "FunctionMFA2"}
+IMPOSED = {"FunctionH1", "FunctionH2", "FunctionMFA1"}  # with a flue gas damper, which the boiler of STORED has
+NO_DAMPER = 0x41
 
 
 def other_lines(circuit: str = "bc2") -> dict[str, list[Definition]]:
-    """The write lines ebusd loads for them. P40 has none: it goes by that of P41, in the same byte."""
+    """The write lines ebusd loads for them, without a flue gas damper. Of two settings in one byte one has a line."""
     return {circuit: [Definition("w", circuit, name, "", (), zz=master_of({"bc1": "08", "bc2": "18"}[circuit]), pbsb="5001", id=f"0002{at:02x}")
-                      for name, (at, *_) in OTHERS.items() if name != "PumpContinuous"]}
+                      for name, (at, *_) in OTHERS.items() if name not in SHARED]}
 
 
 def lines(circuit: str = "bc2", **changes: Any) -> dict[str, list[Definition]]:
@@ -216,6 +223,7 @@ class OtherSettings(Case):
         automat, writer = self.writer(circuit=circuit)
         writer.specs = boiler_specs(writer.host.model, other_lines(circuit))
         self.assertEqual(set(writer.specs), {f"{circuit}/{name}" for name in OTHERS})
+        automat.set(0x4E, NO_DAMPER)
         return automat, writer
 
     async def test_each_one_written_and_put_back(self) -> None:
@@ -223,15 +231,16 @@ class OtherSettings(Case):
             for name, (at, old, new, byte) in OTHERS.items():
                 with self.subTest(name, circuit=circuit):
                     automat, writer = self.other(circuit)
+                    start = bytearray(automat.store)
                     ask = {"setting": name, "value": new, "expected": old, "confirm": True}
                     result = await writer.write(circuit, ask)
                     self.assertEqual((result["status"], result["before"], result["after"]), ("ok", old, new), result)
-                    self.assertEqual([x for x in range(54) if automat.store[x] != STORED[x]], [at - FIRST])
+                    self.assertEqual([x for x in range(54) if automat.store[x] != start[x]], [at - FIRST])
                     self.assertEqual(automat.store[at - FIRST], byte)
                     self.assertEqual(automat.store[-1], check_byte(bytes(automat.store[:-1])))
                     self.assertRegex(automat.sent[0], f"^{head}500107..02{at:02x}{byte:02x}0251..$")
                     result = await writer.write(circuit, {**ask, "value": old, "expected": new})
-                    self.assertEqual((result["status"], automat.store, len(automat.sent)), ("ok", STORED, 2), result)
+                    self.assertEqual((result["status"], automat.store, len(automat.sent)), ("ok", start, 2), result)
                     self.assertIsNone(writer.blocked)
 
     async def test_two_settings_of_one_byte(self) -> None:
@@ -248,7 +257,12 @@ class OtherSettings(Case):
                 ("PumpLoadMin", (20,), (19, 51)), ("PumpLoadMax", (50,), (49, 101)), ("PumpControlInterval", ("2", "62"), ("0", "5", "64", 6)),
                 ("FlowReturnDiffTemp", (10, 22), (9, 23)), ("PumpContinuous", ("on",), ("1", 1, True)), ("PumpRunOnHeating", (60,), (0, 61)),
                 ("DHWSwitchDiff", ("-3", "-10"), ("-2", "-11", "5", -4)), ("DHWBoostTemp", (30,), (9, 31)), ("PumpLoadDHW", (20,), (19, 101)),
-                ("PumpRunOnDHW", (1, 10), (0, 11)), ("PumpControlMode", ("BurnerRating", "FlowReturnDifference"), ("4", 3))):
+                ("PumpRunOnDHW", (1, 10), (0, 11)), ("PumpControlMode", ("BurnerRating", "FlowReturnDifference"), ("4", 3)),
+                ("PumpControlDiff", (1, 7), (0, 8)), ("BurnerBlockingTime", (1, 15), (-1, 16)),
+                ("FunctionMFA2", ("OperationSignal", "HeatingPumpByRoomUnit"), ("CirculationPump", "9")),
+                ("FunctionVA1", ("OperationSignal", "CirculationPumpByRoomUnit"), ("ContinuousVoltage", 7)),
+                ("FunctionH1", ("HeatingRelease",), ("NotUsed", "3")), ("FunctionH2", ("BurnerLock",), ("7", "5")),
+                ("FunctionMFA1", ("OperationSignal", "ContinuousVoltage"), ("9",))):
             for value in good + bad:
                 with self.subTest(name, value=value):
                     automat, writer = self.other()
@@ -261,6 +275,20 @@ class OtherSettings(Case):
         writer.blocked, automat.reads = {"reason": "interrupted"}, 0
         await writer.unblock()
         self.assertEqual((writer.blocked, automat.reads), (None, 5))
+
+    async def test_a_flue_gas_damper_imposes_three_settings(self) -> None:
+        """Refused when the damper was set after ebusd offered them; not offered at all when it does not."""
+        for name in sorted(IMPOSED):
+            automat, writer = self.other()
+            automat.set(0x4E, NO_DAMPER | 4)
+            _, old, new, _ = OTHERS[name]
+            await self.refused(automat, writer, "boiler_damper", setting=name, value=new, expected=old)
+        automat, writer = self.other()
+        automat.set(0x4E, NO_DAMPER | 4)
+        result = await writer.write("bc2", {"setting": "FunctionMFA2", "value": "HeatingPump", "expected": "FeedPump", "confirm": True})
+        self.assertEqual((result["status"], automat.store[0x48 - FIRST]), ("ok", 0x32))
+        loaded = {"bc2": [d for d in other_lines()["bc2"] if d.name != "FunctionH1"]}
+        self.assertEqual({f"bc2/{n}" for n in OTHERS} - set(boiler_specs(Model.load(METADATA), loaded)), {f"bc2/{n}" for n in IMPOSED})
 
     def test_the_shared_line_is_needed(self) -> None:
         model = Model.load(METADATA)
@@ -334,7 +362,7 @@ class Definitions(unittest.TestCase):
             self.assertEqual(boiler_specs(model, lines(**changes)), {}, changes)
 
     def test_what_the_metadata_may_not_open(self) -> None:
-        for stored in ({"address": 0x1D}, {"address": 0x1D, "shift": 4, "bits": 4}, {"address": 0x51}, {"address": 0x1E}):
+        for stored in ({"address": 0x1D}, {"address": 0x1D, "shift": 4, "bits": 4}, {"address": 0x51}, {"address": 0x42}):
             model = Model.load(METADATA)
             object.__setattr__(model.messages["bc2/SupplySwitchDiff"].write, "stored", stored)
             self.assertEqual(boiler_specs(model, lines(id=f"0002{stored['address']:02x}")), {}, stored)
